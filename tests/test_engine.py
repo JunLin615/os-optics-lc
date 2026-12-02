@@ -1,0 +1,158 @@
+"""The optional os-optics adapter. Tests needing the engine's MODULATOR contract skip when it is absent."""
+
+import dataclasses
+import importlib
+import math
+import sys
+import types
+
+import numpy as np
+import pytest
+
+from os_optics_lc import DriveMap, __version__, lookup_table, pattern_field
+from os_optics_lc.engine import decimal_text, device_plane_field, pixel_centres_mm, to_modulator_model, to_phase_response
+
+
+def _has_contract() -> bool:
+    try:
+        importlib.import_module("os_optics._vendor.shared_contracts.design_catalog.modulator")
+    except ImportError:
+        return False
+    return True
+
+
+engine = pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is not installed")
+WAVELENGTH = 532.0
+
+
+@pytest.fixture
+def cell(ecb_cell):
+    return dataclasses.replace(ecb_cell, alignment_azimuth_deg=30.0, mirror_reflectance=0.9)
+
+
+@pytest.fixture
+def small_drive():
+    return DriveMap.linear(16, 0.0, 5.0)
+
+
+def test_decimal_text_is_canonical():
+    assert decimal_text(0.1) == "0.1"
+    assert decimal_text(-0.0) == "0"
+    assert decimal_text(1e-7) == "0.0000001"
+    assert decimal_text(123.0) == "123"
+    assert decimal_text(2.0 / 3.0) == "0.666666666666667"
+
+
+def test_pixel_indexing_matches_the_engine_convention():
+    x, y = pixel_centres_mm((4, 3), (0.01, 0.02))
+    assert x.tolist() == pytest.approx([-0.015, -0.005, 0.005, 0.015])  # column 0 at -X
+    assert y.tolist() == pytest.approx([0.02, 0.0, -0.02])  # row 0 at +Y
+
+
+def test_missing_engine_raises_an_install_hint(monkeypatch, cell, small_drive):
+    monkeypatch.setitem(sys.modules, "os_optics", None)
+    with pytest.raises(ImportError, match=r"os-optics-lc\[engine\]"):
+        to_phase_response(cell, small_drive, WAVELENGTH)
+    # validate=False needs no engine
+    payload = to_phase_response(cell, small_drive, WAVELENGTH, validate=False)
+    assert payload["kind"] == "TABLE"
+
+
+def test_engine_without_the_contract_names_the_version(monkeypatch, cell, small_drive):
+    for name in [n for n in sys.modules if n == "os_optics" or n.startswith("os_optics.")]:
+        monkeypatch.delitem(sys.modules, name)
+    old = types.ModuleType("os_optics")  # a release without the contract package
+    old.__version__ = "0.14.0"
+    monkeypatch.setitem(sys.modules, "os_optics", old)
+    with pytest.raises(ImportError, match=r"0\.14\.0 has no MODULATOR.*>= 0\.15"):
+        to_phase_response(cell, small_drive, WAVELENGTH)
+
+
+@engine
+def test_phase_response_is_a_valid_engine_table(cell, small_drive):
+    payload = to_phase_response(cell, small_drive, WAVELENGTH)
+    from os_optics._vendor.shared_contracts.design_catalog.modulator import TabulatedPhaseResponseV1
+
+    model = TabulatedPhaseResponseV1.model_validate(payload)
+    assert model.levels == small_drive.levels
+    assert payload["kind"] == "TABLE" and payload["data_kind"] == "INDEPENDENTLY_COMPUTED"
+    assert payload["source"].startswith(f"os-optics-lc {__version__} jones")
+    assert payload["wavelength_nm"] == "532"
+    table = lookup_table(cell, small_drive, WAVELENGTH)
+    phases = np.array([float(v) for v in payload["phase_rad"]])
+    assert np.allclose(phases, table.retardance_rad, rtol=0, atol=1e-12)
+    amplitudes = np.array([float(v) for v in payload["amplitude"]])
+    assert np.allclose(amplitudes, 1.0, atol=1e-12)  # lossless layer: |R_aa| = sqrt(R)
+    level0 = to_phase_response(cell, small_drive, WAVELENGTH, reference="LEVEL_0")
+    assert level0["phase_rad"][0] == "0"
+    assert float(level0["phase_rad"][-1]) == pytest.approx(table.retardance_rad[-1] - table.retardance_rad[0], abs=1e-12)
+
+
+@engine
+def test_modulator_model_payload_validates(cell, small_drive):
+    from os_optics._vendor.shared_contracts.design_catalog.modulator import ModulatorModelV1
+
+    payload = to_modulator_model(cell, small_drive, [532.0, 633.0], pixel_count=(16, 8), pitch_mm=(0.008, 0.008),
+                                 fill_factor=0.95)
+    model = ModulatorModelV1.model_validate(payload)
+    assert model.mechanism == "LCOS_PHASE" and model.reflectance == "0.9"
+    assert model.modulated_polarization_angle_deg == "30"
+    assert [r.wavelength_nm for r in model.phase_responses] == ["532", "633"]
+
+
+@engine
+@pytest.mark.parametrize("method", ["jones", "berreman"])
+def test_direct_library_field_equals_the_engine_adapter_field(cell, small_drive, method):
+    # The engine-side evaluation (model + pattern -> field at pixel centres) and the library's direct per-pixel
+    # reflection agree: a blazed grating along +X, a Gaussian incident field polarized off the modulated axis.
+    if method == "berreman":
+        # With a lossy mirror the extraordinary wave's interface reflection can return more than sqrt(R) of the field
+        # (part of it never reaches the mirror): not a passive engine table, so it is refused; lossless it is exact.
+        with pytest.raises(ValueError, match="amplitude reaches"):
+            to_phase_response(cell, small_drive, WAVELENGTH, method=method)
+        cell = dataclasses.replace(cell, mirror_reflectance=1.0)
+    columns, rows = 16, 6
+    model = to_modulator_model(cell, small_drive, [WAVELENGTH], pixel_count=(columns, rows),
+                               pitch_mm=(0.008, 0.008), fill_factor=0.95, method=method)
+    pattern = np.tile((np.arange(columns) % 8) * 2, (rows, 1)).astype(np.int64)
+    pattern[0, 0] = 15  # a marker in the top-left pixel (row 0 at +Y, column 0 at -X)
+
+    def gaussian(x_mm, y_mm):
+        envelope = np.exp(-((x_mm - 0.01) ** 2 + y_mm**2) / 0.03**2)
+        return np.stack([envelope * 0.8, envelope * (0.6 * 1j)], axis=-1)
+
+    engine_field = device_plane_field(model, pattern, gaussian, WAVELENGTH)
+    x_mm, y_mm = engine_field.x_mm, engine_field.y_mm
+    direct = pattern_field(cell, small_drive, pattern, gaussian(*np.meshgrid(x_mm, y_mm)), WAVELENGTH,
+                           phase_reference="ORTHOGONAL", method=method)
+    # Independent director solves (all levels vs the levels used) agree to the solver tolerance.
+    assert np.allclose(engine_field.field, direct.field, rtol=0, atol=1e-9)
+    assert engine_field.reflectance == cell.mirror_reflectance and engine_field.reflectance_stated
+    assert x_mm[0] < 0 and y_mm[0] > 0
+    marker = lookup_table(cell, small_drive, WAVELENGTH, levels=[15], method=method).retardance_rad[0]
+    assert engine_field.phase_rad[0, 0] == pytest.approx(marker, abs=1e-12)
+
+
+@engine
+def test_linear_response_and_phase_patterns(cell):
+    a = math.radians(30.0)
+    model = {
+        "mechanism": "LCOS_PHASE", "pixel_count": [4, 2], "pitch_mm": ["0.008", "0.008"], "fill_factor": "1",
+        "modulated_polarization_angle_deg": "30", "status": "DECLARED",
+        "phase_responses": [{"kind": "LINEAR", "wavelength_nm": "532", "levels": 4, "stroke_rad": "6.283185307179586",
+                             "data_kind": "ASSUMED"}],
+    }
+    jones = (math.cos(a), math.sin(a))  # along the modulated axis
+    levels = np.array([[0, 1, 2, 3], [3, 2, 1, 0]])
+    out = device_plane_field(model, levels, jones, 532.0)
+    assert not out.reflectance_stated and out.reflectance == 1.0
+    expected = np.exp(1j * 2 * math.pi * levels / 4)
+    assert np.allclose(out.field[..., 0], expected * jones[0]) and np.allclose(out.field[..., 1], expected * jones[1])
+    phases = device_plane_field(model, levels * 0.5, jones, 777.0, content="PHASE_RAD")
+    assert np.allclose(phases.phase_rad, levels * 0.5)
+    with pytest.raises(ValueError, match="no phase response"):
+        device_plane_field(model, levels, jones, 633.0)
+    with pytest.raises(ValueError, match="levels 0 .. 3"):
+        device_plane_field(model, levels + 1, jones, 532.0)
+    with pytest.raises(ValueError, match="shape"):
+        device_plane_field(model, levels.T, jones, 532.0)
