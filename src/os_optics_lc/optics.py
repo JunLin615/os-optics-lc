@@ -1,0 +1,308 @@
+"""Polarized reflective round trip through a solved liquid-crystal layer on a mirror.
+
+Conventions (those of the os-optics ``MODULATOR`` model):
+
+* Time dependence ``exp(-i omega t)``: a field that travels a longer optical path gains a *positive* phase
+  (propagation factor ``exp(+i k z)``).
+* Device frame: the reference plane is ``z = 0`` (the active face; the top of the declared stack), +Z its outward
+  normal; light arrives from +Z.
+* Jones vectors are the tangential field components ``(E_x, E_y)`` in the device frame at the reference plane. At
+  normal incidence they are the ordinary transverse Jones vector; at oblique incidence the tangential projection
+  (equal to the transverse vector to second order in the angle).
+* Reflection matrices are normalized to an ideal mirror (a perfect electric conductor) placed at the reference plane:
+  that mirror gives the identity. A reflected field ``R @ J`` therefore multiplies the field the plain reflection
+  would give, exactly as the os-optics modulator response does.
+* The modulated axis ``a`` is the in-plane alignment direction (``Cell.alignment_azimuth_deg``); ``b`` is
+  perpendicular to it (in-plane, ``a`` turned +90 deg toward +Y).
+
+Methods:
+
+* ``"jones"`` (default): the classical Jones round trip at normal incidence (no internal reflections): the
+  extraordinary component accumulates ``2 k0 sum n_eff(tilt) h``, the ordinary ``2 k0 n_o d``; plain cover layers add
+  ``2 k0 n t`` to both. This is the usual device-level LCOS model; it refuses oblique incidence.
+* ``"berreman"``: an own implementation of the Berreman 4x4 transfer-matrix method (Berreman, J. Opt. Soc.
+  Am. 62, 502 (1972)) on the director's midpoint sublayers plus the plain cover layers, with the mirror as a perfect
+  electric conductor scaled by ``sqrt(mirror_reflectance)`` in the eigenmode basis of the bottom sublayer. Rigorous
+  for a stratified medium at any incidence: includes interface and gradient reflections (Fabry-Perot effects) and the
+  coupling of the eigenmodes at oblique incidence. Interface reflections make the phase ripple with gap and voltage
+  (an extraordinary wave meets an index step wherever the declared stack is not matched to it).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Literal
+
+import numpy as np
+from scipy.linalg import expm
+
+from .cell import Cell
+from .director import DEFAULT_N_Z, DEFAULT_TOL, DirectorProfile, solve_director
+
+Method = Literal["berreman", "jones"]
+#: Largest polar angle of incidence accepted (deg).
+MAX_POLAR_DEG = 80.0
+
+
+@dataclass(frozen=True)
+class Incident:
+    """A plane wave arriving from +Z: tangential Jones vector ``jones`` = ``(E_x, E_y)`` at the reference plane, polar
+    angle ``polar_deg`` from the normal, and the azimuth ``azimuth_deg`` (from +X toward +Y) of its tangential wave
+    vector. The incoming direction is ``(sin p cos a, sin p sin a, -cos p)``; the specular reflection leaves along
+    ``(sin p cos a, sin p sin a, +cos p)``."""
+
+    jones: tuple[complex, complex] = (1.0, 0.0)
+    polar_deg: float = 0.0
+    azimuth_deg: float = 0.0
+
+    def __post_init__(self) -> None:
+        jones = tuple(complex(v) for v in self.jones)
+        if len(jones) != 2 or not all(math.isfinite(v.real) and math.isfinite(v.imag) for v in jones):
+            raise ValueError("jones is two finite complex numbers")
+        if abs(jones[0]) == 0 and abs(jones[1]) == 0:
+            raise ValueError("the incident Jones vector is not zero")
+        if not 0 <= float(self.polar_deg) <= MAX_POLAR_DEG:
+            raise ValueError(f"polar_deg lies in [0, {MAX_POLAR_DEG}]")
+        object.__setattr__(self, "jones", jones)
+        object.__setattr__(self, "polar_deg", float(self.polar_deg))
+        object.__setattr__(self, "azimuth_deg", float(self.azimuth_deg))
+
+
+@dataclass(frozen=True)
+class ReflectionResult:
+    """The reflected field of one cell state.
+
+    * ``jones_matrix``: 2x2 reflection matrix (device frame, tangential components, normalized to an ideal mirror at
+      the reference plane); ``field = jones_matrix @ incident.jones``.
+    * ``phase_rad``: phase of the modulated-axis element ``R_aa`` (unwrapped onto the branch of the WKB estimate of
+      the round-trip optical path, so it is the full round-trip phase, e.g. ``2 k0 n_e d`` for an undeformed ECB
+      cell); ``orthogonal_phase_rad``: the same for ``R_bb``; ``retardance_rad = phase_rad - orthogonal_phase_rad``.
+    * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
+    * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
+    * ``stokes``: ``(S0, S1, S2, S3)`` of ``field`` in the device frame (``S1 > 0``: along X; ``S3 > 0``: ``E_y``
+      leads ``E_x`` by 90 deg); ``azimuth_deg`` / ``ellipticity_deg`` of its polarization ellipse.
+    * ``sampling``: method, grid and convergence metadata.
+    """
+
+    wavelength_nm: float
+    voltage_v: float
+    incident: Incident
+    jones_matrix: np.ndarray
+    field: np.ndarray
+    phase_rad: float
+    orthogonal_phase_rad: float
+    retardance_rad: float
+    amplitude: float
+    orthogonal_amplitude: float
+    cross_amplitude: float
+    power_ratio: float
+    stokes: np.ndarray
+    azimuth_deg: float
+    ellipticity_deg: float
+    director: DirectorProfile
+    sampling: dict = field(default_factory=dict)
+
+
+def _rotation(angle_rad: float) -> np.ndarray:
+    c, s = math.cos(angle_rad), math.sin(angle_rad)
+    return np.array([[c, -s], [s, c]])
+
+
+def _dielectric(n_o: float, n_e: float, tilt: np.ndarray, azimuth_rad: float) -> np.ndarray:
+    """Relative optical permittivity tensors ``n_o^2 I + (n_e^2 - n_o^2) n n^T`` of the sublayers (shape (L, 3, 3))."""
+
+    ct, st = np.cos(tilt), np.sin(tilt)
+    director = np.stack([ct * math.cos(azimuth_rad), ct * math.sin(azimuth_rad), st], axis=-1)
+    eps = (n_e * n_e - n_o * n_o) * director[:, :, None] * director[:, None, :]
+    eps += n_o * n_o * np.eye(3)
+    return eps
+
+
+def _berreman_matrix(eps: np.ndarray, xi: float) -> np.ndarray:
+    """``Delta`` of ``dPsi/dz = i k0 Delta Psi`` for ``Psi = (E_x, E_y, eta_x, eta_y)`` (``eta = Z0 H``), tangential wave
+    vector ``k0 xi`` along x and time dependence ``exp(-i omega t)``."""
+
+    exx, exy, exz = eps[:, 0, 0], eps[:, 0, 1], eps[:, 0, 2]
+    eyx, eyy, eyz = eps[:, 1, 0], eps[:, 1, 1], eps[:, 1, 2]
+    ezx, ezy, ezz = eps[:, 2, 0], eps[:, 2, 1], eps[:, 2, 2]
+    a1, a2, a4 = -ezx / ezz, -ezy / ezz, -xi / ezz
+    delta = np.zeros((len(eps), 4, 4), dtype=complex)
+    delta[:, 0, 0] = xi * a1
+    delta[:, 0, 1] = xi * a2
+    delta[:, 0, 3] = 1 + xi * a4
+    delta[:, 1, 2] = -1
+    delta[:, 2, 0] = -(eyx + eyz * a1)
+    delta[:, 2, 1] = xi * xi - eyy - eyz * a2
+    delta[:, 2, 3] = -eyz * a4
+    delta[:, 3, 0] = exx + exz * a1
+    delta[:, 3, 1] = exy + exz * a2
+    delta[:, 3, 3] = exz * a4
+    return delta
+
+
+def _isotropic_modes(n: float, xi: float) -> tuple[np.ndarray, np.ndarray]:
+    """Columns ``(p, s)`` of the downgoing and upgoing plane waves of an isotropic medium, each normalized to a unit
+    tangential field (``E_x' = 1`` for p, ``E_y' = 1`` for s)."""
+
+    q = math.sqrt(n * n - xi * xi)
+    down = np.array([[1, 0], [0, 1], [0, q], [-n * n / q, 0]], dtype=complex)
+    up = np.array([[1, 0], [0, 1], [0, -q], [n * n / q, 0]], dtype=complex)
+    return down, up
+
+
+def _wkb_phases(eigs: np.ndarray, n_o: float, xi: float, k0: float, h: float) -> tuple[float, float]:
+    """Round-trip extraordinary and ordinary phases summed over the sublayers (no reflections): ``k0 h (q_up -
+    q_down)`` per mode family. The ordinary pair is the one nearest ``+-sqrt(n_o^2 - xi^2)``."""
+
+    q_o = math.sqrt(n_o * n_o - xi * xi)
+    q = np.sort(eigs.real, axis=1)  # two down (negative), two up (positive)
+    down, up = q[:, :2], q[:, 2:]
+    o_down = np.argmin(np.abs(down + q_o), axis=1)
+    o_up = np.argmin(np.abs(up - q_o), axis=1)
+    rows = np.arange(len(q))
+    e_round = up[rows, 1 - o_up] - down[rows, 1 - o_down]
+    o_round = up[rows, o_up] - down[rows, o_down]
+    return float(k0 * h * np.sum(e_round)), float(k0 * h * np.sum(o_round))
+
+
+def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident):
+    n_o, n_e = cell.material.indices(wavelength_nm)
+    n_i = cell.incident_index_at(wavelength_nm)
+    k0 = 2 * math.pi / (wavelength_nm * 1e-3)  # 1/um
+    psi = math.radians(incident.azimuth_deg)
+    xi = n_i * math.sin(math.radians(incident.polar_deg))
+    for n in [n_o, n_e, *(layer.index for layer in cell.cover_layers)]:
+        if xi >= n:
+            raise ValueError("the incidence is beyond total internal reflection in the stack: not modelled")
+    h = director.gap_um / director.n_z
+    eps = _dielectric(n_o, n_e, director.tilt_mid_rad, math.radians(director.azimuth_deg) - psi)
+    delta = _berreman_matrix(eps, xi)
+    steps = expm(1j * k0 * h * delta)
+
+    # Mirror: perfect electric conductor (E_t = 0) in the eigenmodes of the bottom sublayer, scaled by sqrt(R).
+    q0, vec = np.linalg.eig(delta[0])
+    order = np.argsort(q0.real)
+    v_down, v_up = vec[:, order[:2]], vec[:, order[2:]]
+    pec = -np.linalg.solve(v_up[:2], v_down[:2])
+    bottom = v_down + math.sqrt(cell.mirror_reflectance) * v_up @ pec
+
+    transfer = np.eye(4, dtype=complex)
+    for step in steps:
+        transfer = step @ transfer
+    cover_phase = 0.0
+    for layer in reversed(cell.cover_layers):
+        eps_c = np.eye(3)[None] * layer.index * layer.index
+        transfer = expm(1j * k0 * layer.thickness_um * _berreman_matrix(eps_c, xi)[0]) @ transfer
+        cover_phase += 2 * k0 * layer.thickness_um * math.sqrt(layer.index * layer.index - xi * xi)
+
+    down, up = _isotropic_modes(n_i, xi)
+    system = np.concatenate([transfer @ bottom, -up], axis=1)
+    reflected = np.linalg.solve(system, down)[2:]  # tangential reflected field per unit tangential incident field
+    rot = _rotation(psi)
+    matrix = rot @ (-reflected) @ rot.T
+
+    e_phase, o_phase = _wkb_phases(np.linalg.eigvals(delta), n_o, xi, k0, h)
+    cos_inc = math.sqrt(1 - (xi / n_i) ** 2)
+    return matrix, e_phase + cover_phase, o_phase + cover_phase, cos_inc, rot
+
+
+def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident):
+    if incident.polar_deg != 0:
+        raise ValueError("the 'jones' method is a normal-incidence model: use method='berreman' at oblique incidence")
+    n_o, n_e = cell.material.indices(wavelength_nm)
+    k0 = 2 * math.pi / (wavelength_nm * 1e-3)
+    h = director.gap_um / director.n_z
+    t = director.tilt_mid_rad
+    n_eff = n_o * n_e / np.sqrt(n_e * n_e * np.sin(t) ** 2 + n_o * n_o * np.cos(t) ** 2)
+    e_phase = 2 * k0 * h * float(np.sum(n_eff))
+    o_phase = 2 * k0 * director.gap_um * n_o
+    cover_phase = sum(2 * k0 * layer.index * layer.thickness_um for layer in cell.cover_layers)
+    rot = _rotation(math.radians(director.azimuth_deg))
+    diag = np.diag([np.exp(1j * e_phase), np.exp(1j * o_phase)])
+    matrix = math.sqrt(cell.mirror_reflectance) * np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
+    return matrix, e_phase + cover_phase, o_phase + cover_phase, 1.0, np.eye(2)
+
+
+def _on_branch(value: complex, estimate: float) -> float:
+    phase = float(np.angle(value))
+    return phase + 2 * math.pi * round((estimate - phase) / (2 * math.pi))
+
+
+def reflect(
+    cell: Cell,
+    wavelength_nm: float,
+    *,
+    voltage_v: float | None = None,
+    director: DirectorProfile | None = None,
+    incident: Incident | tuple[complex, complex] = Incident(),
+    method: Method = "jones",
+    n_z: int = DEFAULT_N_Z,
+    tol: float = DEFAULT_TOL,
+) -> ReflectionResult:
+    """Reflect ``incident`` off ``cell`` at ``wavelength_nm`` with the liquid crystal at ``voltage_v`` (solved here) or in
+    a given ``director`` state. See the module docstring for conventions and methods."""
+
+    wavelength_nm = float(wavelength_nm)
+    if not math.isfinite(wavelength_nm) or wavelength_nm <= 0:
+        raise ValueError("wavelength_nm must be positive")
+    if (voltage_v is None) == (director is None):
+        raise ValueError("give exactly one of voltage_v and director")
+    if director is None:
+        director = solve_director(cell, voltage_v, n_z=n_z, tol=tol)
+    elif abs(director.gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
+        raise ValueError("the director profile belongs to a cell of another gap (use DirectorProfile.with_gap)")
+    if not isinstance(incident, Incident):
+        incident = Incident(tuple(incident))
+    if method == "berreman":
+        matrix, a_est, b_est, cos_inc, rot = _berreman(cell, director, wavelength_nm, incident)
+    elif method == "jones":
+        matrix, a_est, b_est, cos_inc, rot = _jones(cell, director, wavelength_nm, incident)
+    else:
+        raise ValueError("method is 'berreman' or 'jones'")
+
+    axis = _rotation(math.radians(cell.alignment_azimuth_deg))
+    in_axes = axis.T @ matrix @ axis  # [[R_aa, R_ab], [R_ba, R_bb]]
+    phase = _on_branch(in_axes[0, 0], a_est)
+    ortho = _on_branch(in_axes[1, 1], b_est)
+
+    jones_in = np.array(incident.jones, dtype=complex)
+    out = matrix @ jones_in
+    local_in, local_out = rot.T @ jones_in, rot.T @ out
+    weight = np.array([1 / (cos_inc * cos_inc), 1.0])
+    power_ratio = float(np.sum(weight * np.abs(local_out) ** 2) / np.sum(weight * np.abs(local_in) ** 2))
+    ex, ey = out
+    s0 = abs(ex) ** 2 + abs(ey) ** 2
+    stokes = np.array([s0, abs(ex) ** 2 - abs(ey) ** 2, 2 * (np.conj(ex) * ey).real, 2 * (np.conj(ex) * ey).imag])
+    azimuth = 0.5 * math.degrees(math.atan2(stokes[2], stokes[1])) if s0 > 0 else 0.0
+    ellipticity = 0.5 * math.degrees(math.asin(max(-1.0, min(1.0, stokes[3] / s0)))) if s0 > 0 else 0.0
+    return ReflectionResult(
+        wavelength_nm=wavelength_nm,
+        voltage_v=director.voltage_v,
+        incident=incident,
+        jones_matrix=matrix,
+        field=out,
+        phase_rad=phase,
+        orthogonal_phase_rad=ortho,
+        retardance_rad=phase - ortho,
+        amplitude=float(abs(in_axes[0, 0])),
+        orthogonal_amplitude=float(abs(in_axes[1, 1])),
+        cross_amplitude=float(max(abs(in_axes[0, 1]), abs(in_axes[1, 0]))),
+        power_ratio=power_ratio,
+        stokes=stokes,
+        azimuth_deg=azimuth,
+        ellipticity_deg=ellipticity,
+        director=director,
+        sampling={
+            "method": method,
+            "n_z": director.n_z,
+            "sublayer_um": director.gap_um / director.n_z,
+            "director_residual": director.residual,
+            "director_tolerance": director.tolerance,
+            "director_iterations": director.iterations,
+            "incident_index": cell.incident_index_at(wavelength_nm),
+            "reference_plane": "z = 0: top of the declared stack (the active face)",
+            "normalization": "ideal mirror (perfect conductor) at the reference plane = identity",
+            "phase_convention": "exp(-i omega t); field multiplied by exp(+i phase)",
+        },
+    )
