@@ -1,0 +1,43 @@
+"""os-optics-lc: liquid-crystal cell physics for reflective phase modulators (LCOS).
+
+* :mod:`~os_optics_lc.cell`: :class:`Material`, :class:`Cell`, :class:`DriveMap` (declared inputs).
+* :func:`solve_director`: 1D Frank-Oseen director of an untwisted ECB / VA cell with the self-consistent field.
+* :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at any incidence).
+* :func:`lookup_table` / :func:`pattern_field`: per-level responses and pixel-pattern fields (local 1D approximation).
+* :func:`fit_stroke`: birefringence dispersion and/or gap from full-stroke phases at several wavelengths.
+* :mod:`os_optics_lc.engine` (optional, needs os-optics): os-optics ``MODULATOR`` response tables and device-plane fields.
+
+Conventions follow the os-optics ``MODULATOR`` model: device frame with +Z the outward normal of the active face,
+time dependence ``exp(-i omega t)`` (a longer optical path is a positive phase), Jones vectors ``(E_x, E_y)`` in the
+device frame, fields normalized to an ideal mirror at the reference plane.
+"""
+
+from ._version import __version__
+from .cell import EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, freedericksz_threshold_v
+from .device import LookupTable, PatternField, lookup_table, pattern_field
+from .director import DirectorProfile, discrete_threshold_v, solve_director
+from .fit import StrokeFit, fit_stroke
+from .optics import Incident, ReflectionResult, reflect
+
+__all__ = [
+    "EPSILON_0",
+    "Cauchy",
+    "Cell",
+    "DirectorProfile",
+    "DriveMap",
+    "Incident",
+    "Layer",
+    "LookupTable",
+    "Material",
+    "PatternField",
+    "ReflectionResult",
+    "StrokeFit",
+    "__version__",
+    "discrete_threshold_v",
+    "fit_stroke",
+    "freedericksz_threshold_v",
+    "lookup_table",
+    "pattern_field",
+    "reflect",
+    "solve_director",
+]
