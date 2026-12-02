@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "os-optics-lc"
+dynamic = ["version"]
+description = "Liquid-crystal cell physics for reflective phase modulators: 1D nematic director solver, polarized reflective round trip (Jones and Berreman 4x4), drive look-up tables, stroke fits and an optional os-optics adapter."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "OpenSci contributors" }]
+keywords = ["liquid crystal", "LCOS", "spatial light modulator", "Berreman", "Jones calculus", "Frank-Oseen", "optics"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Scientific/Engineering :: Physics",
+  "Typing :: Typed",
+]
+# Lower bound = oldest version the code relies on (batched scipy.linalg.expm), upper bound = next major.
+dependencies = [
+  "numpy>=1.26,<3",
+  "scipy>=1.11,<2",
+]
+
+[project.optional-dependencies]
+# The os-optics adapter (os_optics_lc.engine) imports os-optics lazily. The MODULATOR contract it targets arrives with
+# os-optics 0.15; an older os-optics is refused at call time with an ImportError naming the missing contract.
+engine = ["os-optics>=0.14"]
+test = ["pytest>=8"]
+
+[tool.hatch.version]
+path = "src/os_optics_lc/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/os_optics_lc"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/os_optics_lc", "tests", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "uv.lock"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers"
+testpaths = ["tests"]
+markers = ["engine: needs os-optics with the MODULATOR contract (skipped when it is absent)"]
