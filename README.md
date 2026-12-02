@@ -1,1 +1,116 @@
 # os-optics-lc
+
+Liquid-crystal cell physics for reflective phase modulators (LCOS), as a small standalone MIT Python package
+(`numpy` + `scipy`). It answers one question: for a declared nematic cell, drive mapping, wavelength and incident
+field, what complex field does the device reflect at its reference plane? An optional adapter turns the answer into
+the response tables of the [os-optics](https://github.com/JunLin615/os-optics) `MODULATOR` device model.
+
+Status: 0.1.0.dev0, unreleased.
+
+## Install and test
+
+```
+uv sync --frozen --extra test
+uv run pytest
+```
+
+The engine adapter needs os-optics with the `MODULATOR` contract (0.15 and later): `pip install 'os-optics-lc[engine]'`.
+Its tests skip when that contract is not installed.
+
+## Scope
+
+| Part | What it does |
+| --- | --- |
+| `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance, optional plain cover layers and incident index; gray level -> RMS voltage (linear or table). |
+| `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged when the dimensionless Euler-Lagrange residual is below `1e-10` at a stable point. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
+| `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at any incidence, including interface reflections and eigenmode coupling. |
+| `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
+| `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
+| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model). |
+
+```python
+from os_optics_lc import Cauchy, Cell, DriveMap, Material, lookup_table, pattern_field
+
+material = Material(n_o=Cauchy(1.48, 0.004), n_e=Cauchy(1.60, 0.012), k11_pn=14.0, k33_pn=16.0,
+                    eps_par=3.5, eps_perp=7.5)
+cell = Cell(material, gap_um=3.0, mode="VA", pretilt_deg=88.0, mirror_reflectance=0.9)
+drive = DriveMap.linear(256, 0.0, 6.0)
+table = lookup_table(cell, drive, 532.0)
+print(table.stroke_rad, table.phase_rad[:4])
+```
+
+## Conventions
+
+These are the conventions of the os-optics `MODULATOR` model.
+
+- **Frame.** Device frame: the reference plane `z = 0` is the active face (the top of the declared stack), and +Z is
+  its outward normal. Light arrives from +Z. The mirror lies below the liquid crystal, and cover layers lie between the
+  liquid crystal and the reference plane. The incident medium is above the reference plane. By default its index
+  matches the ordinary index: an ideal anti-reflection cover, through which the orthogonal axis meets no interface.
+- **Director.** The director lies in the plane spanned by +Z and the alignment direction (`alignment_azimuth_deg`,
+  from +X toward +Y). Its tilt is measured from the substrate plane: ECB rests near 0 deg and VA near 90 deg. The
+  pretilt is the same at both boundaries, giving an untwisted, splay-free rest state.
+- **Phase.** Time dependence is `exp(-i omega t)`, so a longer optical path gives a positive phase. The reflected field
+  of a pixel multiplies the incident field by the reflection matrix.
+- **Normalization.** Reflection matrices are normalized to an ideal mirror (a perfect conductor) at the reference
+  plane, which gives the identity. Jones vectors are the tangential field `(E_x, E_y)` in the device frame. At oblique
+  incidence this is the tangential projection, equal to the transverse Jones vector to second order in the angle.
+- **Axes.** The modulated axis `a` is the alignment direction. The orthogonal axis `b` is `a` turned +90 deg.
+  `phase_rad` is the full round-trip phase of `R_aa`, unwrapped onto the WKB branch: an undeformed ECB cell gives
+  `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`.
+- **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
+  mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`.
+- **Pixel indexing** (adapter). Pixel arrays are `[row][column]`. Column 0 is at -X and row 0 at +Y:
+  `x = (c - (Nx-1)/2) px`, `y = ((Ny-1)/2 - r) py`.
+- **Engine tables.** The engine reflects the orthogonal axis unmodulated with phase 0. A table entry is therefore the
+  modulated-axis phase relative to the orthogonal axis (`reference="ORTHOGONAL"`, the default), or relative to level
+  0 (`"LEVEL_0"`). Amplitudes are `|R_aa| / sqrt(mirror_reflectance)`, to be used with
+  `reflectance = mirror_reflectance` on the model. `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
+  library field in this convention. `device_plane_field` reproduces it from an os-optics model.
+
+## Fit scope
+
+- **Pixel patterns.** `pattern_field` uses the local one-dimensional approximation. Each pixel is an infinite uniform
+  cell driven at its level. The model has no fringing field between pixels, no lateral elasticity, no pixel gaps and no
+  diffraction inside the cell, so phase steps between pixels are ideal. Real devices smooth them over a few
+  micrometres, and that loss of short-period grating efficiency is not predicted here.
+- **What strokes fix.** A full stroke is `|phase(V_last) - phase(V_first)|` at normal incidence. Strokes at several
+  wavelengths fix the retardance dispersion `d * delta_n(lambda)` at those wavelengths, and nothing else:
+  - **Gap and birefringence.** The reduced director profile does not depend on the gap, so strokes cannot separate the
+    gap from the birefringence. Fix one of them. `fit_stroke` reports the singular values of the scaled Jacobian, the
+    one-sigma uncertainty of each parameter combination for a stated stroke uncertainty, and the combinations left
+    unconstrained.
+  - **Never constrained.** `n_o`, the elastic constants, the permittivities, the pretilt and the drive curve between
+    its end levels. The fit uses their declared values.
+  - **Ripple.** With `method="berreman"`, interface reflections add a ripple to every stroke that oscillates with the
+    gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`.
+
+## Limits
+
+- Untwisted cells only: no twist elastic term (`K22`), no twisted-nematic modes, no flexoelectricity. Strong anchoring
+  with the same pretilt at both boundaries. The voltage is the RMS value across the liquid crystal, with no drop
+  across alignment layers. Material properties are static, and temperature is not modelled.
+- The optics are lossless. Cover layers are plain isotropic layers, and the mirror is a scaled perfect conductor with
+  no metal phase dispersion. A thick cover glass should be the incident medium (`incident_index`), not a coherent
+  layer.
+- `"jones"` is a normal-incidence model. Oblique incidence needs `"berreman"`, and its Jones vectors are tangential
+  components.
+- **Tables the engine cannot carry.** os-optics reflects the orthogonal axis unmodulated with amplitude
+  `sqrt(reflectance)`. A stack whose orthogonal axis meets reflecting interfaces cannot be represented exactly, nor can
+  one whose modulated-axis amplitude exceeds `sqrt(mirror_reflectance)` (a lossy mirror under a reflecting top
+  interface). `to_phase_response` refuses the second case.
+- No temporal response, no drive electronics (gamma tables, bit depth) and no measured device data. The tests and
+  examples use synthetic numbers only.
+
+## Development
+
+- `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter tests, install os-optics with the
+  `MODULATOR` contract into the same environment, for example `uv pip install -e ../os-optics`, then run
+  `uv run --no-sync pytest`.
+- Supported Python: 3.11 and later. CI runs 3.11 and 3.13.
+- The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
+  No code is copied from other liquid-crystal optics packages.
+
+## License
+
+MIT, see `LICENSE`.
