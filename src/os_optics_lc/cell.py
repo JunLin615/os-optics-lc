@@ -1,0 +1,223 @@
+"""Materials, cells and drive maps: the declared inputs of every calculation.
+
+Units are in the field names (``_um``, ``_nm``, ``_pn``, ``_deg``, ``_v``); permittivities are relative. Every object is
+an immutable dataclass validated on construction, so a bad input is refused where it is declared (``ValueError``).
+
+Geometry (device frame of the os-optics ``MODULATOR`` model): the cell lies below the reference plane ``z = 0`` (the
+active face), +Z is the outward normal and light arrives from +Z. The mirror (pixel electrode) is at the bottom of the
+liquid-crystal layer, the optional cover layers sit between the liquid crystal and the reference plane, and the
+incident medium fills ``z > 0``. The director lies in the plane spanned by +Z and the in-plane alignment direction
+(``alignment_azimuth_deg`` from +X toward +Y): no twist. Its tilt is measured from the substrate plane: an ECB
+(homogeneous) cell rests near 0 deg, a VA (vertical) cell near 90 deg.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Literal, Sequence
+
+import numpy as np
+
+#: Vacuum permittivity (F/m), CODATA 2018 exact-ratio value.
+EPSILON_0 = 8.8541878128e-12
+
+CellMode = Literal["ECB", "VA"]
+
+
+def _finite(name: str, value: float) -> float:
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be finite")
+    return value
+
+
+@dataclass(frozen=True)
+class Cauchy:
+    """A Cauchy dispersion ``n(lambda) = a + b / lambda^2 + c / lambda^4`` with ``lambda`` in micrometres."""
+
+    a: float
+    b_um2: float = 0.0
+    c_um4: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in ("a", "b_um2", "c_um4"):
+            object.__setattr__(self, name, _finite(name, getattr(self, name)))
+
+    def index(self, wavelength_nm: float) -> float:
+        lam = _finite("wavelength_nm", wavelength_nm) * 1e-3
+        if lam <= 0:
+            raise ValueError("wavelength_nm must be positive")
+        lam2 = lam * lam
+        return self.a + self.b_um2 / lam2 + self.c_um4 / (lam2 * lam2)
+
+
+@dataclass(frozen=True)
+class Material:
+    """A nematic liquid crystal: ordinary and extraordinary refractive indices (Cauchy), splay and bend elastic
+    constants ``k11_pn`` / ``k33_pn`` (pN; no twist term is needed for an untwisted cell) and the static relative
+    permittivities parallel and perpendicular to the director. ``eps_par > eps_perp`` is positive dielectric anisotropy
+    (an ECB cell), ``eps_par < eps_perp`` negative (a VA cell)."""
+
+    n_o: Cauchy
+    n_e: Cauchy
+    k11_pn: float
+    k33_pn: float
+    eps_par: float
+    eps_perp: float
+    name: str = "nematic"
+
+    def __post_init__(self) -> None:
+        for name in ("k11_pn", "k33_pn", "eps_par", "eps_perp"):
+            value = _finite(name, getattr(self, name))
+            if value <= 0:
+                raise ValueError(f"{name} must be positive")
+            object.__setattr__(self, name, value)
+        if self.eps_par == self.eps_perp:
+            raise ValueError("a nematic with eps_par == eps_perp does not couple to the field")
+
+    @property
+    def delta_eps(self) -> float:
+        return self.eps_par - self.eps_perp
+
+    def indices(self, wavelength_nm: float) -> tuple[float, float]:
+        """``(n_o, n_e)`` at the wavelength."""
+
+        n_o, n_e = self.n_o.index(wavelength_nm), self.n_e.index(wavelength_nm)
+        if n_o <= 0 or n_e <= 0:
+            raise ValueError(f"the Cauchy indices are not positive at {wavelength_nm} nm")
+        return n_o, n_e
+
+    def birefringence(self, wavelength_nm: float) -> float:
+        n_o, n_e = self.indices(wavelength_nm)
+        return n_e - n_o
+
+
+@dataclass(frozen=True)
+class Layer:
+    """A plain isotropic, lossless layer (a cover glass, an ITO film, an alignment layer) of real index ``index`` and
+    thickness ``thickness_um``. It is optically active only (no voltage drop is modelled across it)."""
+
+    index: float
+    thickness_um: float
+    name: str = "layer"
+
+    def __post_init__(self) -> None:
+        if _finite("index", self.index) <= 0:
+            raise ValueError("a layer's index must be positive")
+        if _finite("thickness_um", self.thickness_um) < 0:
+            raise ValueError("a layer's thickness_um must not be negative")
+        object.__setattr__(self, "index", float(self.index))
+        object.__setattr__(self, "thickness_um", float(self.thickness_um))
+
+
+@dataclass(frozen=True)
+class Cell:
+    """A reflective nematic cell.
+
+    * ``mode``: ``"ECB"`` (homogeneous alignment, positive dielectric anisotropy, tilt rises with voltage) or ``"VA"``
+      (vertical alignment, negative anisotropy, tilt falls with voltage).
+    * ``pretilt_deg``: strong-anchoring tilt from the substrate plane at both boundaries (the same value at the mirror
+      and at the top electrode: an untwisted, splay-free rest state). ECB: ``[0, 45)``; VA: ``(45, 90]``.
+    * ``alignment_azimuth_deg``: in-plane direction of the director's projection, from +X toward +Y of the device frame:
+      the modulated polarization axis.
+    * ``mirror_reflectance``: power reflectance of the pixel mirror (a perfect electric conductor scaled by
+      ``sqrt(mirror_reflectance)``).
+    * ``cover_layers``: plain index layers between the liquid crystal and the reference plane, listed from the
+      reference plane downward.
+    * ``incident_index``: index of the incident medium above the reference plane; ``None`` (default) is index-matched to
+      the ordinary index at each wavelength (an ideal anti-reflection cover: the orthogonal axis meets no interface).
+    """
+
+    material: Material
+    gap_um: float
+    mode: CellMode = "ECB"
+    pretilt_deg: float = 2.0
+    alignment_azimuth_deg: float = 0.0
+    mirror_reflectance: float = 1.0
+    cover_layers: tuple[Layer, ...] = field(default_factory=tuple)
+    incident_index: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.mode not in ("ECB", "VA"):
+            raise ValueError("mode is 'ECB' or 'VA'")
+        if _finite("gap_um", self.gap_um) <= 0:
+            raise ValueError("gap_um must be positive")
+        pretilt = _finite("pretilt_deg", self.pretilt_deg)
+        if self.mode == "ECB":
+            if self.material.delta_eps <= 0:
+                raise ValueError("an ECB cell needs positive dielectric anisotropy (eps_par > eps_perp)")
+            if not 0 <= pretilt < 45:
+                raise ValueError("an ECB cell's pretilt_deg lies in [0, 45)")
+        else:
+            if self.material.delta_eps >= 0:
+                raise ValueError("a VA cell needs negative dielectric anisotropy (eps_par < eps_perp)")
+            if not 45 < pretilt <= 90:
+                raise ValueError("a VA cell's pretilt_deg lies in (45, 90]")
+        if not 0 < _finite("mirror_reflectance", self.mirror_reflectance) <= 1:
+            raise ValueError("mirror_reflectance lies in (0, 1]")
+        _finite("alignment_azimuth_deg", self.alignment_azimuth_deg)
+        object.__setattr__(self, "cover_layers", tuple(self.cover_layers))
+        if not all(isinstance(layer, Layer) for layer in self.cover_layers):
+            raise ValueError("cover_layers holds Layer objects")
+        if self.incident_index is not None and _finite("incident_index", self.incident_index) <= 0:
+            raise ValueError("incident_index must be positive")
+        for name in ("gap_um", "pretilt_deg", "alignment_azimuth_deg", "mirror_reflectance"):
+            object.__setattr__(self, name, float(getattr(self, name)))
+
+    def incident_index_at(self, wavelength_nm: float) -> float:
+        if self.incident_index is not None:
+            return float(self.incident_index)
+        return self.material.indices(wavelength_nm)[0]
+
+    @property
+    def threshold_v(self) -> float:
+        """The analytic Freedericksz threshold of this mode (exact for zero pretilt from the substrate, ECB, or from
+        the normal, VA): ``pi * sqrt(K / (eps0 |delta_eps|))`` with ``K = K11`` (splay, ECB) or ``K33`` (bend, VA)."""
+
+        return freedericksz_threshold_v(self.material, self.mode)
+
+
+def freedericksz_threshold_v(material: Material, mode: CellMode) -> float:
+    """``V_th = pi * sqrt(K / (eps0 * |delta_eps|))``: ``K = K11`` for ECB (splay onset), ``K33`` for VA (bend
+    onset). Independent of the cell gap."""
+
+    k = (material.k11_pn if mode == "ECB" else material.k33_pn) * 1e-12
+    return math.pi * math.sqrt(k / (EPSILON_0 * abs(material.delta_eps)))
+
+
+@dataclass(frozen=True)
+class DriveMap:
+    """Gray level -> RMS drive voltage: entry ``g`` of ``voltages_v`` is the voltage of level ``g`` (levels
+    ``0 .. len - 1``). Build with :meth:`linear` (``v_min`` at level 0, ``v_max`` at the last level) or :meth:`table`."""
+
+    voltages_v: tuple[float, ...]
+    kind: Literal["LINEAR", "TABLE"] = "TABLE"
+
+    def __post_init__(self) -> None:
+        values = tuple(_finite("voltage", v) for v in self.voltages_v)
+        if len(values) < 2:
+            raise ValueError("a drive map has at least two levels")
+        if any(v < 0 for v in values):
+            raise ValueError("drive voltages are RMS values: not negative")
+        object.__setattr__(self, "voltages_v", values)
+
+    @classmethod
+    def linear(cls, levels: int, v_min: float, v_max: float) -> DriveMap:
+        if int(levels) != levels or levels < 2:
+            raise ValueError("levels is an integer >= 2")
+        levels = int(levels)
+        return cls(tuple(float(v) for v in np.linspace(float(v_min), float(v_max), levels)), "LINEAR")
+
+    @classmethod
+    def table(cls, voltages_v: Sequence[float]) -> DriveMap:
+        return cls(tuple(float(v) for v in voltages_v), "TABLE")
+
+    @property
+    def levels(self) -> int:
+        return len(self.voltages_v)
+
+    def voltage(self, level: int) -> float:
+        if int(level) != level or not 0 <= level < self.levels:
+            raise ValueError(f"level {level!r} is not one of 0 .. {self.levels - 1}")
+        return self.voltages_v[int(level)]
