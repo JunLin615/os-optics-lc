@@ -50,4 +50,6 @@ include = ["src/os_optics_lc", "tests", "README.md", "CHANGELOG.md", "LICENSE", 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers"
 testpaths = ["tests"]
-markers = ["engine: needs os-optics with the MODULATOR contract (skipped when it is absent)"]
+markers = [
+  "engine: needs os-optics with the MODULATOR contract (skipped when absent; fails with OS_OPTICS_LC_REQUIRE_ENGINE=1)",
+]

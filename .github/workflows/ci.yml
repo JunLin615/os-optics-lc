@@ -14,6 +14,8 @@ env:
 
 jobs:
   test:
+    # The library alone, in its locked environment: os-optics is not a dependency, so the engine tests skip here (-ra
+    # lists them). The engine job below runs them.
     name: test (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -23,6 +25,8 @@ jobs:
         python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -31,10 +35,99 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Install (locked; test extra)
         run: uv sync --frozen --extra test --python ${{ matrix.python }}
-      # os-optics is not installed here: its MODULATOR contract (0.15) is not on PyPI yet. The adapter tests that need
-      # it and all of tests/test_engine_equivalence.py are skipped (-ra lists them); their evidence is local-only until
-      # an engine job can install os-optics >= 0.15.
-      - name: Tests (engine adapter and equivalence tests skip without os-optics 0.15)
+      - name: Tests (the engine adapter and equivalence tests skip without os-optics)
         run: uv run --no-sync pytest
       - name: Build sdist and wheel
         run: uv build --out-dir dist
+
+  engine:
+    # The library with the engine: os-optics built from its public accepted source commit (OS_OPTICS_COMMIT) with its
+    # own build entry point and pinned build tools, installed into this repository's locked environment. The packages
+    # only os-optics needs take the versions and hashes of its own uv.lock; the packages this lock pins keep their
+    # locked versions (checked). The full suite then runs with OS_OPTICS_LC_REQUIRE_ENGINE=1: the engine adapter and
+    # library vs engine equivalence tests must be collected and a skipped test fails the job.
+    name: engine (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    env:
+      # JunLin615/os-optics main, merge of #180: os-optics 0.15.0 with the MODULATOR contract and MODULATOR_FIELD.
+      OS_OPTICS_COMMIT: c14a4808e2753e12a5cb691e66e06c8c55329cb5
+      # The Engine build id of that commit (computed from the wheel's sources): another source gives another id.
+      OS_OPTICS_BUILD_ID: 0.15.0+a6a5e251d9783144
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JunLin615/os-optics
+          ref: ${{ env.OS_OPTICS_COMMIT }}
+          path: os-optics-src
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Build os-optics at the pinned commit (its scripts/build_dist.py and hashed build tools)
+        shell: bash
+        run: |
+          test "$(git -C os-optics-src rev-parse HEAD)" = "$OS_OPTICS_COMMIT"
+          uv venv "$RUNNER_TEMP/engine-build" --python ${{ matrix.python }}
+          uv pip install --python "$RUNNER_TEMP/engine-build" --require-hashes \
+            -r os-optics-src/scripts/build-requirements.txt
+          "$RUNNER_TEMP/engine-build/bin/python" os-optics-src/scripts/build_dist.py --outdir "$RUNNER_TEMP/engine-dist"
+          python - "$RUNNER_TEMP/engine-dist/identity.json" <<'PY'
+          import json, os, sys
+          identity = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert identity["commit"] == os.environ["OS_OPTICS_COMMIT"], identity["commit"]
+          assert not identity["dirty"], identity
+          assert identity["engine_build_id"] == os.environ["OS_OPTICS_BUILD_ID"], identity["engine_build_id"]
+          wheel = next(f for f in identity["files"] if f["name"].endswith(".whl"))
+          print(f"os-optics {identity['version']} at {identity['commit']}, build {identity['engine_build_id']}, "
+                f"{wheel['name']} sha256 {wheel['sha256']}")
+          PY
+      - name: Install (locked; test extra; plus the os-optics wheel)
+        shell: bash
+        run: |
+          uv sync --frozen --extra test --python ${{ matrix.python }}
+          # Constraints: os-optics's locked runtime packages with their hashes, less the ones this lock pins (those
+          # stay as locked).
+          uv export --frozen --extra test --no-emit-project --no-header --no-annotate -o "$RUNNER_TEMP/lc-locked.txt"
+          uv export --project os-optics-src --frozen --no-dev --no-emit-project --no-header --no-annotate \
+            -o "$RUNNER_TEMP/engine-locked.txt"
+          constraints="$RUNNER_TEMP/engine-constraints.txt"
+          python - "$RUNNER_TEMP/lc-locked.txt" "$RUNNER_TEMP/engine-locked.txt" > "$constraints" <<'PY'
+          import re, sys
+          def entries(path):
+              # one entry per requirement: its "name==version" line and the indented "--hash" lines after it
+              name, block = None, []
+              for line in open(path, encoding="utf-8"):
+                  if line[:1].isspace() and name:
+                      block.append(line)
+                      continue
+                  if name:
+                      yield name, "".join(block)
+                  match = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)==", line)
+                  name, block = (re.sub(r"[-_.]+", "-", match.group(1)).lower(), [line]) if match else (None, [])
+              if name:
+                  yield name, "".join(block)
+          locked = {name for name, _ in entries(sys.argv[1])}
+          sys.stdout.writelines(block for name, block in entries(sys.argv[2]) if name not in locked)
+          PY
+          cat "$constraints"
+          uv pip install --constraints "$constraints" "$RUNNER_TEMP"/engine-dist/os_optics-*.whl
+          # The locked packages are unchanged (os-optics added packages only).
+          uv sync --frozen --extra test --python ${{ matrix.python }} --inexact --check
+          uv run --no-sync python -c "import importlib.metadata as m, numpy, scipy, os_optics
+          print('os-optics', m.version('os-optics'), os_optics.__file__)
+          print('numpy', numpy.__version__, 'scipy', scipy.__version__)"
+      - name: Tests (full suite with the engine; a skipped test fails)
+        env:
+          OS_OPTICS_LC_REQUIRE_ENGINE: "1"
+        run: uv run --no-sync pytest

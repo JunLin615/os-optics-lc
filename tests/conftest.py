@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from os_optics_lc import Cauchy, Cell, DriveMap, Material
@@ -38,3 +40,36 @@ def va_cell() -> Cell:
 @pytest.fixture
 def drive() -> DriveMap:
     return DriveMap.linear(32, 0.0, 5.0)
+
+
+#: ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (the CI engine job): the session must collect tests marked ``engine``, and a
+#: skipped test (an engine test without os-optics, or any other) fails instead of passing silently. An expected failure
+#: (xfail) is not a skip.
+REQUIRE_ENGINE = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE") == "1"
+
+
+def _required(report) -> None:
+    reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else str(report.longrepr)
+    report.outcome = "failed"
+    report.longrepr = f"skipped with OS_OPTICS_LC_REQUIRE_ENGINE=1, which allows no skip: {reason}"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(collector):
+    report = yield
+    if REQUIRE_ENGINE and report.skipped:
+        _required(report)
+    return report
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    if REQUIRE_ENGINE and report.skipped and not hasattr(report, "wasxfail"):
+        _required(report)
+    return report
+
+
+def pytest_collection_finish(session):
+    if REQUIRE_ENGINE and not any(item.get_closest_marker("engine") for item in session.items):
+        raise pytest.UsageError("OS_OPTICS_LC_REQUIRE_ENGINE=1 but no test marked 'engine' was collected")

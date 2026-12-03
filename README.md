@@ -16,9 +16,10 @@ uv run pytest
 
 The engine adapter needs os-optics with the `MODULATOR` contract, 0.15 and later. That version is not published yet,
 so the package has no `engine` extra (one would resolve os-optics 0.14, which the adapter refuses): install os-optics
->= 0.15 into the same environment separately, for example from its source tree (see *Development*). The adapter tests
-skip when that contract is not installed, and the library vs engine equivalence tests skip when os-optics has no
-`MODULATOR_FIELD` analysis (see *Using with os-optics*).
+>= 0.15 into the same environment separately, for example from its source tree at the commit CI uses (see
+*Development*). The adapter tests skip when that contract is not installed, and the library vs engine equivalence tests
+skip when os-optics has no `MODULATOR_FIELD` analysis (see *Using with os-optics*). Both are marked `engine`; with
+`OS_OPTICS_LC_REQUIRE_ENGINE=1` a skipped test fails instead.
 
 ## Scope
 
@@ -182,11 +183,19 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 
 - `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter and equivalence tests, install os-optics
   with the `MODULATOR` contract and the `MODULATOR_FIELD` analysis into the same environment, for example
-  `uv pip install -e ../os-optics`, then run `uv run --no-sync pytest`.
-- Supported Python: 3.11 and later. CI runs 3.11 and 3.13 without os-optics (it is not a locked dependency), so
-  there the adapter tests that need the `MODULATOR` contract and every library vs engine equivalence test are
-  skipped. Until os-optics 0.15 is published, the equivalence evidence above comes from local runs against an
-  os-optics 0.15 source tree only.
+  `uv pip install ../os-optics` from a checkout at the commit CI uses, then run
+  `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With that variable the session must collect the `engine`
+  tests, and a skipped test (an engine test without os-optics, or any other) fails.
+- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs two jobs, each on Python 3.11 and 3.13:
+  - `test`: the suite in the locked environment without os-optics (it is not a dependency), so the `engine` tests
+    skip there, then the sdist and wheel build.
+  - `engine`: os-optics from its public source, commit `c14a4808e2753e12a5cb691e66e06c8c55329cb5` (os-optics 0.15.0,
+    Engine build id `0.15.0+a6a5e251d9783144`, both checked). The wheel is built with that commit's own
+    `scripts/build_dist.py` and hashed build tools and installed into the locked environment. The packages only
+    os-optics needs take the versions and hashes of its `uv.lock`; the locked packages are left as locked (checked).
+    The full suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so the adapter tests and the equivalence tests
+    above run on every pull request and every push to `main`. When os-optics 0.15 is on PyPI, the pin can move to the
+    release and an `engine` extra can be added.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
 
