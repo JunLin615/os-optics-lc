@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.1.0.dev0, not published)
+## 0.1.0
 
 ### Added
 
@@ -26,13 +26,11 @@
   native `LINEAR` response give the same `FOURIER_LENS` and `ORDERS` results. README section *Using with os-optics*
   documents the handoff interface and the evidence.
 
-- **CI engine job**: on Python 3.11 and 3.13, builds os-optics from its public source commit
-  `c14a4808e2753e12a5cb691e66e06c8c55329cb5` (0.15.0, Engine build id checked) with that commit's
-  `scripts/build_dist.py`, installs it into the locked environment (the locked packages unchanged, checked) and runs
-  the full suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. That variable (`tests/conftest.py`) makes any skipped test fail
-  and requires the `engine` tests to be collected; the adapter tests in `tests/test_engine.py` now carry the `engine`
-  marker too. The `test` job still runs the locked environment without os-optics and builds the sdist and wheel;
-  its checkout no longer persists credentials.
+- **`engine` extra**: `python -m pip install "os-optics-lc[engine]"` installs os-optics 0.15 beside the library.
+- **CI engine job**: on Python 3.11 and 3.13, builds os-optics 0.15.0 from its public release commit
+  `c1951811a9704b644d698199338e729ceb9fa4ef` (Engine build id checked) with that commit's `scripts/build_dist.py`,
+  installs it into the locked environment and runs the full suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so any skipped
+  test fails. The `test` job runs the locked environment without os-optics and builds the sdist and wheel.
 
 ### Fixed
 
@@ -52,9 +50,3 @@
 - **Equivalence evidence wording**: the calibrated ideal-limit table matches its targets by construction; the section
   is described as an engine `TABLE` vs native `LINEAR` path check, and a new uncalibrated analytic check compares an
   undeformed cell's engine table with `2 k0 (n_e - n_o) d` at four wavelengths.
-
-### Removed
-
-- **The `engine` extra**: it resolved os-optics 0.14, which the adapter refuses, and an `os-optics>=0.15` extra cannot
-  be locked before that release. Install os-optics >= 0.15 separately. The CI `test` job runs without it (the adapter
-  and equivalence tests that need it skip there); the CI `engine` job installs it from source and runs them.

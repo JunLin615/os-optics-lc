@@ -5,21 +5,27 @@ Liquid-crystal cell physics for reflective phase modulators (LCOS), as a small s
 field, what complex field does the device reflect at its reference plane? An optional adapter turns the answer into
 the response tables of the [os-optics](https://github.com/JunLin615/os-optics) `MODULATOR` device model.
 
-Status: 0.1.0.dev0, unreleased.
+Status: 0.1.0, alpha.
 
-## Install and test
+## Install
+
+```
+python -m pip install os-optics-lc            # the cell physics library (numpy, scipy)
+python -m pip install "os-optics-lc[engine]"  # with os-optics 0.15 for the adapter
+```
+
+Python 3.11 or newer. The adapter `os_optics_lc.engine` needs os-optics with the `MODULATOR` contract (0.15 and
+later), which the `engine` extra installs.
+
+## Test from source
 
 ```
 uv sync --frozen --extra test
 uv run pytest
 ```
 
-The engine adapter needs os-optics with the `MODULATOR` contract, 0.15 and later. That version is not published yet,
-so the package has no `engine` extra (one would resolve os-optics 0.14, which the adapter refuses): install os-optics
->= 0.15 into the same environment separately, for example from its source tree at the commit CI uses (see
-*Development*). The adapter tests skip when that contract is not installed, and the library vs engine equivalence tests
-skip when os-optics has no `MODULATOR_FIELD` analysis (see *Using with os-optics*). Both are marked `engine`; with
-`OS_OPTICS_LC_REQUIRE_ENGINE=1` a skipped test fails instead.
+Without os-optics the adapter tests skip, and so do the library vs engine equivalence tests (see *Using with
+os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a skipped test fails instead.
 
 ## Scope
 
@@ -181,21 +187,17 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 
 ## Development
 
-- `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter and equivalence tests, install os-optics
-  with the `MODULATOR` contract and the `MODULATOR_FIELD` analysis into the same environment, for example
-  `uv pip install ../os-optics` from a checkout at the commit CI uses, then run
-  `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With that variable the session must collect the `engine`
-  tests, and a skipped test (an engine test without os-optics, or any other) fails.
+- `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter and equivalence tests, add the engine:
+  `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
+  that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
+  any other) fails.
 - Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs two jobs, each on Python 3.11 and 3.13:
-  - `test`: the suite in the locked environment without os-optics (it is not a dependency), so the `engine` tests
-    skip there, then the sdist and wheel build.
-  - `engine`: os-optics from its public source, commit `c14a4808e2753e12a5cb691e66e06c8c55329cb5` (os-optics 0.15.0,
-    Engine build id `0.15.0+a6a5e251d9783144`, both checked). The wheel is built with that commit's own
-    `scripts/build_dist.py` and hashed build tools and installed into the locked environment. The packages only
-    os-optics needs take the versions and hashes of its `uv.lock`; the locked packages are left as locked (checked).
-    The full suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so the adapter tests and the equivalence tests
-    above run on every pull request and every push to `main`. When os-optics 0.15 is on PyPI, the pin can move to the
-    release and an `engine` extra can be added.
+  - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
+    the sdist and wheel build.
+  - `engine`: os-optics 0.15.0 built from its public release commit `c1951811a9704b644d698199338e729ceb9fa4ef`
+    (Engine build id `0.15.0+a1659f83f867cdf9`, both checked) with that commit's own `scripts/build_dist.py` and
+    hashed build tools, installed into the locked environment (the locked packages unchanged, checked). The full
+    suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1` on every pull request and every push to `main`.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run only
   builds and checks). See `RELEASING.md`.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
