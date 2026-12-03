@@ -96,7 +96,8 @@ STIFF = positive_material(k33_pn=40.0, eps_par=30.0)
 
 
 @pytest.mark.parametrize(
-    "cell", [Cell(positive_material(), 3.0, "ECB", 2.0), Cell(STIFF, 3.0, "ECB", 1.0), Cell(negative_material(), 3.0, "VA", 88.0)],
+    "cell",
+    [Cell(positive_material(), 3.0, "ECB", 2.0), Cell(STIFF, 3.0, "ECB", 1.0), Cell(negative_material(), 3.0, "VA", 88.0)],
     ids=["ECB", "ECB-stiff", "VA"],
 )
 def test_fine_grids_converge_and_refine_at_second_order(cell):
