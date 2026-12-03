@@ -68,6 +68,13 @@ These are the conventions of the os-optics `MODULATOR` model.
   0 (`"LEVEL_0"`). Amplitudes are `|R_aa| / sqrt(mirror_reflectance)`, to be used with
   `reflectance = mirror_reflectance` on the model. `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
   library field in this convention. `device_plane_field` reproduces it from an os-optics model.
+- **Table resolution.** Table phases (rad) and amplitudes are written on a fixed `1e-9` grid (`TABLE_QUANTUM`, round
+  half to even), not to 15 significant digits. The grid is 20 times coarser than the solver's accuracy (converging the
+  director further moves a phase by about `5e-11` rad), and far coarser than the differences between environments:
+  BLAS kernels, thread counts and the numpy/scipy versions of the Python 3.11 and 3.13 locks move a phase by at most
+  `3e-14` rad. A regenerated table, and so its model and os-optics response digest, is therefore byte-identical
+  across environments, unless a value lies within that noise of a half-quantum rounding boundary (about `6e-5` per
+  entry). Such an entry differs by one quantum, `1e-9`.
 
 ## Using with os-optics
 
@@ -112,8 +119,8 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 
 - **Direct library vs adapter vs engine** (`DEVICE_PLANE`), for a uniform gray and for a blazed grating with a marker
   pixel. Results on this machine:
-  - The direct field (`pattern_field`, its own director solves) and the adapter field agree within `2e-11` of the
-    largest field value.
+  - The direct field (`pattern_field`, its own director solves) and the adapter field agree within `3.7e-10` of the
+    largest field value (tolerance `1e-9`): the tables' `1e-9` grid moves a pixel's field by at most `5e-10`.
   - The adapter field and the engine field agree within `7.1e-10` of the largest field value. The tolerance is `5e-9`:
     the engine's document rounds maps to `1e-9` of their largest value.
   - The engine's per-pixel phases equal the table's, and the marker sits at its original index.

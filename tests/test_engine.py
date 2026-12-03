@@ -10,7 +10,18 @@ import numpy as np
 import pytest
 
 from os_optics_lc import DriveMap, __version__, lookup_table, pattern_field
-from os_optics_lc.engine import decimal_text, device_plane_field, pixel_centres_mm, to_modulator_model, to_phase_response
+from os_optics_lc import Cell
+from os_optics_lc.engine import (
+    TABLE_QUANTUM,
+    decimal_text,
+    device_plane_field,
+    pixel_centres_mm,
+    quantized_text,
+    to_modulator_model,
+    to_phase_response,
+)
+
+from conftest import negative_material, positive_material
 
 
 def _has_contract() -> bool:
@@ -41,6 +52,54 @@ def test_decimal_text_is_canonical():
     assert decimal_text(1e-7) == "0.0000001"
     assert decimal_text(123.0) == "123"
     assert decimal_text(2.0 / 3.0) == "0.666666666666667"
+
+
+def test_quantized_text_is_the_canonical_spelling_on_the_table_grid():
+    assert TABLE_QUANTUM == pytest.approx(1e-9, rel=1e-15)
+    assert quantized_text(13.6669721200958) == quantized_text(13.6669721200957) == "13.66697212"
+    assert quantized_text(-6.283185307179586) == "-6.283185307"
+    assert quantized_text(0.99999999995) == quantized_text(1.0) == "1"
+    assert quantized_text(-4e-10) == quantized_text(-0.0) == "0"  # no negative zero
+    assert quantized_text(0.0625, places=3) == "0.062" and quantized_text(0.1875, places=3) == "0.188"  # half to even
+    assert quantized_text(2.0, places=0) == "2"
+    with pytest.raises(ValueError):
+        quantized_text(float("nan"))
+
+
+@pytest.mark.parametrize(
+    ("mode", "method"), [("ECB", "jones"), ("ECB", "berreman"), ("VA", "jones"), ("VA", "berreman")],
+)
+def test_table_text_does_not_change_with_solver_noise(mode, method):
+    # The text must not carry the solver's or the BLAS kernel's roundoff (at most 3e-14 rad between environments):
+    # inputs perturbed by 1e-13 (relative) move the raw values by about 1e-12 rad, 1000 times below the 1e-9 grid, and
+    # give the same text. The residual risk is a value within that change of a half-quantum rounding boundary: there
+    # the two texts differ by exactly one quantum (here the VA Berreman level 48 lies 2.3e-13 rad from one).
+    if mode == "ECB":
+        cell = Cell(positive_material(), 3.0, "ECB", 2.0, alignment_azimuth_deg=30.0, mirror_reflectance=0.9)
+    else:
+        cell = Cell(negative_material(), 3.0, "VA", 88.0)
+    if method == "berreman":
+        cell = dataclasses.replace(cell, mirror_reflectance=1.0)  # (a lossy mirror under an air top is refused)
+    voltages = np.linspace(0.0, 6.0, 64)
+    drive = DriveMap.table(voltages)
+    nudged_cell = dataclasses.replace(cell, gap_um=cell.gap_um * (1 + 1e-13))
+    nudged_drive = DriveMap.table(voltages * (1 + 1e-13))
+    a = to_phase_response(cell, drive, WAVELENGTH, method=method, validate=False)
+    b = to_phase_response(nudged_cell, nudged_drive, WAVELENGTH, method=method, validate=False)
+    raw_a = lookup_table(cell, drive, WAVELENGTH, method=method).retardance_rad
+    raw_b = lookup_table(nudged_cell, nudged_drive, WAVELENGTH, method=method).retardance_rad
+    change = float(np.max(np.abs(raw_a - raw_b)))
+    assert 0 < change < 1e-11  # the perturbation is real, and 100 times below the grid
+    to_boundary = np.abs(np.abs(raw_a / TABLE_QUANTUM) % 1 - 0.5) * TABLE_QUANTUM  # distance to the nearest half quantum
+    clear = to_boundary > 2 * change
+    assert np.count_nonzero(clear) >= len(raw_a) - 1
+    for text_a, text_b, raw, is_clear in zip(a["phase_rad"], b["phase_rad"], raw_a, clear):
+        assert len(text_a.partition(".")[2]) <= 9 and abs(float(text_a) - raw) <= TABLE_QUANTUM / 2
+        if is_clear:
+            assert text_a == text_b
+        else:
+            assert abs(float(text_a) - float(text_b)) <= 1.001 * TABLE_QUANTUM
+    assert a["amplitude"] == b["amplitude"]
 
 
 def test_pixel_indexing_matches_the_engine_convention():
@@ -80,12 +139,13 @@ def test_phase_response_is_a_valid_engine_table(cell, small_drive):
     assert payload["wavelength_nm"] == "532"
     table = lookup_table(cell, small_drive, WAVELENGTH)
     phases = np.array([float(v) for v in payload["phase_rad"]])
-    assert np.allclose(phases, table.retardance_rad, rtol=0, atol=1e-12)
-    amplitudes = np.array([float(v) for v in payload["amplitude"]])
-    assert np.allclose(amplitudes, 1.0, atol=1e-12)  # lossless layer: |R_aa| = sqrt(R)
+    assert payload["phase_rad"] == [quantized_text(v) for v in table.retardance_rad]  # the 1e-9 grid
+    assert np.allclose(phases, table.retardance_rad, rtol=0, atol=TABLE_QUANTUM / 2)
+    assert payload["amplitude"] == ["1"] * small_drive.levels  # lossless layer: |R_aa| = sqrt(R)
     level0 = to_phase_response(cell, small_drive, WAVELENGTH, reference="LEVEL_0")
     assert level0["phase_rad"][0] == "0"
-    assert float(level0["phase_rad"][-1]) == pytest.approx(table.retardance_rad[-1] - table.retardance_rad[0], abs=1e-12)
+    assert float(level0["phase_rad"][-1]) == pytest.approx(table.retardance_rad[-1] - table.retardance_rad[0],
+                                                           abs=TABLE_QUANTUM / 2)
 
 
 @engine
@@ -132,7 +192,7 @@ def test_direct_library_field_equals_the_engine_adapter_field(cell, small_drive,
     assert engine_field.reflected_power_ratio == pytest.approx(0.95 * cell.mirror_reflectance, rel=1e-9)
     assert x_mm[0] < 0 and y_mm[0] > 0
     marker = lookup_table(cell, small_drive, WAVELENGTH, levels=[15], method=method).retardance_rad[0]
-    assert engine_field.phase_rad[0, 0] == pytest.approx(marker, abs=1e-12)
+    assert engine_field.phase_rad[0, 0] == float(quantized_text(marker))  # the table's 1e-9 grid
 
 
 @engine

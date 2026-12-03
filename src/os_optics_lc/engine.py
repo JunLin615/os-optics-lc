@@ -25,13 +25,22 @@ default): a pattern then reproduces the library's field up to the common factor 
 ``reference="LEVEL_0"`` subtracts the first level's value instead (phase 0 at level 0, like a ``LINEAR`` response); it
 loses the relative phase of the two axes. Amplitudes are ``|R_aa| / sqrt(mirror_reflectance)``, so the table's
 amplitude times the model's ``reflectance`` reproduces the reflected power.
+
+Table resolution. ``phase_rad`` (rad) and ``amplitude`` are written on a fixed decimal grid of
+:data:`TABLE_QUANTUM` = ``1e-9`` (round half to even of the exact binary value), not to 15 significant digits. The grid
+lies well above the computed values' accuracy: converging the director solve further moves a phase by about ``5e-11``
+rad (20 times less), and BLAS kernels, thread counts and numpy/scipy versions move it by at most ``3e-14`` rad (measured
+on the Python 3.11 and 3.13 locks and with another OpenBLAS core type). So a regenerated table, its model and its
+os-optics response digest are byte-identical across environments, except when a value lies within that noise of a
+half-quantum rounding boundary: about ``6e-5`` per entry, then the two texts differ in that entry by one quantum. The
+rounding moves the field a pixel applies by at most ``5e-10`` of its amplitude.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from typing import Literal, Sequence
 
 import numpy as np
@@ -43,8 +52,12 @@ from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Method
 
 TableReference = Literal["ORTHOGONAL", "LEVEL_0"]
-#: Significant digits of the decimal strings written into engine payloads.
+#: Significant digits of the decimal strings of declared scalars (wavelength, pitch, fill factor, ...).
 DECIMAL_DIGITS = 15
+#: Decimal places of the computed table values (``phase_rad``, ``amplitude``): a grid of ``1e-9``.
+TABLE_DECIMAL_PLACES = 9
+#: The grid of the computed table values (module docstring, *Table resolution*).
+TABLE_QUANTUM = 10.0**-TABLE_DECIMAL_PLACES
 #: An amplitude above 1 by more than this is refused (an amplifying table is not a passive device).
 AMPLITUDE_SLACK = 1e-9
 
@@ -84,6 +97,25 @@ def decimal_text(value: float, digits: int = DECIMAL_DIGITS) -> str:
     return text
 
 
+def quantized_text(value: float, places: int = TABLE_DECIMAL_PLACES) -> str:
+    """Canonical decimal string of ``value`` on the grid ``10**-places``: the exact binary value rounded half to even,
+    then spelled like :func:`decimal_text`. The spelling of the computed table values (module docstring, *Table
+    resolution*)."""
+
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError("a decimal payload value must be finite")
+    with localcontext() as context:
+        context.prec = 400  # exact: a float64 has at most 1074 fractional binary digits, its integer part < 2**1024
+        number = Decimal(value).quantize(Decimal(1).scaleb(-int(places)), rounding=ROUND_HALF_EVEN)
+    if number.is_zero():
+        return "0"
+    text = format(number, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
 def to_phase_response(
     cell: Cell,
     drive: DriveMap,
@@ -97,8 +129,8 @@ def to_phase_response(
 ) -> dict:
     """``TabulatedPhaseResponseV1`` payload of every level of ``drive`` at ``wavelength_nm`` (normal incidence): entry
     ``g`` is the modulated-axis phase of level ``g`` (see the module docstring for ``reference``) and its relative
-    amplitude. ``validate`` parses it with the engine contract (needs os-optics); the returned dict is the contract's
-    JSON payload."""
+    amplitude, both on the ``1e-9`` grid (module docstring, *Table resolution*). ``validate`` parses it with the engine
+    contract (needs os-optics); the returned dict is the contract's JSON payload."""
 
     if reference not in ("ORTHOGONAL", "LEVEL_0"):
         raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
@@ -116,12 +148,12 @@ def to_phase_response(
     payload = {
         "kind": "TABLE",
         "wavelength_nm": decimal_text(wavelength_nm),
-        "phase_rad": [decimal_text(v) for v in phase],
-        "amplitude": [decimal_text(v) for v in amplitude],
+        "phase_rad": [quantized_text(v) for v in phase],
+        "amplitude": [quantized_text(v) for v in amplitude],
         "data_kind": "INDEPENDENTLY_COMPUTED",
         "source": (
             f"os-optics-lc {__version__} {method}; 1D Frank-Oseen director, n_z {n_z}; "
-            f"phase reference {reference}"
+            f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
         ),
     }
     if validate:
@@ -303,6 +335,7 @@ __all__ = [
     "decimal_text",
     "device_plane_field",
     "pixel_centres_mm",
+    "quantized_text",
     "to_modulator_model",
     "to_phase_response",
 ]

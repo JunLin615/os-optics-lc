@@ -32,3 +32,7 @@
   `1e-10` near `n_z = 384`, so finer grids raised `RuntimeError` after 400 iterations. A stable point now also counts
   as converged when its full Newton step is below `tol / 8` rad, and the converged state takes that step (polish).
   `DirectorProfile.step_rad` reports it; `lookup_table` sampling adds `director_max_step_rad`.
+- **Stable engine table text**: `to_phase_response` wrote phases and amplitudes to 15 significant digits, below the
+  solver's accuracy, so BLAS kernels and the numpy/scipy versions of the two CI legs changed up to 77 of 256 entries
+  (and the model's digest). They are now written on a fixed `1e-9` grid (`TABLE_QUANTUM`, `quantized_text`); the
+  `source` text states it. README *Conventions* gives the resolution and the remaining rounding-boundary risk.

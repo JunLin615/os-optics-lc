@@ -33,8 +33,9 @@ reopened (``load_run``) and analysed (``RunResults.modulator_field``, analysis `
      ``delivered_power_W / incident_power_on_array_W``.
 
    Tolerance: the engine's document rounds a map to ``1e-9`` of its largest value and scalars to 12 significant digits,
-   and the two sides solve the director independently (residual ``1e-10``): fields agree within ``5e-9`` of the largest
-   field value, powers within ``1e-9`` relative.
+   the tables are written on a ``1e-9`` grid (a pixel's field moves by at most ``5e-10``) and the direct library field
+   solves the director independently: fields agree within ``5e-9`` of the largest field value (direct vs adapter within
+   ``1e-9``), powers within ``1e-9`` relative.
 
 2. **Common ideal limit vs the native fast path.** An ideal cell (a perfect mirror, an index-matched cover: no interface
    reflection, the lossless normal-incidence Jones round trip, local 1D pixels: ideal phase steps) driven through a drive
@@ -222,7 +223,7 @@ def test_direct_library_adapter_and_engine_device_plane_fields_agree(tmp_path, l
     engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
 
     scale = float(np.max(np.abs(direct)))
-    assert np.max(np.abs(adapter.field[region] - direct)) <= 1e-9 * scale
+    assert np.max(np.abs(adapter.field[region] - direct)) <= 1e-9 * scale  # the tables' 1e-9 grid: at most 5e-10
     assert np.max(np.abs(engine - adapter.field[region])) <= FIELD_TOLERANCE * scale
     assert np.max(np.abs(engine - direct)) <= FIELD_TOLERANCE * scale
     # the modulated-axis component alone (the engine's field_a, on the cell's alignment direction)
