@@ -298,6 +298,7 @@ def reflect(
             "n_z": director.n_z,
             "sublayer_um": director.gap_um / director.n_z,
             "director_residual": director.residual,
+            "director_step_rad": director.step_rad,
             "director_tolerance": director.tolerance,
             "director_iterations": director.iterations,
             "incident_index": cell.incident_index_at(wavelength_nm),

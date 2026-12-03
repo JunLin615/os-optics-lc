@@ -112,7 +112,11 @@ def lookup_table(
         power_ratio=np.array([r.power_ratio for r in results]),
         incident=incident,
         directors=tuple(profiles[v] for v in voltages),
-        sampling={**results[0].sampling, "director_max_residual": max(p.residual for p in profiles.values())},
+        sampling={
+            **results[0].sampling,
+            "director_max_residual": max(p.residual for p in profiles.values()),
+            "director_max_step_rad": max(p.step_rad for p in profiles.values()),
+        },
     )
 
 

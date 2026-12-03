@@ -25,3 +25,10 @@
   polarization basis and power normalization. A library table calibrated to the analytic linear phase and the engine's
   native `LINEAR` response give the same `FOURIER_LENS` and `ORDERS` results. README section *Using with os-optics*
   documents the handoff interface and the evidence.
+
+### Fixed
+
+- **Director convergence on fine grids**: the residual's roundoff floor grows as `eps n_z^2` and passed the default
+  `1e-10` near `n_z = 384`, so finer grids raised `RuntimeError` after 400 iterations. A stable point now also counts
+  as converged when its full Newton step is below `tol / 8` rad, and the converged state takes that step (polish).
+  `DirectorProfile.step_rad` reports it; `lookup_table` sampling adds `director_max_step_rad`.

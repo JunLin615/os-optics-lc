@@ -19,10 +19,23 @@ a damped Newton method with the analytic gradient and Hessian (the field term ad
 form the energy scales as ``K11 / d`` times a function of ``eps0 V^2 / K11`` only: the director profile in ``u`` does
 not depend on the gap.
 
-Convergence. The solve stops when the largest discrete Euler-Lagrange residual ``max |dF/dt_i| / (h K11 / d)``
-(dimensionless) is below ``tol`` (default ``1e-10``) at a stable point (positive-definite Hessian). A converged saddle
-(the undeformed state above the threshold) is left along its unstable mode. The profile reports ``residual``,
-``iterations`` and ``converged``; a solve that does not converge raises ``RuntimeError``.
+Convergence. The Euler-Lagrange residual is ``max |dF/dt_i| / (h K11 / d)`` (dimensionless). At a stable point
+(positive-definite Hessian) the solve has converged when either
+
+* the residual is below ``tol`` (default ``1e-10``), or
+* the full Newton step changes no tilt by more than ``tol / 8`` rad: the tilt change that a residual of ``tol`` drives
+  through the elastic operator of unit stiffness (the largest ``|w|`` with ``|w''| = tol``, ``w(0) = w(1) = 0``).
+
+The second test is needed on fine grids: one rounding unit of a node tilt moves the residual by about ``eps n_z^2``
+(``eps`` the float64 rounding unit), so the residual of the best representable state is a roundoff floor that passes
+``1e-10`` near ``n_z = 384`` (``1.5e-10`` at ``n_z = 512``, ``2e-9`` for a stiff material at ``n_z = 1024``), while the
+Newton step, the remaining tilt error, still falls below ``tol / 8`` (its own floor is a few ``1e-12`` rad at ``n_z =
+1024``). The converged state then takes that last full Newton step (polish): its tilt differs from the discrete
+minimizer by ``O(step^2)`` plus roundoff, whichever iteration passed the test, so the result does not depend on the
+rounding noise at the threshold of the test. A converged saddle (the undeformed state above the threshold) is left
+along its unstable mode. The profile reports ``residual`` (of the returned state; on fine grids it can sit at the
+roundoff floor, above ``tol``), ``step_rad`` (the largest tilt change of the polishing step), ``iterations`` and
+``converged``; a solve that does not converge raises ``RuntimeError``.
 """
 
 from __future__ import annotations
@@ -40,6 +53,8 @@ from .cell import EPSILON_0, Cell
 DEFAULT_N_Z = 128
 #: Default convergence tolerance on the dimensionless Euler-Lagrange residual.
 DEFAULT_TOL = 1e-10
+#: A Newton step below ``STEP_TOL_FACTOR * tol`` rad also counts as converged (module docstring, *Convergence*).
+STEP_TOL_FACTOR = 0.125
 #: Newton iteration cap.
 MAX_ITERATIONS = 400
 #: Largest tilt change (rad) of one Newton step.
@@ -54,7 +69,9 @@ class DirectorProfile:
 
     ``u`` (``n_z + 1`` nodes, 0 at the mirror, 1 at the top electrode) and ``z_um = u * gap_um``; ``tilt_rad`` at the
     nodes (from the substrate plane); ``field_v_per_um`` is ``E_z`` on each interval (``n_z`` midpoints ``z_mid_um``).
-    ``azimuth_deg`` is the in-plane director azimuth (device frame)."""
+    ``azimuth_deg`` is the in-plane director azimuth (device frame). ``residual`` is the Euler-Lagrange residual of the
+    returned state and ``step_rad`` the largest tilt change of the final (polishing) Newton step (module docstring,
+    *Convergence*)."""
 
     gap_um: float
     voltage_v: float
@@ -68,6 +85,7 @@ class DirectorProfile:
     iterations: int
     tolerance: float
     threshold_v: float
+    step_rad: float = 0.0
 
     @property
     def n_z(self) -> int:
@@ -99,6 +117,7 @@ class DirectorProfile:
         return DirectorProfile(
             float(gap_um), self.voltage_v, self.u, self.tilt_rad, self.field_v_per_um * scale, self.azimuth_deg,
             self.pretilt_deg, self.converged, self.residual, self.iterations, self.tolerance, self.threshold_v,
+            self.step_rad,
         )
 
 
@@ -212,15 +231,26 @@ def solve_director(
     iterations = 0
     converged = False
     residual = math.inf
+    newton_step = math.inf
+    step_tol = STEP_TOL_FACTOR * tol
     value, grad, hess, s_total, eps = energy.all(x)
-    while iterations < MAX_ITERATIONS:
+    while True:
         residual = _residual(grad, energy.h)
-        if residual < tol:
-            try:
-                cho_factor(hess)
+        try:
+            factor = cho_factor(hess)
+        except LinAlgError:
+            factor = None
+        if factor is not None:
+            newton = -cho_solve(factor, grad)
+            newton_step = float(np.max(np.abs(newton)))
+            if residual < tol or newton_step <= step_tol:
                 converged = True
                 break
-            except LinAlgError:
+        else:
+            newton_step = math.inf
+            if residual < tol:
+                if iterations >= MAX_ITERATIONS:
+                    break
                 # A saddle (the undeformed state above the threshold): leave it along the unstable mode.
                 _, vecs = eigh(hess, subset_by_index=[0, 0])
                 mode = vecs[:, 0] * np.sign(vecs[np.argmax(np.abs(vecs[:, 0])), 0])
@@ -228,15 +258,20 @@ def solve_director(
                 value, grad, hess, s_total, eps = energy.all(x)
                 iterations += 1
                 continue
+        if iterations >= MAX_ITERATIONS:
+            break
         scale = float(np.max(np.abs(np.diag(hess))))
         accepted = False
         for _ in range(60):
-            try:
-                factor = cho_factor(hess + mu * np.eye(len(x)))
-            except LinAlgError:
-                mu = max(10.0 * mu, 1e-8 * scale)
-                continue
-            step = -cho_solve(factor, grad)
+            if mu == 0.0 and factor is not None:
+                step = newton.copy()
+            else:
+                try:
+                    damped = cho_factor(hess + mu * np.eye(len(x)))
+                except LinAlgError:
+                    mu = max(10.0 * mu, 1e-8 * scale)
+                    continue
+                step = -cho_solve(damped, grad)
             biggest = float(np.max(np.abs(step)))
             if biggest > MAX_STEP_RAD:
                 step *= MAX_STEP_RAD / biggest
@@ -253,9 +288,13 @@ def solve_director(
             break
     if not converged:
         raise RuntimeError(
-            f"the director solve did not converge at {voltage_v} V (residual {residual:.3e} > tol {tol:.1e} after "
-            f"{iterations} iterations)"
+            f"the director solve did not converge at {voltage_v} V (residual {residual:.3e} > tol {tol:.1e} and "
+            f"Newton step {newton_step:.3e} rad > {step_tol:.2e} rad after {iterations} iterations)"
         )
+    # Polish: the last full Newton step (module docstring, *Convergence*).
+    x = x + newton
+    value, grad, hess, s_total, eps = energy.all(x)
+    residual = _residual(grad, energy.h)
     theta = energy.full(x)
     gap_m = cell.gap_um * 1e-6
     field = voltage_v / (gap_m * s_total * eps) * 1e-6  # V/um on each interval
@@ -272,6 +311,7 @@ def solve_director(
         iterations=iterations,
         tolerance=tol,
         threshold_v=cell.threshold_v,
+        step_rad=newton_step,
     )
 
 
