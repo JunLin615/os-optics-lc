@@ -36,3 +36,17 @@
   solver's accuracy, so BLAS kernels and the numpy/scipy versions of the two CI legs changed up to 77 of 256 entries
   (and the model's digest). They are now written on a fixed `1e-9` grid (`TABLE_QUANTUM`, `quantized_text`); the
   `source` text states it. README *Conventions* gives the resolution and the remaining rounding-boundary risk.
+- **Per-pixel incident arrays**: `pattern_field` built the table of a `(rows, columns, 2)` incident array for an
+  x-polarized wave, so `table.power_ratio` described an unrelated field. The table now uses the modulated-axis default
+  (documented), and `PatternField.power_ratio` gives the pattern's own reflected over incident power.
+- **Stokes wording**: `S3 > 0` is `arg(E_y) - arg(E_x) = +90 deg` (left circular facing the source, os-optics
+  `s3 = +1`), not "E_y leads E_x" in time under `exp(-i omega t)`. The computed sign is unchanged and now pinned.
+- **Equivalence evidence wording**: the calibrated ideal-limit table matches its targets by construction; the section
+  is described as an engine `TABLE` vs native `LINEAR` path check, and a new uncalibrated analytic check compares an
+  undeformed cell's engine table with `2 k0 (n_e - n_o) d` at four wavelengths.
+
+### Removed
+
+- **The `engine` extra**: it resolved os-optics 0.14, which the adapter refuses, and an `os-optics>=0.15` extra cannot
+  be locked before that release. Install os-optics >= 0.15 separately. CI runs without it, so the adapter and
+  equivalence tests that need it are skipped there.
