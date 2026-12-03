@@ -21,10 +21,10 @@
   package's own exact version into install commands, or add placeholder links whose only purpose is a later release
   update. A feature that needs another repository's not-yet-published `main` links that repository's source and gives
   the source-install instruction it needs.
-- Real version constraints live in `pyproject.toml` (`__version__` in `src/os_optics_lc/_version.py`, the `engine`
-  extra's os-optics range) and in the workflows: the engine source commit and build id are `OS_OPTICS_COMMIT` and
-  `OS_OPTICS_BUILD_ID` in `ci.yml`, checked there.
-- The release workflow verifies the actual distributions and records its evidence in the workflow run and the GitHub
-  release. A release needs no wording-only follow-up PR; `CHANGELOG.md` keeps the release notes.
+- Real version constraints live in the package metadata (`__version__` in `src/os_optics_lc/_version.py`, read by
+  hatch, and the `engine` extra's os-optics range in `pyproject.toml`) and in the workflows: the engine source commit
+  and build id are `OS_OPTICS_COMMIT` and `OS_OPTICS_BUILD_ID` in `ci.yml`, checked there.
+- The release workflow verifies the actual distributions and records its evidence in its workflow run; the GitHub
+  release and `CHANGELOG.md` carry the release notes. A release needs no wording-only follow-up PR.
 - A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature, or
   an example that does not run, is a defect worth an issue.
