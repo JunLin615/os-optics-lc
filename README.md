@@ -196,6 +196,8 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     The full suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so the adapter tests and the equivalence tests
     above run on every pull request and every push to `main`. When os-optics 0.15 is on PyPI, the pin can move to the
     release and an `engine` extra can be added.
+- Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run only
+  builds and checks). See `RELEASING.md`.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
 
