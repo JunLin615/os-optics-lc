@@ -102,6 +102,26 @@ def test_table_text_does_not_change_with_solver_noise(mode, method):
     assert a["amplitude"] == b["amplitude"]
 
 
+def test_an_undeformed_cell_table_is_the_analytic_retardance():
+    # An analytic ideal limit with no calibration: below the Freedericksz threshold a zero-pretilt ECB cell stays
+    # undeformed, so with the Jones round trip on a perfect mirror every level's table phase (reference ORTHOGONAL) is
+    # the round-trip retardance 2 k0 (n_e - n_o) d at that wavelength (Cauchy dispersion), and every amplitude is 1.
+    cell = Cell(positive_material(), 3.0, "ECB", 0.0, alignment_azimuth_deg=30.0)
+    drive = DriveMap.linear(5, 0.0, 0.9 * cell.threshold_v)
+    wavelengths = [450.0, 532.0, 633.0, 1064.0]
+    model = to_modulator_model(cell, drive, wavelengths, pixel_count=(4, 2), pitch_mm=(0.008, 0.008), fill_factor=1.0,
+                               validate=_has_contract())
+    for wavelength, response in zip(wavelengths, model["phase_responses"]):
+        n_o, n_e = cell.material.indices(wavelength)
+        analytic = 2 * (2 * math.pi / (wavelength * 1e-3)) * (n_e - n_o) * cell.gap_um
+        phases = np.array([float(v) for v in response["phase_rad"]])
+        assert np.max(np.abs(phases - analytic)) <= TABLE_QUANTUM / 2 + 1e-12
+        assert response["amplitude"] == ["1"] * drive.levels
+    assert len({tuple(r["phase_rad"]) for r in model["phase_responses"]}) == len(wavelengths)  # dispersion is resolved
+    level0 = to_phase_response(cell, drive, 532.0, reference="LEVEL_0", validate=False)
+    assert level0["phase_rad"] == ["0"] * drive.levels
+
+
 def test_pixel_indexing_matches_the_engine_convention():
     x, y = pixel_centres_mm((4, 3), (0.01, 0.02))
     assert x.tolist() == pytest.approx([-0.015, -0.005, 0.005, 0.015])  # column 0 at -X

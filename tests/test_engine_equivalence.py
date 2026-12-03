@@ -37,12 +37,17 @@ reopened (``load_run``) and analysed (``RunResults.modulator_field``, analysis `
    solves the director independently: fields agree within ``5e-9`` of the largest field value (direct vs adapter within
    ``1e-9``), powers within ``1e-9`` relative.
 
-2. **Common ideal limit vs the native fast path.** An ideal cell (a perfect mirror, an index-matched cover: no interface
-   reflection, the lossless normal-incidence Jones round trip, local 1D pixels: ideal phase steps) driven through a drive
-   table that this library calibrates so that the phase is the analytic linear one, ``-2 pi g / 8`` (falling with the
-   level, as in an ECB cell). The run with the library's ``TABLE`` response and the same run with the engine's native
-   ``LINEAR`` response (``stroke_rad = -2 pi``, 8 levels) give the same ``FOURIER_LENS`` maps (irradiance and complex
-   field) and ``ORDERS`` table, and the grating sends its light where the grating equation says.
+2. **Engine ``TABLE`` path vs its native ``LINEAR`` path, in an ideal limit.** An ideal cell (a perfect mirror, an
+   index-matched cover: no interface reflection, the lossless normal-incidence Jones round trip, local 1D pixels: ideal
+   phase steps) driven through a drive table that this library calibrates on its *own* retardance so that the phase is
+   the linear one, ``-2 pi g / 8`` (falling with the level, as in an ECB cell). That the table then holds these phases
+   is true by construction, for any director or optics model: it checks the calibration and the table's ``1e-9`` grid,
+   not the library's physics. What this section shows is on the engine side: the run with the library's ``TABLE``
+   response and the same run with the engine's native ``LINEAR`` response (``stroke_rad = -2 pi``, 8 levels) give the
+   same ``FOURIER_LENS`` maps (irradiance and complex field) and ``ORDERS`` table, and an independent numpy plane-wave
+   array factor puts the grating's light where the engine does. The library's own analytic limits are tested without
+   calibration elsewhere: the undeformed retarder and the closed-form oblique slab (``test_optics.py``), and an
+   undeformed cell's engine table against ``2 k0 delta_n(lambda) d`` at several wavelengths (``test_engine.py``).
 
 The tests skip when the installed os-optics has no ``MODULATOR_FIELD`` analysis (os-optics before 0.15).
 """
@@ -304,7 +309,9 @@ def ideal_limit(tmp_path_factory) -> dict:
     return out
 
 
-def test_the_ideal_cell_table_is_the_analytic_linear_phase(ideal_limit):
+def test_the_calibrated_table_holds_the_linear_phase_targets(ideal_limit):
+    # By construction (the drive is calibrated on the library's own retardance): a check of the calibration and of the
+    # table grid, not of the physics (module docstring, section 2).
     response = ideal_limit["table_response"]
     phases = np.array([float(v) for v in response["phase_rad"]])
     analytic = STROKE_RAD * np.arange(LEVELS) / LEVELS

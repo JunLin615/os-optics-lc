@@ -126,15 +126,21 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   - The engine's per-pixel phases equal the table's, and the marker sits at its original index.
   - `reflected_power_ratio` = 0.837 = 0.93 x 0.9. It equals the engine's `delivered_relative_power x reflectance` and
     `delivered_power_W / incident_power_on_array_W` within `1e-9`.
-- **Ideal limit vs native `LINEAR`.** The setup is a perfect mirror with an index-matched cover and the Jones round
-  trip. The library calibrates the drive table so that the phase is `-2 pi g / 8`; the table matches it within
-  `2.1e-11` rad. The run with that `TABLE` and the run with the engine's `LINEAR` response (`stroke_rad = -2 pi`,
-  8 levels) were compared with `FOURIER_LENS` (f = 100 mm) and `ORDERS`:
-  - The focal irradiance and complex field agree within `1e-15` of their largest values (tolerance `1e-8`): the
-    remaining phase difference is below the document's rounding.
-  - The order powers agree within `1e-22` (tolerance `1e-8` relative).
+- **Engine `TABLE` path vs native `LINEAR`, in an ideal limit.** The setup is a perfect mirror with an index-matched
+  cover and the Jones round trip. The library calibrates the drive table on its own retardance so that the phase is
+  `-2 pi g / 8`, so the table holds these phases by construction (within `4.1e-10` rad, the `1e-9` grid): that part
+  checks the calibration, not the library's physics. The evidence is on the engine side. The run with that `TABLE` and
+  the run with the engine's `LINEAR` response (`stroke_rad = -2 pi`, 8 levels) were compared with `FOURIER_LENS`
+  (f = 100 mm) and `ORDERS`:
+  - The focal irradiance agrees within `2e-16` of its largest value and the complex field within `1e-9` (tolerance
+    `1e-8`): the table's grid and the document's rounding of maps to `1e-9` of their largest value.
+  - The order powers agree within `8e-21` (tolerance `1e-8` relative).
   - The tilted staircase sends 0.69358 of the light on the array to order `(-1, +1)`, where the grating equation puts
     it. An independent plane-wave array factor gives 0.69383 (all orders within `2.6e-4`).
+- **Library vs analytic, no calibration.** The library's own ideal limits are tested without the engine run: the
+  undeformed retarder and the closed-form oblique uniaxial slab (`tests/test_optics.py`), and the engine table of an
+  undeformed cell, whose every level equals `2 k0 (n_e - n_o) d` at 450, 532, 633 and 1064 nm within the grid
+  (`tests/test_engine.py`).
 
 ## Fit scope
 
