@@ -1,4 +1,5 @@
-"""The optional os-optics adapter. Tests needing the engine's MODULATOR contract skip when it is absent."""
+"""The optional os-optics adapter. Tests needing the engine's MODULATOR contract are marked ``engine`` and skip when it
+is absent (they fail instead with ``OS_OPTICS_LC_REQUIRE_ENGINE=1``)."""
 
 import dataclasses
 import importlib
@@ -32,7 +33,13 @@ def _has_contract() -> bool:
     return True
 
 
-engine = pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is not installed")
+def engine(test):
+    """Mark ``test`` as an engine test (``-m engine``) that skips without the MODULATOR contract."""
+
+    skip = pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is not installed")
+    return pytest.mark.engine(skip(test))
+
+
 WAVELENGTH = 532.0
 
 
