@@ -3,8 +3,7 @@
 `.github/workflows/release.yml` publishes to PyPI through Trusted Publishing (project `os-optics-lc`, workflow
 `release.yml`, environment `pypi`; no token). Only a published GitHub release publishes.
 
-- Before the first release, give the GitHub environment `pypi` a required reviewer and limit its deployments to `v*`
-  tags. PyPI checks only the repository, the workflow file name and the environment name.
+- The GitHub environment used by the publish job is `pypi`, matching the registered PyPI trusted publisher.
 - Rehearse at any time: run **Release** manually on `main` with a tag name, e.g. `v0.1.0.dev0` for the current
   source. The tag need not exist. The run builds, checks and smoke-tests the distributions and never publishes.
 - To release: in a pull request, set `__version__` in `src/os_optics_lc/_version.py` to the release version (no `.devN`),
