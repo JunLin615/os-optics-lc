@@ -1,0 +1,226 @@
+name: Release
+
+# A published GitHub release builds the distributions of the tagged commit and publishes them to PyPI through Trusted
+# Publishing (environment "pypi", this workflow file; no token), with PyPI attestations. The tag must be v<version> of
+# the version the build produces (hatch reads it from src/os_optics_lc/_version.py), must not be a .devN version, must
+# name the built commit, and that commit must be on main.
+#
+# A manual run (workflow_dispatch) is the build-only path: it runs the same checks for the tag it is given and uploads
+# the distributions as a workflow artifact. When the tag exists it builds the commit the tag names; when it does not, it
+# builds the head of the branch the run was started on and checks only the tag name (a virtual tag, e.g. v0.1.0.dev0
+# for the development head). It never reaches the publish job, which runs only on a published release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to validate as if it were released (e.g. v0.1.0.dev0): its commit is built when the tag exists, else the branch head. Nothing is published."
+        required: true
+        type: string
+      check_main:
+        description: "Also require the built commit to be on main (as a release does)."
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      digests: ${{ steps.pin.outputs.digests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # the whole history and the tags, so the tag and the commit can be checked against main
+          fetch-depth: 0
+
+      - name: What to build
+        id: target
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [ "$EVENT" = "release" ]; then
+            tagged=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}") || { echo "::error::tag $TAG does not exist"; exit 1; }
+            if [ "$GITHUB_REF" != "refs/tags/$TAG" ] || [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "::error::release tag $TAG ($tagged) is not the event ref $GITHUB_REF ($GITHUB_SHA)"
+              exit 1
+            fi
+            commit="$GITHUB_SHA"; what="the released tag $TAG"
+          elif tagged=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
+            git checkout -q --detach "$tagged"
+            commit="$tagged"; what="the commit tag $TAG names"
+          else
+            commit="$GITHUB_SHA"; what="the head of $GITHUB_REF_NAME (tag $TAG does not exist: only its name is checked)"
+          fi
+          test "$(git rev-parse HEAD)" = "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release build ($EVENT)"
+            echo "- tag: \`$TAG\`"
+            echo "- built: $what, \`$commit\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The commit is on main
+        if: github.event_name == 'release' || inputs.check_main
+        env:
+          COMMIT: ${{ steps.target.outputs.commit }}
+        run: |
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::commit $COMMIT is not on main: merge the pull request and tag the merge commit"
+            exit 1
+          fi
+          echo "commit $COMMIT is on main"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the build and check tools
+        run: python -m pip install 'build>=1.2' 'twine>=6'
+
+      - name: Build the distributions
+        run: python -m build --outdir dist
+
+      - name: The tag names the built version
+        # The version is read from the built metadata (what hatch produced), not parsed from the source.
+        shell: bash
+        env:
+          TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+          IS_RELEASE: ${{ github.event_name == 'release' }}
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          import email, os, sys, tarfile, zipfile
+          from pathlib import Path
+          from packaging.version import Version
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              sys.exit(1)
+
+          files = sorted(p.name for p in Path("dist").iterdir())
+          wheels = [f for f in files if f.endswith(".whl")]
+          sdists = [f for f in files if f.endswith(".tar.gz")]
+          if len(files) != 2 or len(wheels) != 1 or len(sdists) != 1:
+              fail(f"dist holds {files}, expected one wheel and one sdist")
+          with zipfile.ZipFile(f"dist/{wheels[0]}") as whl:
+              meta = email.message_from_bytes(whl.read(next(n for n in whl.namelist() if n.endswith(".dist-info/METADATA"))))
+          with tarfile.open(f"dist/{sdists[0]}") as tar:
+              pkg = email.message_from_bytes(tar.extractfile(sdists[0][: -len(".tar.gz")] + "/PKG-INFO").read())
+          name, version = meta["Name"], meta["Version"]
+          if (pkg["Name"], pkg["Version"]) != (name, version) or name != "os-optics-lc":
+              fail(f"wheel {name} {version} and sdist {pkg['Name']} {pkg['Version']} are not one os-optics-lc version")
+          if wheels[0] != f"os_optics_lc-{version}-py3-none-any.whl" or sdists[0] != f"os_optics_lc-{version}.tar.gz":
+              fail(f"unexpected file names {files} for version {version}")
+          parsed, tag = Version(version), os.environ["TAG"]
+          if tag != f"v{version}":
+              fail(f"tag {tag} does not name the built version {version} (expected v{version})")
+          if parsed.local is not None:
+              fail(f"version {version} has a local part, which PyPI refuses")
+          if os.environ["IS_RELEASE"] == "true" and parsed.is_devrelease:
+              fail(f"version {version} is a development version: set the release version in _version.py first")
+          print(f"VERSION={version}")
+          print(f"built os-optics-lc {version} for tag {tag}", file=sys.stderr)
+          PY
+
+      - name: Check metadata and contents
+        run: python -m twine check --strict dist/*.whl dist/*.tar.gz
+
+      - name: Install the wheel in a clean environment and use it outside the checkout
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/clean"
+          "$RUNNER_TEMP/clean/bin/python" -m pip install --quiet dist/os_optics_lc-*.whl
+          cd "$(mktemp -d)"
+          "$RUNNER_TEMP/clean/bin/python" -I - <<'PY'
+          import importlib.metadata, math, os, sysconfig
+          from pathlib import Path
+
+          import os_optics_lc
+          from os_optics_lc import Cauchy, Cell, DriveMap, Material, lookup_table, reflect
+
+          site = Path(sysconfig.get_paths()["purelib"]).resolve()
+          assert site in Path(os_optics_lc.__file__).resolve().parents, os_optics_lc.__file__
+          assert os_optics_lc.__version__ == importlib.metadata.version("os-optics-lc") == os.environ["VERSION"]
+          material = Material(n_o=Cauchy(1.48, 0.004), n_e=Cauchy(1.60, 0.012), k11_pn=14.0, k33_pn=16.0,
+                              eps_par=7.5, eps_perp=3.5)
+          cell = Cell(material, gap_um=3.0, mode="ECB", pretilt_deg=0.0)
+          # An undeformed ECB cell reflects with the round-trip phase 2 k0 n_e d and no loss.
+          rest = reflect(cell, 532.0, voltage_v=0.0)
+          assert math.isclose(rest.phase_rad, 2 * (2 * math.pi / 0.532) * material.n_e.index(532.0) * 3.0, rel_tol=1e-9)
+          assert math.isclose(rest.power_ratio, 1.0, rel_tol=1e-9)
+          table = lookup_table(cell, DriveMap.linear(256, 0.0, 6.0), 532.0, levels=[0, 255])
+          assert table.stroke_rad < -1.0, table.stroke_rad  # the phase falls with drive in an ECB cell
+          print(f"os-optics-lc {os_optics_lc.__version__} from {os_optics_lc.__file__}: stroke {table.stroke_rad:.4f} rad")
+          PY
+
+      - name: Pin the checked bytes
+        # Nothing after this step in this job runs third-party code, and the publish job accepts exactly these digests.
+        id: pin
+        shell: bash
+        run: |
+          (cd dist && shopt -s dotglob && LC_ALL=C sha256sum -- * | LC_ALL=C sort -k2) > "$RUNNER_TEMP/digests.sha256"
+          {
+            echo "digests<<DIGESTS_EOF"
+            cat "$RUNNER_TEMP/digests.sha256"
+            echo "DIGESTS_EOF"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "- checked distributions:"
+            echo '```'
+            cat "$RUNNER_TEMP/digests.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    # Only a published GitHub release publishes; a manual run stops after the build job.
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/os-optics-lc/
+    permissions:
+      id-token: write # Trusted Publishing and the PyPI attestations; nothing else
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Publish exactly the pinned bytes (no changed, missing or extra file)
+        shell: bash
+        env:
+          DIGESTS: ${{ needs.build.outputs.digests }}
+        run: |
+          printf '%s\n' "$DIGESTS" > "$RUNNER_TEMP/expected.sha256"
+          (cd dist && shopt -s dotglob && LC_ALL=C sha256sum -- * | LC_ALL=C sort -k2) > "$RUNNER_TEMP/actual.sha256"
+          diff "$RUNNER_TEMP/expected.sha256" "$RUNNER_TEMP/actual.sha256"
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          attestations: true
