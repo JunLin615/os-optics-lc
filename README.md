@@ -15,7 +15,8 @@ uv run pytest
 ```
 
 The engine adapter needs os-optics with the `MODULATOR` contract (0.15 and later): `pip install 'os-optics-lc[engine]'`.
-Its tests skip when that contract is not installed.
+Its tests skip when that contract is not installed, and the library vs engine equivalence tests skip when os-optics has
+no `MODULATOR_FIELD` analysis (see *Using with os-optics*).
 
 ## Scope
 
@@ -26,7 +27,7 @@ Its tests skip when that contract is not installed.
 | `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at any incidence, including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
-| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model). |
+| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, and its reflected / incident power). |
 
 ```python
 from os_optics_lc import Cauchy, Cell, DriveMap, Material, lookup_table, pattern_field
@@ -68,6 +69,66 @@ These are the conventions of the os-optics `MODULATOR` model.
   `reflectance = mirror_reflectance` on the model. `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
   library field in this convention. `device_plane_field` reproduces it from an os-optics model.
 
+## Using with os-optics
+
+The handoff to the os-optics `MODULATOR` model (`LCOS_PHASE`) is a phase response table, not a field. The library
+computes the table for a cell, a drive map and a wavelength. os-optics places the device, traces the light to it and
+evaluates the pattern.
+
+1. `to_phase_response(cell, drive, wavelength_nm)` returns a `TabulatedPhaseResponseV1` (`kind TABLE`, `data_kind
+   INDEPENDENTLY_COMPUTED`, `source "os-optics-lc <version> <method>; ..."`). `to_modulator_model(cell, drive,
+   wavelengths, pixel_count=..., pitch_mm=..., fill_factor=...)` wraps one table per wavelength in a `ModulatorModelV1`
+   with the cell's alignment azimuth as `modulated_polarization_angle_deg` and its mirror reflectance as `reflectance`.
+2. Declare the model in a Project's `optical_models` and point a `custom_part` component at it (`optical_model_id`).
+   Alternatively, pass the tables as `phase_responses` to `os-optics native build modulator.lcos_phase`. The
+   component's `modulator_pattern` names the drive levels it shows: `{"kind": "UNIFORM", "content": "LEVELS", "value":
+   "11"}`, or a `FILE` with a `.npy` integer array of shape `(rows, columns)` beside the Project, bound by its SHA-256.
+3. Run the Project with `os-optics project run project.json --out-dir RUN`. Analyse the run with `os-optics results
+   modulator RUN --device M --request R.json` (in Python, `load_run(RUN).modulator_field("M", request)`). The outputs
+   are `DEVICE_PLANE`, `FOURIER_LENS`, `DIRECTIONS`, `ORDERS` and `COLLECTION`.
+
+The interface, both sides:
+
+| | os-optics-lc | os-optics `MODULATOR_FIELD` |
+| --- | --- | --- |
+| Reference plane | The active face, `z = 0` of the device frame. +Z is its outward normal, and light arrives from +Z. | The same face (the component's pose places it). |
+| Sampling | Pixel centres, `[row][column]`. Column 0 is at -X and row 0 at +Y: `x = (c - (Nx-1)/2) px`, `y = ((Ny-1)/2 - r) py` (`pixel_centres_mm`). | The same centres. `DEVICE_PLANE` reports the illuminated region with the original `rows` / `columns` indices and `x_mm` / `y_mm`. |
+| Phase | `exp(-i omega t)`. A pixel multiplies the modulated component by `amplitude exp(+i phase)`. A table entry is the phase relative to the orthogonal axis (`reference="ORTHOGONAL"`, default) or to level 0 (`"LEVEL_0"`). | The same sign. The orthogonal axis is reflected with phase 0. |
+| Polarization | Jones vectors `(E_x, E_y)` in the device frame. The modulated axis is `alignment_azimuth_deg`. | `field_x` / `field_y` in the device frame. `field_a` / `field_b` are the components along the modulated axis and across it. |
+| Field normalization | Relative to the incident field, normalized to an ideal mirror. The field includes `sqrt(mirror_reflectance)`. | Relative: the incident beam has unit power on the region's pixels (pixel area `pitch^2`). The field never includes the reflectance. |
+| Fill factor | Not in the field. `DevicePlaneField.reflected_power_ratio` is `fill * sum abs(E_out)^2 / sum abs(E_in)^2` over the pixels. | Not in the field. It enters the power as `sum abs(E)^2 a_x a_y` with `a = pitch sqrt(fill)` per axis (`delivered_relative_power`). |
+| Power | `reflected_power_ratio` is reflected power over the power incident on the pixel array. | `delivered_relative_power x reflectance`, equal to `delivered_power_W / incident_power_on_array_W` when both are known. |
+
+So `device_plane_field(model, pattern, E_in, wavelength).field[np.ix_(rows, columns)]` equals the engine's `DEVICE_PLANE`
+field times `sqrt(reflectance)` when `E_in` is the run's beam at the pixel centres. For a beam with its waist on the
+device at normal incidence, `E_in` is the source's Jones vector in the device frame times `exp(-r^2 / w^2)`,
+normalized to unit power on the region's pixels.
+
+**Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
+points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
+skip when the installed os-optics has no `MODULATOR_FIELD` analysis. The setup is a generic ECB cell with alignment
+azimuth 30 deg and mirror reflectance 0.9, a 16-level drive and a 256 x 128 pixel array at 8 um with fill factor 0.93.
+The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off centre.
+
+- **Direct library vs adapter vs engine** (`DEVICE_PLANE`), for a uniform gray and for a blazed grating with a marker
+  pixel. Results on this machine:
+  - The direct field (`pattern_field`, its own director solves) and the adapter field agree within `2e-11` of the
+    largest field value.
+  - The adapter field and the engine field agree within `7.1e-10` of the largest field value. The tolerance is `5e-9`:
+    the engine's document rounds maps to `1e-9` of their largest value.
+  - The engine's per-pixel phases equal the table's, and the marker sits at its original index.
+  - `reflected_power_ratio` = 0.837 = 0.93 x 0.9. It equals the engine's `delivered_relative_power x reflectance` and
+    `delivered_power_W / incident_power_on_array_W` within `1e-9`.
+- **Ideal limit vs native `LINEAR`.** The setup is a perfect mirror with an index-matched cover and the Jones round
+  trip. The library calibrates the drive table so that the phase is `-2 pi g / 8`; the table matches it within
+  `2.1e-11` rad. The run with that `TABLE` and the run with the engine's `LINEAR` response (`stroke_rad = -2 pi`,
+  8 levels) were compared with `FOURIER_LENS` (f = 100 mm) and `ORDERS`:
+  - The focal irradiance and complex field agree within `1e-15` of their largest values (tolerance `1e-8`): the
+    remaining phase difference is below the document's rounding.
+  - The order powers agree within `1e-22` (tolerance `1e-8` relative).
+  - The tilted staircase sends 0.69358 of the light on the array to order `(-1, +1)`, where the grating equation puts
+    it. An independent plane-wave array factor gives 0.69383 (all orders within `2.6e-4`).
+
 ## Fit scope
 
 - **Pixel patterns.** `pattern_field` uses the local one-dimensional approximation. Each pixel is an infinite uniform
@@ -104,9 +165,9 @@ These are the conventions of the os-optics `MODULATOR` model.
 
 ## Development
 
-- `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter tests, install os-optics with the
-  `MODULATOR` contract into the same environment, for example `uv pip install -e ../os-optics`, then run
-  `uv run --no-sync pytest`.
+- `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter and equivalence tests, install os-optics
+  with the `MODULATOR` contract and the `MODULATOR_FIELD` analysis into the same environment, for example
+  `uv pip install -e ../os-optics`, then run `uv run --no-sync pytest`.
 - Supported Python: 3.11 and later. CI runs 3.11 and 3.13.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.

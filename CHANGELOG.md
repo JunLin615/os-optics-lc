@@ -16,3 +16,12 @@
   identifiability statement.
 - **os-optics adapter** `os_optics_lc.engine`: `to_phase_response` (`TabulatedPhaseResponseV1`),
   `to_modulator_model` (`ModulatorModelV1`), `device_plane_field`; lazy import of os-optics.
+- **Reflected power of a device-plane field**: `DevicePlaneField.reflected_power_ratio` (`fill_factor * sum |E_out|^2
+  / sum |E_in|^2`, the os-optics `delivered_relative_power` times the reflectance) and `DevicePlaneField.incident`.
+- **Library vs engine equivalence** (`tests/test_engine_equivalence.py`, skipped without the os-optics
+  `MODULATOR_FIELD` analysis). A declared `MODULATOR` with a `FILE` pattern is run and analysed through
+  `run_optical_project`, `load_run` and `RunResults.modulator_field`. The direct library field, the adapter field and
+  the engine's `DEVICE_PLANE` field agree for a uniform gray and a phase grating, including pixel indexing, phase sign,
+  polarization basis and power normalization. A library table calibrated to the analytic linear phase and the engine's
+  native `LINEAR` response give the same `FOURIER_LENS` and `ORDERS` results. README section *Using with os-optics*
+  documents the handoff interface and the evidence.

@@ -1,0 +1,375 @@
+"""Library vs engine equivalence through the engine's normal entry points.
+
+Each test builds an os-optics Project the way a user does: a Gaussian source, an observation plane and a declared
+``MODULATOR`` model (``optical_models`` + a ``custom_part`` component) whose ``LCOS_PHASE`` phase response this library
+generated (:func:`os_optics_lc.engine.to_modulator_model`), showing a ``FILE`` pattern (a ``.npy`` array of drive levels
+beside the Project, bound by its SHA-256). The Project is run (``run_optical_project`` with a run directory), the run is
+reopened (``load_run``) and analysed (``RunResults.modulator_field``, analysis ``MODULATOR_FIELD``).
+
+1. **Direct library vs adapter vs engine** (``DEVICE_PLANE``): the reflected field at the pixel centres of a uniform gray
+   and of a blazed grating with a marker pixel, from the library directly (:func:`os_optics_lc.pattern_field`, its own
+   per-level reflection), from the adapter (:func:`os_optics_lc.engine.device_plane_field` on the model) and from the
+   engine. How the two sides are matched:
+
+   * **Reference plane and sampling.** Both give the field on the active face (``z = 0`` of the device frame) at the
+     pixel centres, ``x = (c - (Nx - 1) / 2) pitch``, ``y = ((Ny - 1) / 2 - r) pitch`` (row 0 at +Y). The engine reports
+     the illuminated region (``roi_beam_radii`` beam radii around the beam) with the original ``rows`` / ``columns``
+     indices; the library fields are indexed with them.
+   * **Incident field.** The engine samples the run's TEM00 beam at the pixel centres (``exp(-r^2 / w^2)``, its waist on
+     the device: no curvature; normal incidence: no tilt) and scales it to unit power on the region's pixels (pixel
+     area ``pitch^2``). The library side is given that field: the same Gaussian (the source's waist radius and position,
+     stated in the Project) normalized the same way, times the source's Jones vector in the device frame ((1, 0): the
+     source polarization along X, the device unrotated).
+   * **Phase and polarization.** ``exp(-i omega t)``; Jones vectors ``(E_x, E_y)`` in the device frame; the modulated
+     axis ``a`` at the cell's alignment azimuth (30 deg: the x-polarized beam has both components). The tables are
+     referenced to the orthogonal axis (``to_phase_response`` default), and the direct library field uses
+     ``phase_reference="ORTHOGONAL"``: the engine reflects the orthogonal axis with phase 0.
+   * **Reflectance.** The engine's device-plane field is relative (it never includes the reflectance); the library's
+     includes ``sqrt(mirror_reflectance)``. The engine field times ``sqrt(reflectance)`` is compared.
+   * **Fill factor.** Neither field includes it: both are the field on the active aperture of each pixel. The engine
+     counts it in its power (``sum |E|^2 a_x a_y``, ``a = pitch sqrt(fill)`` per axis: ``delivered_relative_power``); the
+     adapter's :attr:`~os_optics_lc.engine.DevicePlaneField.reflected_power_ratio` multiplies by it. So reflected over
+     incident power on the array from the library equals the engine's ``delivered_relative_power x reflectance`` and
+     ``delivered_power_W / incident_power_on_array_W``.
+
+   Tolerance: the engine's document rounds a map to ``1e-9`` of its largest value and scalars to 12 significant digits,
+   and the two sides solve the director independently (residual ``1e-10``): fields agree within ``5e-9`` of the largest
+   field value, powers within ``1e-9`` relative.
+
+2. **Common ideal limit vs the native fast path.** An ideal cell (a perfect mirror, an index-matched cover: no interface
+   reflection, the lossless normal-incidence Jones round trip, local 1D pixels: ideal phase steps) driven through a drive
+   table that this library calibrates so that the phase is the analytic linear one, ``-2 pi g / 8`` (falling with the
+   level, as in an ECB cell). The run with the library's ``TABLE`` response and the same run with the engine's native
+   ``LINEAR`` response (``stroke_rad = -2 pi``, 8 levels) give the same ``FOURIER_LENS`` maps (irradiance and complex
+   field) and ``ORDERS`` table, and the grating sends its light where the grating equation says.
+
+The tests skip when the installed os-optics has no ``MODULATOR_FIELD`` analysis (os-optics before 0.15).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import io
+import json
+import math
+
+import numpy as np
+import pytest
+from scipy.optimize import brentq
+
+from os_optics_lc import Cell, DriveMap, lookup_table, pattern_field, reflect
+from os_optics_lc.engine import device_plane_field, pixel_centres_mm, to_modulator_model, to_phase_response
+
+from conftest import positive_material
+
+
+def _missing_field_analysis() -> str | None:
+    try:
+        kernel = importlib.import_module("os_optics.results.modulator_field")
+        results = importlib.import_module("os_optics.results")
+    except ImportError:
+        return "os-optics with the MODULATOR_FIELD analysis (0.15 and later) is not installed"
+    if getattr(kernel, "MODULATOR_FIELD_ANALYSIS", None) != "MODULATOR_FIELD" or not hasattr(results.RunResults, "modulator_field"):
+        return "the installed os-optics has no MODULATOR_FIELD analysis (RunResults.modulator_field)"
+    return None
+
+
+MISSING = _missing_field_analysis()
+pytestmark = [pytest.mark.engine, pytest.mark.skipif(MISSING is not None, reason=MISSING or "")]
+
+WAVELENGTH_NM = 532.0
+PIXELS = (256, 128)  # [columns, rows]
+PITCH_MM = 0.008
+FILL = 0.93
+WAIST_MM = 0.15
+BEAM_XY_MM = (0.1, -0.05)  # off centre, so the region's indices are not symmetric
+POWER_W = 0.001
+SOURCE_JONES = np.array([1.0, 0.0])  # the source's linear polarization at 0 deg: along device +X
+#: A marker pixel (row, column) inside the illuminated region: x = 0.18 mm, y = 0.028 mm.
+MARKER = (60, 150)
+#: Field agreement, as a share of the largest field value (the document's map rounding, 1e-9, and the director solves).
+FIELD_TOLERANCE = 5e-9
+#: Power agreement, relative (the document's 12 significant digits).
+POWER_TOLERANCE = 1e-9
+FRAME = {"origin": "REFLECTING_FACE_CENTER", "optical_axis": "+Z", "nominal_propagation": "REFLECTED_ABOUT_+Z",
+         "reference_axis": "FACE_NORMAL", "symmetry": "NONE"}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _private_catalog_store(tmp_path_factory):
+    # The Projects use no catalog product: an empty private store keeps the runs off the user's catalog store.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("OPENSCI_CATALOG_DIR", str(tmp_path_factory.mktemp("catalog_store")))
+        yield
+
+
+def _npy(array: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    np.save(buffer, array, allow_pickle=False)
+    return buffer.getvalue()
+
+
+def _run(directory, model: dict, pattern: np.ndarray):
+    """Save the Project with ``model`` showing the ``LEVELS`` array ``pattern`` (a ``.npy`` file beside it), run it into
+    ``directory / "RUN"`` and reopen the run (verified)."""
+
+    from os_optics.local import run_optical_project
+    from os_optics.results import load_run
+
+    directory.mkdir(parents=True, exist_ok=True)
+    data = _npy(pattern)
+    (directory / "pattern.npy").write_bytes(data)
+    project = {
+        "schema": "opensci.project", "project_schema_version": "2.0", "environment": {"pressure_pa": "0"},
+        "components": [
+            {"instance_id": "SRC", "optical_role": "source",
+             "custom_part": {"custom_part_key": "laser", "description": "A 532 nm Gaussian laser."},
+             "nominal_pose": {"position_mm": [BEAM_XY_MM[0], BEAM_XY_MM[1], 100.0], "quaternion_wxyz": [0.0, 1.0, 0.0, 0.0]},
+             "source_model": {"model_kind": "GAUSSIAN_BEAM", "wavelength_nm": WAVELENGTH_NM, "power_w": POWER_W,
+                              "waist_radius_mm": WAIST_MM, "waist_position_mm": 100.0, "m2": 1.0,
+                              "polarization": {"kind": "LINEAR", "angle_deg": 0.0}}},
+            {"instance_id": "M", "optical_role": "other_optical",
+             "custom_part": {"custom_part_key": "lc-slm", "description": "LCOS phase SLM with an os-optics-lc response."},
+             "nominal_pose": {"position_mm": [0.0, 0.0, 0.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]},
+             "optical_model_id": "lc",
+             "modulator_pattern": {"kind": "FILE", "content": "LEVELS", "file_name": "pattern.npy",
+                                   "sha256": hashlib.sha256(data).hexdigest()}},
+        ],
+        "observations": [{"observation_id": "OUT", "pose": {"position_mm": [0.0, 0.0, 150.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]},
+                          "aperture": {"shape": "circle", "radius_mm": 50.0}}],
+        "targets": [],
+        "optical_models": [{"model_id": "lc", "display_name": "LCOS phase SLM (os-optics-lc)", "model": model, "frame": FRAME}],
+    }
+    path = directory / "project.json"
+    path.write_text(json.dumps(project), encoding="utf-8")
+    run = run_optical_project(path, output_dir=directory / "RUN")
+    assert run.engine_input_hash
+    results = load_run(directory / "RUN", verify=True)
+    assert results.integrity_problems == ()
+    return results
+
+
+def _analyse(results, request: dict) -> dict:
+    return results.modulator_field("M", request).model_dump(mode="json")
+
+
+def _complex(entry: dict) -> np.ndarray:
+    return np.asarray(entry["re"]) + 1j * np.asarray(entry["im"])
+
+
+def _quantity(doc: dict, quantity_id: str) -> dict:
+    return next(q for q in doc["quantities"] if q["quantity_id"] == quantity_id)
+
+
+def _gaussian(x_mm: np.ndarray, y_mm: np.ndarray) -> np.ndarray:
+    """The beam's field amplitude on the face: 1/e^2 intensity radius ``WAIST_MM`` about ``BEAM_XY_MM``, flat phase."""
+
+    return np.exp(-((x_mm - BEAM_XY_MM[0]) ** 2 + (y_mm - BEAM_XY_MM[1]) ** 2) / WAIST_MM**2)
+
+
+# ------------------------------------------------------------------------------------------------ 1. direct vs adapter vs engine
+
+
+@pytest.fixture(scope="module")
+def lc_cell() -> Cell:
+    return Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0,
+                mirror_reflectance=0.9)
+
+
+@pytest.fixture(scope="module")
+def drive16() -> DriveMap:
+    return DriveMap.linear(16, 0.0, 5.0)
+
+
+def _pattern(kind: str) -> np.ndarray:
+    columns, rows = PIXELS
+    if kind == "uniform_gray":
+        return np.full((rows, columns), 11, dtype=np.int16)
+    pattern = np.tile((np.arange(columns) % 8) * 2, (rows, 1)).astype(np.int16)  # levels rising along +X, period 8
+    pattern[MARKER] = 15
+    return pattern
+
+
+@pytest.mark.parametrize("kind", ["uniform_gray", "phase_grating"])
+def test_direct_library_adapter_and_engine_device_plane_fields_agree(tmp_path, lc_cell, drive16, kind):
+    pattern = _pattern(kind)
+    model = to_modulator_model(lc_cell, drive16, [WAVELENGTH_NM], pixel_count=PIXELS, pitch_mm=(PITCH_MM, PITCH_MM),
+                               fill_factor=FILL)
+    response = model["phase_responses"][0]
+    assert response == to_phase_response(lc_cell, drive16, WAVELENGTH_NM)  # the table at the run wavelength
+    results = _run(tmp_path, model, pattern)
+    doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
+    plane = doc["arrays"]["device_plane"]
+
+    # Same pixel indexing: the engine's region keeps the original indices, centred where the adapter centres them.
+    rows, columns = np.asarray(plane["rows"]), np.asarray(plane["columns"])
+    x_all, y_all = pixel_centres_mm(PIXELS, (PITCH_MM, PITCH_MM))
+    # (the document rounds an array to 1e-9 of its largest value: here 0.5 pm on positions of tenths of a mm)
+    assert np.max(np.abs(np.asarray(plane["x_mm"]) - x_all[columns])) <= 1e-9 * float(np.max(np.abs(x_all[columns])))
+    assert np.max(np.abs(np.asarray(plane["y_mm"]) - y_all[rows])) <= 1e-9 * float(np.max(np.abs(y_all[rows])))
+    assert rows[0] > 0 and columns[0] > 0 and rows[-1] < PIXELS[1] - 1 and columns[-1] < PIXELS[0] - 1  # (a true crop)
+    region = np.ix_(rows, columns)
+
+    # The incident field of the engine: the beam sampled at the pixel centres, unit power on the region's pixels.
+    envelope = _gaussian(*np.meshgrid(x_all[columns], y_all[rows]))
+    norm = math.sqrt(float(np.sum(envelope**2)) * PITCH_MM * PITCH_MM)
+    incident = (envelope / norm)[..., None] * SOURCE_JONES
+
+    direct = pattern_field(lc_cell, drive16, pattern[region], incident, WAVELENGTH_NM, phase_reference="ORTHOGONAL").field
+    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES, WAVELENGTH_NM)
+    reflectance = float(model["reflectance"])
+    engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
+
+    scale = float(np.max(np.abs(direct)))
+    assert np.max(np.abs(adapter.field[region] - direct)) <= 1e-9 * scale
+    assert np.max(np.abs(engine - adapter.field[region])) <= FIELD_TOLERANCE * scale
+    assert np.max(np.abs(engine - direct)) <= FIELD_TOLERANCE * scale
+    # the modulated-axis component alone (the engine's field_a, on the cell's alignment direction)
+    angle = math.radians(lc_cell.alignment_azimuth_deg)
+    axis_a = np.array([math.cos(angle), math.sin(angle)])
+    engine_a = _complex(plane["field_a"])[0] * math.sqrt(reflectance)
+    assert np.max(np.abs(engine_a - adapter.field[region] @ axis_a)) <= FIELD_TOLERANCE * scale
+
+    # The per-pixel response the engine applied is the table's, pixel for pixel (phase sign and row orientation).
+    phases = np.asarray(plane["phase_rad"])
+    assert np.max(np.abs(phases - adapter.phase_rad[region])) <= 1e-8 * float(np.max(np.abs(phases)))
+    assert np.allclose(plane["amplitude"], adapter.amplitude[region], rtol=0, atol=1e-9)
+    if kind == "phase_grating":
+        marker_phase = lookup_table(lc_cell, drive16, WAVELENGTH_NM, levels=[15]).retardance_rad[0]
+        local = (int(np.searchsorted(rows, MARKER[0])), int(np.searchsorted(columns, MARKER[1])))
+        assert (rows[local[0]], columns[local[1]]) == MARKER
+        assert phases[local] == pytest.approx(marker_phase, abs=1e-8 * float(np.max(np.abs(phases))))
+        assert x_all[MARKER[1]] == pytest.approx(0.18) and y_all[MARKER[0]] == pytest.approx(0.028)
+
+    # Power normalization: reflected / incident power on the array, fill factor and reflectance counted once.
+    delivered = _quantity(doc, "delivered_relative_power")
+    incident_power = _quantity(doc, "incident_power_on_array_W")
+    delivered_power = _quantity(doc, "delivered_power_W")
+    assert delivered["state"] == incident_power["state"] == delivered_power["state"] == "KNOWN"
+    ratio = adapter.reflected_power_ratio
+    direct_ratio = FILL * float(np.sum(np.abs(direct) ** 2)) / float(np.sum(np.abs(incident) ** 2))
+    assert ratio == pytest.approx(direct_ratio, rel=POWER_TOLERANCE)
+    assert ratio == pytest.approx(delivered["value"] * reflectance, rel=POWER_TOLERANCE)
+    assert ratio == pytest.approx(delivered_power["value"] / incident_power["value"], rel=POWER_TOLERANCE)
+    assert incident_power["value"] == pytest.approx(POWER_W, rel=1e-6)  # (the region holds the beam)
+
+
+# ------------------------------------------------------------------------------------------------ 2. ideal limit vs LINEAR
+
+LEVELS = 8
+STROKE_RAD = -2.0 * math.pi
+#: Drive levels of the tilted grating: period 8 columns along +X, 4 rows along Y.
+GRATING_PERIOD_PX = (8, 4)
+
+
+def _linear_phase_drive(cell: Cell, levels: int, wavelength_nm: float) -> DriveMap:
+    """A drive table whose retardance falls by ``2 pi / levels`` per level from just above the threshold: each voltage
+    solved (brentq) on the library's own retardance."""
+
+    def retardance(voltage: float) -> float:
+        return reflect(cell, wavelength_nm, voltage_v=voltage).retardance_rad
+
+    voltages = [1.2 * cell.threshold_v]
+    start = retardance(voltages[0])
+    for g in range(1, levels):
+        target = start + STROKE_RAD * g / levels
+        voltages.append(brentq(lambda v: retardance(v) - target, voltages[-1], 20.0, xtol=1e-13, rtol=1e-15))
+    return DriveMap.table(voltages)
+
+
+@pytest.fixture(scope="module")
+def ideal_limit(tmp_path_factory) -> dict:
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=0.0, mirror_reflectance=1.0)
+    drive = _linear_phase_drive(cell, LEVELS, WAVELENGTH_NM)
+    table_model = to_modulator_model(cell, drive, [WAVELENGTH_NM], pixel_count=PIXELS, pitch_mm=(PITCH_MM, PITCH_MM),
+                                     fill_factor=FILL, reference="LEVEL_0")
+    linear = {"kind": "LINEAR", "wavelength_nm": "532", "levels": LEVELS, "stroke_rad": "-6.283185307179586", "data_kind": "ASSUMED",
+              "source": "analytic linear phase"}
+    linear_model = {**table_model, "phase_responses": [linear]}
+    columns, rows = PIXELS
+    c, r = np.meshgrid(np.arange(columns), np.arange(rows))
+    pattern = ((c + 2 * r) % LEVELS).astype(np.int16)
+    requests = {
+        "focal": {"output": {"kind": "FOURIER_LENS", "focal_length_mm": 100.0, "half_extent_mm": 2.5, "samples": 201},
+                  "include_complex_field": True},
+        "orders": {"output": {"kind": "ORDERS", "period_px": list(GRATING_PERIOD_PX), "max_order": 2}},
+    }
+    root = tmp_path_factory.mktemp("ideal_limit")
+    out = {"table_response": table_model["phase_responses"][0]}
+    for name, model in (("table", table_model), ("linear", linear_model)):
+        results = _run(root / name, model, pattern)
+        out[name] = {key: _analyse(results, request) for key, request in requests.items()}
+    return out
+
+
+def test_the_ideal_cell_table_is_the_analytic_linear_phase(ideal_limit):
+    response = ideal_limit["table_response"]
+    phases = np.array([float(v) for v in response["phase_rad"]])
+    analytic = STROKE_RAD * np.arange(LEVELS) / LEVELS
+    assert response["kind"] == "TABLE" and response["data_kind"] == "INDEPENDENTLY_COMPUTED"
+    assert np.max(np.abs(phases - analytic)) < 1e-9
+    assert response["amplitude"] == ["1"] * LEVELS  # a perfect mirror under a lossless layer
+
+
+def test_table_and_native_linear_runs_give_the_same_focal_plane(ideal_limit):
+    table, linear = ideal_limit["table"]["focal"], ideal_limit["linear"]["focal"]
+    assert table["arrays"]["summary"]["response"]["kind"] == "table" and linear["arrays"]["summary"]["response"]["kind"] == "linear"
+    assert table["settings"]["response_digest"] != linear["settings"]["response_digest"]  # (two different responses)
+    a, b = table["arrays"]["focal_plane"], linear["arrays"]["focal_plane"]
+    assert a["u_mm"] == b["u_mm"] and a["v_mm"] == b["v_mm"]
+    irradiance_a, irradiance_b = np.asarray(a["relative_irradiance_per_mm2"]), np.asarray(b["relative_irradiance_per_mm2"])
+    assert np.max(np.abs(irradiance_a - irradiance_b)) <= 1e-8 * float(np.max(irradiance_b))
+    field_a, field_b = _complex(a["field_a"]), _complex(b["field_a"])
+    assert np.max(np.abs(field_a - field_b)) <= 1e-8 * float(np.max(np.abs(field_b)))
+    for quantity_id in ("grid_relative_power", "delivered_relative_power"):
+        assert _quantity(table, quantity_id)["value"] == pytest.approx(_quantity(linear, quantity_id)["value"], rel=POWER_TOLERANCE)
+    # the grating's first order: phase falling along +X (u < 0) and rising toward +Y (v > 0)
+    u, v = np.asarray(b["u_mm"]), np.asarray(b["v_mm"])
+    row, column = np.unravel_index(int(np.argmax(irradiance_b)), irradiance_b.shape)
+    step = float(u[1] - u[0])
+    wavelength_mm = WAVELENGTH_NM * 1e-6
+    assert u[column] == pytest.approx(-wavelength_mm * 100.0 / (GRATING_PERIOD_PX[0] * PITCH_MM), abs=step)
+    assert v[row] == pytest.approx(+wavelength_mm * 100.0 / (GRATING_PERIOD_PX[1] * PITCH_MM), abs=step)
+
+
+def test_table_and_native_linear_runs_give_the_same_orders(ideal_limit):
+    table, linear = ideal_limit["table"]["orders"], ideal_limit["linear"]["orders"]
+    rows_a, rows_b = table["arrays"]["orders"]["rows"], linear["arrays"]["orders"]["rows"]
+    assert [(r["p"], r["q"]) for r in rows_a] == [(r["p"], r["q"]) for r in rows_b]
+    for a, b in zip(rows_a, rows_b):
+        assert a["alpha"] == b["alpha"] and a["beta"] == b["beta"]
+        assert a["relative_power"] == pytest.approx(b["relative_power"], rel=1e-8, abs=1e-12)
+    assert _quantity(table, "table_relative_power")["value"] == pytest.approx(_quantity(linear, "table_relative_power")["value"],
+                                                                            rel=POWER_TOLERANCE)
+    strongest = max(rows_b, key=lambda r: r["relative_power"])
+    assert (strongest["p"], strongest["q"]) == (-1, 1)
+    # the common result against the plane-wave limit (the beam is 37 grating periods wide: within 1e-3)
+    reference = _plane_wave_order_powers()
+    for row in rows_b:
+        assert row["relative_power"] == pytest.approx(reference[(row["p"], row["q"])], abs=1e-3)
+
+
+def _plane_wave_order_powers() -> dict[tuple[int, int], float]:
+    """Relative powers of the orders of the tilted staircase (phase ``STROKE_RAD ((c + 2 r) % 8) / 8``) under a plane
+    wave at normal incidence, the plane-wave limit of the scalar model, with numpy only: order ``(p, q)`` at ``alpha = p
+    lambda / (8 pitch)``, ``beta = q lambda / (4 pitch)``; amplitude ``sinc(a alpha / lambda) sinc(a beta / lambda) sum_n
+    exp(i phi_n) exp(-i k (alpha x_n + beta y_n))`` over one period (``y_n = -r pitch``: rows run along -Y), ``a = pitch
+    sqrt(fill)``; power ``gamma |A|^2`` normalized so that the propagating orders hold the fill factor."""
+
+    lam = WAVELENGTH_NM * 1e-6
+    step_a, step_b = lam / (GRATING_PERIOD_PX[0] * PITCH_MM), lam / (GRATING_PERIOD_PX[1] * PITCH_MM)
+    p_max, q_max = math.floor(1.0 / step_a), math.floor(1.0 / step_b)
+    p, q = np.meshgrid(np.arange(-p_max, p_max + 1), np.arange(-q_max, q_max + 1))
+    alpha, beta = p * step_a, q * step_b
+    gamma2 = 1.0 - alpha * alpha - beta * beta
+    c, r = np.meshgrid(np.arange(GRATING_PERIOD_PX[0]), np.arange(GRATING_PERIOD_PX[1]))
+    phases = STROKE_RAD * ((c + 2 * r) % LEVELS) / LEVELS
+    amplitude = np.zeros(alpha.shape, dtype=complex)
+    for phase, x, y in zip(phases.ravel(), (c * PITCH_MM).ravel(), (-r * PITCH_MM).ravel()):
+        amplitude += np.exp(1j * phase) * np.exp(-2j * math.pi / lam * (alpha * x + beta * y))
+    aperture = PITCH_MM * math.sqrt(FILL)
+    amplitude *= np.sinc(aperture * alpha / lam) * np.sinc(aperture * beta / lam)
+    weight = np.where(gamma2 > 0.0, np.sqrt(np.maximum(gamma2, 0.0)) * np.abs(amplitude) ** 2, 0.0)
+    relative = FILL * weight / weight.sum()
+    return {(int(pi), int(qi)): float(v) for pi, qi, v in zip(p.ravel(), q.ravel(), relative.ravel())}
