@@ -125,16 +125,37 @@ class PatternField:
     """Reflected field of a pixel pattern: ``field[row, column]`` is the tangential ``(E_x, E_y)`` of that pixel (device
     frame, normalized to an ideal mirror at the reference plane). ``phase_reference`` ``"ORTHOGONAL"`` divides each
     pixel by ``exp(i orthogonal_phase_rad)`` of its level (the os-optics convention: the orthogonal axis is reflected
-    unmodulated). ``table`` holds the levels the pattern uses."""
+    unmodulated). ``table`` holds the levels the pattern uses; its per-level ``power_ratio`` (and ``table.incident``) is
+    for the uniform incident field when one was given, and for a per-pixel incident array for a plane wave at normal
+    incidence polarized along the modulated axis (the :func:`lookup_table` default), not for the given field. The power
+    the pattern reflects is :attr:`power_ratio`."""
 
     field: np.ndarray
     levels: np.ndarray
     table: LookupTable
     phase_reference: PhaseReference
     scope: str = "local 1D: each pixel is an infinite uniform cell at its level (no fringing, no pixel gaps)"
+    incident: np.ndarray | None = None
+
+    @property
+    def power_ratio(self) -> float:
+        """Reflected over incident power of the pattern, ``sum |field|^2 / sum |incident|^2`` over the pixels (the
+        pixels' field samples; at normal incidence, where the tangential field carries the flux; no fill factor)."""
+
+        if self.incident is None:
+            raise ValueError("the incident field was not recorded")
+        if self.table.incident.polar_deg != 0.0:
+            raise ValueError("power_ratio sums the tangential field: normal incidence only (see table.power_ratio)")
+        incident = float(np.sum(np.abs(self.incident) ** 2))
+        if incident == 0.0:
+            raise ValueError("no light is incident on the pattern")
+        return float(np.sum(np.abs(self.field) ** 2)) / incident
 
 
-def _incident_array(incident, shape: tuple[int, int]) -> tuple[np.ndarray, Incident]:
+def _incident_array(incident, shape: tuple[int, int]) -> tuple[np.ndarray, Incident | None]:
+    """The per-pixel incident Jones array and the uniform :class:`Incident` it came from (``None`` for a per-pixel
+    array: the table then uses the :func:`lookup_table` default)."""
+
     if isinstance(incident, Incident):
         return np.broadcast_to(np.array(incident.jones, dtype=complex), (*shape, 2)), incident
     array = np.asarray(incident, dtype=complex)
@@ -142,7 +163,7 @@ def _incident_array(incident, shape: tuple[int, int]) -> tuple[np.ndarray, Incid
         return np.broadcast_to(array, (*shape, 2)), Incident(tuple(array))
     if array.shape != (*shape, 2):
         raise ValueError(f"incident is a Jones vector (2,), an Incident or an array of shape {(*shape, 2)}")
-    return array, Incident()
+    return array, None
 
 
 def pattern_field(
@@ -159,7 +180,8 @@ def pattern_field(
 ) -> PatternField:
     """Field of a ``[row][column]`` array of drive levels in the local 1D approximation (module docstring).
     ``incident``: a Jones vector (uniform), an :class:`~os_optics_lc.optics.Incident` (uniform, sets the incidence
-    angle) or a complex array ``(rows, columns, 2)`` sampled at the pixel centres (normal incidence)."""
+    angle) or a complex array ``(rows, columns, 2)`` sampled at the pixel centres (normal incidence; the returned
+    ``table.power_ratio`` is then that of a plane wave along the modulated axis, see :class:`PatternField`)."""
 
     pattern = np.asarray(gray_pattern)
     if pattern.ndim != 2 or pattern.size == 0:
@@ -178,4 +200,5 @@ def pattern_field(
     if phase_reference == "ORTHOGONAL":
         matrices = matrices * np.exp(-1j * table.orthogonal_phase_rad[rows])[..., None, None]
     out = np.einsum("rcij,rcj->rci", matrices, jones_in)
-    return PatternField(field=out, levels=table.levels, table=table, phase_reference=phase_reference)
+    return PatternField(field=out, levels=table.levels, table=table, phase_reference=phase_reference,
+                        incident=np.array(jones_in))

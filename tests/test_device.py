@@ -68,6 +68,28 @@ def test_phase_grating_pixels_equal_per_level_reflections(ecb_cell, drive, metho
         assert np.allclose(result.field[r, c], single.field, atol=1e-9)
 
 
+def test_a_per_pixel_incident_array_states_its_own_power(ecb_cell, drive):
+    # The table of a per-pixel incident array is for a plane wave along the modulated axis (not for an unrelated
+    # x-polarized wave); the pattern's own reflected / incident power is PatternField.power_ratio.
+    cell = dataclasses.replace(ecb_cell, alignment_azimuth_deg=30.0, mirror_reflectance=0.81)
+    pattern = _blazed_levels(3, 5, 5, drive.levels)
+    incident = np.zeros((3, 5, 2), dtype=complex)
+    incident[..., 0], incident[..., 1] = 0.8, 0.6j
+    result = pattern_field(cell, drive, pattern, incident, WAVELENGTH)
+    a = math.radians(30.0)
+    assert result.table.incident.jones == pytest.approx((math.cos(a), math.sin(a)))
+    assert np.allclose(result.table.power_ratio, 0.81, atol=1e-12)  # lossless layer on the mirror
+    assert result.power_ratio == pytest.approx(0.81, rel=1e-12)
+    assert np.array_equal(result.incident, incident)
+    for phase_reference in ("MIRROR", "ORTHOGONAL"):
+        uniform = pattern_field(cell, drive, pattern, (0.8, 0.6j), WAVELENGTH, phase_reference=phase_reference)
+        assert uniform.table.incident.jones == pytest.approx((0.8, 0.6j))
+        assert uniform.power_ratio == pytest.approx(0.81, rel=1e-12)
+    oblique = pattern_field(cell, drive, pattern, Incident((1, 0), polar_deg=10.0), WAVELENGTH, method="berreman")
+    with pytest.raises(ValueError, match="normal incidence"):
+        oblique.power_ratio
+
+
 def test_orthogonal_reference_removes_the_orthogonal_phase(ecb_cell, drive):
     pattern = _blazed_levels(2, 8, 4, drive.levels)
     mirror = pattern_field(ecb_cell, drive, pattern, (1, 1j), WAVELENGTH)
