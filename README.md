@@ -190,6 +190,10 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
 
+## Acknowledgments
+
+We thank the UPOLabs team, especially Mr. Chao Xue (薛超), for their technical support.
+
 ## License
 
 MIT, see `LICENSE`.
