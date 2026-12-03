@@ -31,7 +31,10 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Install (locked; test extra)
         run: uv sync --frozen --extra test --python ${{ matrix.python }}
-      - name: Tests (engine adapter tests skip without the os-optics MODULATOR contract)
+      # os-optics is not installed here: its MODULATOR contract (0.15) is not on PyPI yet. The adapter tests that need
+      # it and all of tests/test_engine_equivalence.py are skipped (-ra lists them); their evidence is local-only until
+      # an engine job can install os-optics >= 0.15.
+      - name: Tests (engine adapter and equivalence tests skip without os-optics 0.15)
         run: uv run --no-sync pytest
       - name: Build sdist and wheel
         run: uv build --out-dir dist

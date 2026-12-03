@@ -14,9 +14,11 @@ uv sync --frozen --extra test
 uv run pytest
 ```
 
-The engine adapter needs os-optics with the `MODULATOR` contract (0.15 and later): `pip install 'os-optics-lc[engine]'`.
-Its tests skip when that contract is not installed, and the library vs engine equivalence tests skip when os-optics has
-no `MODULATOR_FIELD` analysis (see *Using with os-optics*).
+The engine adapter needs os-optics with the `MODULATOR` contract, 0.15 and later. That version is not published yet,
+so the package has no `engine` extra (one would resolve os-optics 0.14, which the adapter refuses): install os-optics
+>= 0.15 into the same environment separately, for example from its source tree (see *Development*). The adapter tests
+skip when that contract is not installed, and the library vs engine equivalence tests skip when os-optics has no
+`MODULATOR_FIELD` analysis (see *Using with os-optics*).
 
 ## Scope
 
@@ -181,7 +183,10 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 - `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter and equivalence tests, install os-optics
   with the `MODULATOR` contract and the `MODULATOR_FIELD` analysis into the same environment, for example
   `uv pip install -e ../os-optics`, then run `uv run --no-sync pytest`.
-- Supported Python: 3.11 and later. CI runs 3.11 and 3.13.
+- Supported Python: 3.11 and later. CI runs 3.11 and 3.13 without os-optics (it is not a locked dependency), so
+  there the adapter tests that need the `MODULATOR` contract and every library vs engine equivalence test are
+  skipped. Until os-optics 0.15 is published, the equivalence evidence above comes from local runs against an
+  os-optics 0.15 source tree only.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
 

@@ -130,7 +130,7 @@ def test_pixel_indexing_matches_the_engine_convention():
 
 def test_missing_engine_raises_an_install_hint(monkeypatch, cell, small_drive):
     monkeypatch.setitem(sys.modules, "os_optics", None)
-    with pytest.raises(ImportError, match=r"os-optics-lc\[engine\]"):
+    with pytest.raises(ImportError, match=r"needs os-optics >= 0\.15"):
         to_phase_response(cell, small_drive, WAVELENGTH)
     # validate=False needs no engine
     payload = to_phase_response(cell, small_drive, WAVELENGTH, validate=False)

@@ -1,4 +1,4 @@
-"""Optional adapter to the os-optics ``MODULATOR`` device model (``pip install 'os-optics-lc[engine]'``).
+"""Optional adapter to the os-optics ``MODULATOR`` device model (needs os-optics >= 0.15, installed separately).
 
 ``os_optics`` is imported lazily, inside the functions that need it; importing this module never needs it. A missing
 os-optics, or one without the ``MODULATOR`` contract (os-optics < 0.15), raises ``ImportError`` naming what to install.
@@ -69,7 +69,7 @@ def _contract():
         import os_optics
     except ImportError as exc:
         raise ImportError(
-            "os_optics_lc.engine needs os-optics: install it with pip install 'os-optics-lc[engine]'"
+            "os_optics_lc.engine needs os-optics >= 0.15 (the MODULATOR contract): install it into this environment"
         ) from exc
     try:
         from os_optics._vendor.shared_contracts.design_catalog import modulator

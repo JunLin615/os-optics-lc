@@ -32,9 +32,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The os-optics adapter (os_optics_lc.engine) imports os-optics lazily. The MODULATOR contract it targets arrives with
-# os-optics 0.15; an older os-optics is refused at call time with an ImportError naming the missing contract.
-engine = ["os-optics>=0.14"]
+# No "engine" extra yet. The os-optics adapter (os_optics_lc.engine) imports os-optics lazily and needs the MODULATOR
+# contract of os-optics 0.15, which is not on PyPI: an "os-optics>=0.14" extra resolved 0.14.0, which the adapter
+# refuses, and an "os-optics>=0.15" extra cannot be locked. Install os-optics >= 0.15 separately; add
+# engine = ["os-optics>=0.15"] once it is published.
 test = ["pytest>=8"]
 
 [tool.hatch.version]
