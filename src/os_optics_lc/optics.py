@@ -80,8 +80,11 @@ class ReflectionResult:
       cell); ``orthogonal_phase_rad``: the same for ``R_bb``; ``retardance_rad = phase_rad - orthogonal_phase_rad``.
     * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
     * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
-    * ``stokes``: ``(S0, S1, S2, S3)`` of ``field`` in the device frame (``S1 > 0``: along X; ``S3 > 0``: ``E_y``
-      leads ``E_x`` by 90 deg); ``azimuth_deg`` / ``ellipticity_deg`` of its polarization ellipse.
+    * ``stokes``: ``(S0, S1, S2, S3)`` of ``field`` in the device frame, ``S3 = 2 Im(conj(E_x) E_y)`` (``S1 > 0``:
+      along X; ``S3 > 0``: ``arg(E_y) - arg(E_x) = +90 deg``, so under ``exp(-i omega t)`` ``E_y`` lags ``E_x`` by a
+      quarter period: the field turns from +X to +Y, counterclockwise viewed facing the source, left circular, as
+      os-optics ``s3 = +1`` for the reflected wave along +Z); ``azimuth_deg`` / ``ellipticity_deg`` of its
+      polarization ellipse (``ellipticity_deg > 0`` with ``S3 > 0``).
     * ``sampling``: method, grid and convergence metadata.
     """
 

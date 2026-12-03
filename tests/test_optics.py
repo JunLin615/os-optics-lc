@@ -9,7 +9,7 @@ import pytest
 
 from os_optics_lc import Cell, Incident, Layer, reflect, solve_director
 
-from conftest import positive_material
+from conftest import negative_material, positive_material
 
 WAVELENGTH = 532.0
 
@@ -149,8 +149,22 @@ def test_polarization_outputs(ecb_cell):
     assert s0 == pytest.approx(2.0)
     assert s1 == pytest.approx(0.0, abs=1e-12)
     assert s2 == pytest.approx(2 * math.cos(gamma), abs=1e-12)
-    assert s3 == pytest.approx(-2 * math.sin(gamma), abs=1e-12)  # E_y leads E_x by -gamma
+    assert s3 == pytest.approx(-2 * math.sin(gamma), abs=1e-12)  # arg(E_y) - arg(E_x) = -gamma
     assert result.ellipticity_deg == pytest.approx(0.5 * math.degrees(math.asin(-math.sin(gamma))), abs=1e-9)
+
+
+def test_stokes_s3_sign_is_left_circular_facing_the_source():
+    # An undeformed VA cell (director along Z) is isotropic at normal incidence: the reflected Jones vector is the
+    # incident one times a common phase. (1, i): arg(E_y) - arg(E_x) = +90 deg; under exp(-i omega t) the real field
+    # is (cos wt, sin wt), turning from +X to +Y: counterclockwise viewed facing the source (the reflected wave runs
+    # along +Z, toward the viewer): left circular, S3 > 0 (os-optics s3 = +1).
+    cell = Cell(negative_material(), 3.0, "VA", 90.0)
+    result = reflect(cell, WAVELENGTH, voltage_v=0.0, incident=(1, 1j))
+    ex, ey = result.field
+    assert abs(ey) == pytest.approx(abs(ex), rel=1e-12)
+    assert math.degrees(np.angle(ey / ex)) == pytest.approx(90.0, abs=1e-9)
+    assert result.stokes[3] == pytest.approx(result.stokes[0], rel=1e-12)
+    assert result.ellipticity_deg == pytest.approx(45.0, abs=1e-6)
 
 
 def test_reflect_arguments(ecb_cell):
