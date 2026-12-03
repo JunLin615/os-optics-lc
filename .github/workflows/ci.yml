@@ -54,10 +54,10 @@ jobs:
       matrix:
         python: ["3.11", "3.13"]
     env:
-      # JunLin615/os-optics main, merge of #180: os-optics 0.15.0 with the MODULATOR contract and MODULATOR_FIELD.
-      OS_OPTICS_COMMIT: c14a4808e2753e12a5cb691e66e06c8c55329cb5
+      # JunLin615/os-optics main at the 0.15.0 release commit (merge of #185).
+      OS_OPTICS_COMMIT: c1951811a9704b644d698199338e729ceb9fa4ef
       # The Engine build id of that commit (computed from the wheel's sources): another source gives another id.
-      OS_OPTICS_BUILD_ID: 0.15.0+a6a5e251d9783144
+      OS_OPTICS_BUILD_ID: 0.15.0+a1659f83f867cdf9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
