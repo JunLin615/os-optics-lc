@@ -5,7 +5,8 @@
 
 - The GitHub environment used by the publish job is `pypi`, matching the registered PyPI trusted publisher.
 - Rehearse at any time: run **Release** manually on `main` with the tag name `v<version>` of the source's
-  `__version__`. The tag need not exist. The run builds, checks and smoke-tests the distributions and never publishes.
+  `__version__`. When that tag does not exist yet, the run builds the head of `main`; when it exists, it builds the
+  tagged commit. The run builds, checks and smoke-tests the distributions and never publishes.
 - To release: in a pull request, set `__version__` in `src/os_optics_lc/_version.py` to the release version (no `.devN`),
   give the `CHANGELOG.md` section that version, and merge. Then tag the merge commit `v<version>` and publish a GitHub
   release for it. A tag that differs from the built version, or does not name a commit on `main`, fails the build
