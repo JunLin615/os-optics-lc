@@ -7,8 +7,10 @@ os-optics, or one without the ``MODULATOR`` contract (os-optics < 0.15), raises 
   INDEPENDENTLY_COMPUTED``) of a cell + drive map at one wavelength, validated with the engine contract.
 * :func:`to_modulator_model`: a complete ``LCOS_PHASE`` ``ModulatorModelV1`` payload carrying those tables.
 * :func:`device_plane_field`: the reflected field at the pixel centres of an os-optics modulator model for a pattern
-  and an incident field, with the engine's conventions (below). It is what the engine's device-plane output computes,
-  evaluated here independently of the engine's own modulator code.
+  and an incident field, with the engine's conventions (below), and its reflected / incident power on the pixel array
+  (``reflected_power_ratio``, the fill factor applied). It is what the engine's ``MODULATOR_FIELD`` ``DEVICE_PLANE``
+  output computes, evaluated here independently of the engine's own modulator code (``tests/test_engine_equivalence.py``
+  runs both and compares them).
 
 Engine conventions used (the ``ModulatorModelV1`` docstring): pixel arrays are ``[row][column]``; column ``c`` is
 centred at ``x = (c - (Nx - 1) / 2) * pitch_x`` (column 0 at -X) and row ``r`` at ``y = ((Ny - 1) / 2 - r) * pitch_y``
@@ -171,9 +173,13 @@ def to_modulator_model(
 class DevicePlaneField:
     """Reflected field at the pixel centres of a modulator: ``field[row, column]`` = ``(E_x, E_y)`` (device frame),
     ``x_mm[column]``, ``y_mm[row]`` the pixel centres, ``phase_rad`` / ``amplitude`` the per-pixel response applied to
-    the modulated axis. ``reflectance_stated``: the model states a reflectance (otherwise the field is relative to the
-    light the model delivers: unit reflectance). The fill factor is not applied to the field (it is the share of power
-    the active apertures receive)."""
+    the modulated axis, ``incident[row, column]`` the incident ``(E_x, E_y)`` it was computed for.
+    ``reflectance_stated``: the model states a reflectance (otherwise the field is relative to the light the model
+    delivers: unit reflectance).
+
+    The fill factor is not applied to the field: the field is the one on each pixel's active aperture (the centred
+    ``fill_factor`` share of the pixel area), as in the os-optics ``DEVICE_PLANE`` output; light on the gaps is not
+    delivered. :attr:`reflected_power_ratio` applies it."""
 
     field: np.ndarray
     x_mm: np.ndarray
@@ -183,6 +189,19 @@ class DevicePlaneField:
     reflectance: float
     reflectance_stated: bool
     fill_factor: float
+    incident: np.ndarray
+
+    @property
+    def reflected_power_ratio(self) -> float:
+        """Reflected power over the power incident on the pixel array: ``fill_factor * sum |field|^2 / sum
+        |incident|^2`` over the pixels (pixel-sampled powers; at normal incidence). It is the os-optics
+        ``delivered_relative_power`` times the model's reflectance (1 when it states none; with a stated reflectance,
+        ``delivered_power_W / incident_power_on_array_W``)."""
+
+        incident = float(np.sum(np.abs(self.incident) ** 2))
+        if incident == 0.0:
+            raise ValueError("no light is incident on the pixel array")
+        return self.fill_factor * float(np.sum(np.abs(self.field) ** 2)) / incident
 
 
 def pixel_centres_mm(pixel_count: Sequence[int], pitch_mm: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
@@ -275,6 +294,7 @@ def device_plane_field(
         reflectance=reflectance,
         reflectance_stated=stated,
         fill_factor=float(Decimal(model.fill_factor)),
+        incident=np.array(jones),
     )
 
 

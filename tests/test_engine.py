@@ -128,6 +128,8 @@ def test_direct_library_field_equals_the_engine_adapter_field(cell, small_drive,
     # Independent director solves (all levels vs the levels used) agree to the solver tolerance.
     assert np.allclose(engine_field.field, direct.field, rtol=0, atol=1e-9)
     assert engine_field.reflectance == cell.mirror_reflectance and engine_field.reflectance_stated
+    # reflected / incident power on the array: the fill factor times the lossless layer's mirror reflectance
+    assert engine_field.reflected_power_ratio == pytest.approx(0.95 * cell.mirror_reflectance, rel=1e-9)
     assert x_mm[0] < 0 and y_mm[0] > 0
     marker = lookup_table(cell, small_drive, WAVELENGTH, levels=[15], method=method).retardance_rad[0]
     assert engine_field.phase_rad[0, 0] == pytest.approx(marker, abs=1e-12)
@@ -146,6 +148,8 @@ def test_linear_response_and_phase_patterns(cell):
     levels = np.array([[0, 1, 2, 3], [3, 2, 1, 0]])
     out = device_plane_field(model, levels, jones, 532.0)
     assert not out.reflectance_stated and out.reflectance == 1.0
+    assert out.reflected_power_ratio == pytest.approx(1.0, rel=1e-12)  # fill 1, unit amplitude, no stated reflectance
+    assert np.array_equal(out.incident, np.broadcast_to(np.array(jones, dtype=complex), (2, 4, 2)))
     expected = np.exp(1j * 2 * math.pi * levels / 4)
     assert np.allclose(out.field[..., 0], expected * jones[0]) and np.allclose(out.field[..., 1], expected * jones[1])
     phases = device_plane_field(model, levels * 0.5, jones, 777.0, content="PHASE_RAD")
