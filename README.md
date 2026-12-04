@@ -203,6 +203,25 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
 
+### Choosing the checks
+
+A change runs the checks that exercise what it changes and what reads it:
+
+- **Prose that runs nothing** (no changed command, code block or install example a reader copies), in any Markdown
+  file: no check. The author reviews the text diff, and that finishes the change.
+- **A copyable command or example**: the check that runs it. `test` runs the locked install, `uv run pytest` and the
+  build; `engine` runs the suite with os-optics and `OS_OPTICS_LC_REQUIRE_ENGINE=1`. No job runs the Python example in
+  *Scope*: run a changed one from the checkout (`uv run --no-sync python`), and `test` checks the library it calls.
+  For a `pip install` example, a **Release** rehearsal (`RELEASING.md`) also installs the built wheel in a clean
+  environment and uses it.
+- **Source, tests, `pyproject.toml`, `uv.lock`, `.gitignore`, `LICENSE` or `ci.yml`**: `test` and `engine` on Python
+  3.11 and 3.13.
+- **`release.yml`**: a Release rehearsal. The `ci` jobs do not read it.
+
+When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
+then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
+necessary, indivisible operation takes that long. This is a diagnostic, not a timeout.
+
 ## Acknowledgments
 
 We thank the UPOLabs team, especially Mr. Chao Xue (薛超), for their technical support.
