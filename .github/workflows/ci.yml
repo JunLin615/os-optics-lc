@@ -13,10 +13,91 @@ env:
   UV_VERSION: "0.12.17"
 
 jobs:
+  changes:
+    # Selects the jobs a change needs (README "Choosing the checks"). A pull request is compared with the base it merges
+    # into, a push to main with the commit before the push; a manual run, or a base that cannot be read, starts both.
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      test: ${{ steps.select.outputs.test }}
+      engine: ${{ steps.select.outputs.engine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the jobs
+        id: select
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          test=false engine=false
+          use() {  # use test|both <reason>
+            test=true; [ "$1" = both ] && engine=true
+            echo "$1: $2" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          finish() {
+            { echo "test=$test"; echo "engine=$engine"; } >> "$GITHUB_OUTPUT"
+            echo "test: $test, engine: $engine" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          case "$EVENT" in
+            pull_request) base=$(git rev-parse HEAD^1) ;;  # the checked-out merge commit's base side
+            push) base=$BEFORE ;;
+            *) use both "a $EVENT run"; finish ;;
+          esac
+          git cat-file -e "$base^{commit}" 2>/dev/null || { use both "no base commit to compare with"; finish; }
+          # The copyable examples of a Markdown file: its code-block lines and its inline code that is a command.
+          examples() {
+            git show "$1:$2" 2>/dev/null | awk '
+              /^```/ { inside = !inside; next }
+              inside { print; next }
+              { while (match($0, /`[^`]+`/)) {
+                  span = substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, RSTART + RLENGTH)
+                  if (span ~ /^(pip install|python -m|uv (sync|run|build|pip)|pytest |os-optics |OS_OPTICS_LC_REQUIRE_ENGINE=)/) print span
+              } }' || true
+          }
+          # A library module the other modules (the adapter's imports among them) or the engine tests use reaches the
+          # engine job.
+          reaches_engine() {
+            local m names
+            m=$(basename "$1" .py)
+            case "$m" in engine|__init__|_version) return 0 ;; esac
+            grep -qE "^from \.$m import" $(ls src/os_optics_lc/*.py | grep -vE "/(__init__|$m)\.py$") && return 0
+            names=$(sed -n "s/^from \.$m import //p" src/os_optics_lc/__init__.py | sed 's/, */|/g')
+            grep -qwE "os_optics_lc\.$m${names:+|$names}" tests/test_engine*.py
+          }
+          changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD)
+          while IFS= read -r f; do
+            case "$f" in
+              "") ;;
+              *.md)
+                [ "$f" != README.md ] || [ -n "$(git ls-tree HEAD -- README.md)" ] || use test "README.md (the package readme) deleted"
+                new=$(diff <(examples "$base" "$f") <(examples HEAD "$f") | sed -n 's/^> //p' || true)
+                if grep -qiE 'engine|^os-optics ' <<<"$new"; then use both "$f: a changed example that uses the engine"
+                elif [ -n "$new" ]; then use test "$f: a changed example"
+                fi ;;
+              .github/workflows/release.yml) ;;  # read by the Release workflow only
+              tests/conftest.py) use both "$f" ;;
+              tests/*)
+                text=$(git show "$base:$f" 2>/dev/null; git show "HEAD:$f" 2>/dev/null || true)
+                if grep -qiw engine <<<"$text"; then use both "$f"; else use test "$f (no engine test)"; fi ;;
+              src/os_optics_lc/*.py)
+                if reaches_engine "$f"; then use both "$f"; else use test "$f (not used by the adapter or the engine tests)"; fi ;;
+              *) use both "$f" ;;
+            esac
+          done <<<"$changed"
+          finish
+
   test:
     # The library alone, in its locked environment: os-optics is not a dependency, so the engine tests skip here (-ra
     # lists them). The engine job below runs them.
     name: test (Python ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -47,6 +128,8 @@ jobs:
     # locked versions (checked). The full suite then runs with OS_OPTICS_LC_REQUIRE_ENGINE=1: the engine adapter and
     # library vs engine equivalence tests must be collected and a skipped test fails the job.
     name: engine (Python ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

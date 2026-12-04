@@ -191,17 +191,46 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
   any other) fails.
-- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs two jobs, each on Python 3.11 and 3.13:
+- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs two jobs, each on Python 3.11 and 3.13, when
+  a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
     the sdist and wheel build.
   - `engine`: os-optics 0.15.0 built from its public release commit `c1951811a9704b644d698199338e729ceb9fa4ef`
     (Engine build id `0.15.0+a1659f83f867cdf9`, both checked) with that commit's own `scripts/build_dist.py` and
     hashed build tools, installed into the locked environment (the locked packages unchanged, checked). The full
-    suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1` on every pull request and every push to `main`.
+    suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1`.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run only
   builds and checks). See `RELEASING.md`.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
+
+### Choosing the checks
+
+A change runs the checks that exercise what it changes and what reads it:
+
+- **Prose** in any Markdown file, including a sentence that mentions pytest or pip install outside code: no check.
+  The author reviews the text diff, and that finishes the change. Deleting a document other than `README.md` (the
+  package readme) is prose too.
+- **A copyable example**, a code-block line or an inline command: the job that runs it. `test` runs the locked install,
+  `uv run pytest` and the build; `engine` runs the suite with os-optics and `OS_OPTICS_LC_REQUIRE_ENGINE=1`, for an
+  example that uses the engine. No job runs the Python example in *Scope*: run a changed one from the checkout
+  (`uv run --no-sync python`), and `test` checks the library it calls.
+- **A test file that does not mention the engine, or a library module that no other module imports and the engine
+  tests do not use**, such as `tests/test_fit.py` or `fit.py`: `test`.
+- **Everything else the package or CI reads** (the other source and tests, `tests/conftest.py`, `pyproject.toml`,
+  `uv.lock`, `.gitignore`, `LICENSE` and `ci.yml`): `test` and `engine`.
+
+`test` and `engine` each run on Python 3.11 and 3.13. `ci.yml` applies this list: its `changes` job compares a pull
+request with the base it merges into, and a push to `main` with the commit before the push. It reads the examples of a
+changed Markdown file as its code-block lines and its inline code that starts with `pip install`, `python -m`,
+`uv sync|run|build|pip`, `pytest` with arguments, `os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`, and
+compares them with the base. A manual run starts both jobs. `release.yml` is read only by the Release workflow; for
+a change to the release path (that workflow, the version or the build), its manual build-only run (`RELEASING.md`) is
+available.
+
+When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
+then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
+necessary, indivisible operation takes that long. This is a diagnostic, not a timeout.
 
 ## Acknowledgments
 
