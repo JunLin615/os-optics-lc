@@ -208,23 +208,25 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 
 A change runs the checks that exercise what it changes and what reads it:
 
-- **Prose that runs nothing** (no changed command, code block or install example a reader copies), in any Markdown
-  file: no check. The author reviews the text diff, and that finishes the change.
-- **A copyable command or example**: the check that runs it. `test` runs the locked install, `uv run pytest` and the
-  build; `engine` runs the suite with os-optics and `OS_OPTICS_LC_REQUIRE_ENGINE=1`. No job runs the Python example in
-  *Scope*: run a changed one from the checkout (`uv run --no-sync python`), and `test` checks the library it calls.
-  For a `pip install` example, a **Release** rehearsal (`RELEASING.md`) also installs the built wheel in a clean
-  environment and uses it.
-- **Source, tests, `pyproject.toml`, `uv.lock`, `.gitignore`, `LICENSE` or `ci.yml`**: `test` and `engine` on Python
-  3.11 and 3.13.
-- **`release.yml`**: a Release rehearsal. The `ci` jobs do not read it.
+- **Prose** in any Markdown file, including a sentence that mentions pytest or pip install outside code: no check.
+  The author reviews the text diff, and that finishes the change. Deleting a document other than `README.md` (the
+  package readme) is prose too.
+- **A copyable example**, a code-block line or an inline command: the job that runs it. `test` runs the locked install,
+  `uv run pytest` and the build; `engine` runs the suite with os-optics and `OS_OPTICS_LC_REQUIRE_ENGINE=1`, for an
+  example that uses the engine. No job runs the Python example in *Scope*: run a changed one from the checkout
+  (`uv run --no-sync python`), and `test` checks the library it calls.
+- **A test file that does not mention the engine, or a library module that no other module imports and the engine
+  tests do not use**, such as `tests/test_fit.py` or `fit.py`: `test`.
+- **Everything else the package or CI reads** (the other source and tests, `tests/conftest.py`, `pyproject.toml`,
+  `uv.lock`, `.gitignore`, `LICENSE` and `ci.yml`): `test` and `engine`.
 
-`ci.yml` applies this list. Its `changes` job compares a pull request with the base it merges into, and a push to
-`main` with the commit before the push. A changed file other than Markdown and `release.yml` starts both jobs. In
-Markdown, a new or changed line in a code block, or an added line with a command (`pip install`, `uv sync`, `uv run`,
-`uv build`, `uv pip`, `pytest`, `python -m`, or `os-optics project`, `results` or `native`), starts `test`, and also
-`engine` when the line names the engine or is an `os-optics` command. A deleted Markdown file starts `test`, whose
-build reads `README.md`. Anything else starts neither. A manual run starts both.
+`test` and `engine` each run on Python 3.11 and 3.13. `ci.yml` applies this list: its `changes` job compares a pull
+request with the base it merges into, and a push to `main` with the commit before the push. It reads the examples of a
+changed Markdown file as its code-block lines and its inline code that starts with `pip install`, `python -m`,
+`uv sync|run|build|pip`, `pytest` with arguments, `os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`, and
+compares them with the base. A manual run starts both jobs. `release.yml` is read only by the Release workflow; for
+a change to the release path (that workflow, the version or the build), its manual build-only run (`RELEASING.md`) is
+available.
 
 When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
 then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
