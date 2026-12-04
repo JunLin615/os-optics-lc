@@ -13,10 +13,70 @@ env:
   UV_VERSION: "0.12.17"
 
 jobs:
+  changes:
+    # Selects the jobs a change needs (README "Choosing the checks"). A pull request is compared with the base it merges
+    # into, a push to main with the commit before the push; a manual run, or a base that cannot be read, starts both.
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      test: ${{ steps.select.outputs.test }}
+      engine: ${{ steps.select.outputs.engine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the jobs
+        id: select
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          choose() {
+            { echo "test=$1"; echo "engine=$2"; } >> "$GITHUB_OUTPUT"
+            echo "test: $1, engine: $2 ($3)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          case "$EVENT" in
+            pull_request) base=$(git rev-parse HEAD^1) ;;  # the checked-out merge commit's base side
+            push) base=$BEFORE ;;
+            *) choose true true "a $EVENT run starts both" ;;
+          esac
+          git cat-file -e "$base^{commit}" 2>/dev/null || choose true true "no base commit to compare with"
+          changed() { git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD "$@"; }
+          files=$(changed)
+          sed 's/^/changed: /' <<<"$files"
+          [ -n "$files" ] || choose false false "no file changed"
+          # Every file other than Markdown and release.yml is read by the tests, the build or this workflow.
+          if grep -qvE '\.md$|^\.github/workflows/release\.yml$' <<<"$files"; then
+            choose true true "source, tests, packaging, dependencies or ci.yml changed"
+          fi
+          # In Markdown: a new or changed line in a code block, or an added line with a command a reader copies, takes
+          # the job that runs it.
+          blocks() { git show "$1:$2" 2>/dev/null | awk '/^```/ { inside = !inside; next } inside' || true; }
+          examples=$(
+            while IFS= read -r f; do diff <(blocks "$base" "$f") <(blocks HEAD "$f") | sed -n 's/^> //p' || true; done \
+              < <(changed --diff-filter=AM -- '*.md')
+            git diff -U0 --no-renames "$base" HEAD -- '*.md' | grep '^+' | grep -v '^+++' \
+              | grep -E 'pip install|uv (sync|run|build|pip)|pytest|python -m|os-optics (project|results|native)' || true
+          )
+          if grep -qiE 'engine|os-optics (project|results|native)' <<<"$examples"; then
+            choose true true "a changed example or command in Markdown that uses the engine"
+          elif [ -n "$examples" ]; then
+            choose true false "a changed example or command in Markdown"
+          fi
+          # The build reads README.md (the package readme).
+          [ -z "$(changed --diff-filter=D -- '*.md')" ] || choose true false "a Markdown file was deleted"
+          choose false false "prose only, or release.yml"
+
   test:
     # The library alone, in its locked environment: os-optics is not a dependency, so the engine tests skip here (-ra
     # lists them). The engine job below runs them.
     name: test (Python ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -47,6 +107,8 @@ jobs:
     # locked versions (checked). The full suite then runs with OS_OPTICS_LC_REQUIRE_ENGINE=1: the engine adapter and
     # library vs engine equivalence tests must be collected and a skipped test fails the job.
     name: engine (Python ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

@@ -191,13 +191,14 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
   any other) fails.
-- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs two jobs, each on Python 3.11 and 3.13:
+- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs two jobs, each on Python 3.11 and 3.13, when
+  a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
     the sdist and wheel build.
   - `engine`: os-optics 0.15.0 built from its public release commit `c1951811a9704b644d698199338e729ceb9fa4ef`
     (Engine build id `0.15.0+a1659f83f867cdf9`, both checked) with that commit's own `scripts/build_dist.py` and
     hashed build tools, installed into the locked environment (the locked packages unchanged, checked). The full
-    suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1` on every pull request and every push to `main`.
+    suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1`.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run only
   builds and checks). See `RELEASING.md`.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
@@ -217,6 +218,13 @@ A change runs the checks that exercise what it changes and what reads it:
 - **Source, tests, `pyproject.toml`, `uv.lock`, `.gitignore`, `LICENSE` or `ci.yml`**: `test` and `engine` on Python
   3.11 and 3.13.
 - **`release.yml`**: a Release rehearsal. The `ci` jobs do not read it.
+
+`ci.yml` applies this list. Its `changes` job compares a pull request with the base it merges into, and a push to
+`main` with the commit before the push. A changed file other than Markdown and `release.yml` starts both jobs. In
+Markdown, a new or changed line in a code block, or an added line with a command (`pip install`, `uv sync`, `uv run`,
+`uv build`, `uv pip`, `pytest`, `python -m`, or `os-optics project`, `results` or `native`), starts `test`, and also
+`engine` when the line names the engine or is an `os-optics` command. A deleted Markdown file starts `test`, whose
+build reads `README.md`. Anything else starts neither. A manual run starts both.
 
 When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
 then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
