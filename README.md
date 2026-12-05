@@ -228,8 +228,8 @@ push; a push with no such record fails the `changes` job. A direct push to `main
 scheduled or manual CI run. The `changes` job reads the examples of a changed Markdown file as its code-block lines
 and its inline code that starts with `pip install`, `python -m`, `uv sync|run|build|pip`, `pytest` with arguments,
 `os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`, and compares them with the base. `release.yml` is
-read only by the Release workflow, so a change to it runs no `ci.yml` job. The manual Release run is the release
-rehearsal (`RELEASING.md`), not a check of a change.
+read only by the Release workflow, so a change to it selects neither `test` nor `engine`. The manual Release run is
+the release rehearsal (`RELEASING.md`), not a check of a change.
 
 When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
 then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
