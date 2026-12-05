@@ -1,10 +1,12 @@
 name: ci
 
+# Pull requests (opened, updated or reopened: the current head merged into its base) and pull-request merges into
+# main. main accepts direct pushes, so a push to main runs the suites only when GitHub records it as a pull-request
+# merge (the changes job below); nothing else starts this workflow.
 on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,7 +17,8 @@ env:
 jobs:
   changes:
     # Selects the jobs a change needs (README "Choosing the checks"). A pull request is compared with the base it merges
-    # into, a push to main with the commit before the push; a manual run, or a base that cannot be read, starts both.
+    # into. A push to main that is a pull-request merge (merge commit, squash or rebase) is compared with the commit
+    # before the push; a direct push to main selects no job. A base that cannot be read starts both jobs.
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -33,6 +36,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           test=false engine=false
           use() {  # use test|both <reason>
@@ -46,8 +50,25 @@ jobs:
           }
           case "$EVENT" in
             pull_request) base=$(git rev-parse HEAD^1) ;;  # the checked-out merge commit's base side
-            push) base=$BEFORE ;;
-            *) use both "a $EVENT run"; finish ;;
+            push)
+              # GitHub's repository activity record of this push (before -> after) says whether it was a pull-request
+              # merge ("pr_merge", any merge method; "merge_queue_merge") or a direct push ("push", "force_push").
+              kind=
+              for pause in 0 10 10 10 10; do
+                sleep "$pause"
+                kind=$(gh api "repos/$GITHUB_REPOSITORY/activity?ref=$GITHUB_REF&per_page=100" --jq \
+                  "[.[] | select(.before == \"$BEFORE\" and .after == \"$GITHUB_SHA\")][0].activity_type // empty") \
+                  && [ -n "$kind" ] && break
+              done
+              case "$kind" in
+                pr_merge|merge_queue_merge) base=$BEFORE ;;
+                "") echo "::error::no repository activity record of the push $BEFORE..$GITHUB_SHA; re-run this job"
+                    exit 1 ;;
+                *) echo "a direct push to $GITHUB_REF_NAME ($kind), not a pull-request merge: no check" \
+                     | tee -a "$GITHUB_STEP_SUMMARY"
+                   finish ;;
+              esac ;;
+            *) echo "::error::ci.yml does not handle a $EVENT run"; exit 1 ;;
           esac
           git cat-file -e "$base^{commit}" 2>/dev/null || { use both "no base commit to compare with"; finish; }
           # The copyable examples of a Markdown file: its code-block lines and its inline code that is a command.

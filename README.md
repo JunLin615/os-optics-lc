@@ -191,16 +191,16 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
   any other) fails.
-- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs two jobs, each on Python 3.11 and 3.13, when
-  a change needs them (see *Choosing the checks*):
+- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
+  It runs two jobs, each on Python 3.11 and 3.13, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
     the sdist and wheel build.
   - `engine`: os-optics 0.15.0 built from its public release commit `c1951811a9704b644d698199338e729ceb9fa4ef`
     (Engine build id `0.15.0+a1659f83f867cdf9`, both checked) with that commit's own `scripts/build_dist.py` and
     hashed build tools, installed into the locked environment (the locked packages unchanged, checked). The full
     suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1`.
-- Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run only
-  builds and checks). See `RELEASING.md`.
+- Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
+  build-only release rehearsal and never publishes). See `RELEASING.md`.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
 
@@ -220,13 +220,16 @@ A change runs the checks that exercise what it changes and what reads it:
 - **Everything else the package or CI reads** (the other source and tests, `tests/conftest.py`, `pyproject.toml`,
   `uv.lock`, `.gitignore`, `LICENSE` and `ci.yml`): `test` and `engine`.
 
-`test` and `engine` each run on Python 3.11 and 3.13. `ci.yml` applies this list: its `changes` job compares a pull
-request with the base it merges into, and a push to `main` with the commit before the push. It reads the examples of a
-changed Markdown file as its code-block lines and its inline code that starts with `pip install`, `python -m`,
-`uv sync|run|build|pip`, `pytest` with arguments, `os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`, and
-compares them with the base. A manual run starts both jobs. `release.yml` is read only by the Release workflow; for
-a change to the release path (that workflow, the version or the build), its manual build-only run (`RELEASING.md`) is
-available.
+`test` and `engine` each run on Python 3.11 and 3.13. `ci.yml` runs on pull requests and on pull-request merges into
+`main`, and applies this list in its `changes` job. Opening, updating or reopening a pull request checks its current
+head merged into its base, compared with that base. A push to `main` is a pull-request merge (merge commit, squash or
+rebase) when GitHub's repository activity record of the push says so, and is compared with the commit before the
+push; a push with no such record fails the `changes` job. A direct push to `main` runs no check, and there is no
+scheduled or manual CI run. The `changes` job reads the examples of a changed Markdown file as its code-block lines
+and its inline code that starts with `pip install`, `python -m`, `uv sync|run|build|pip`, `pytest` with arguments,
+`os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`, and compares them with the base. `release.yml` is
+read only by the Release workflow, so a change to it runs no `ci.yml` job. The manual Release run is the release
+rehearsal (`RELEASING.md`), not a check of a change.
 
 When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
 then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
