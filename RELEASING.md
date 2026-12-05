@@ -4,12 +4,28 @@
 `release.yml`, environment `pypi`; no token). Only a published GitHub release publishes.
 
 - The GitHub environment used by the publish job is `pypi`, matching the registered PyPI trusted publisher.
-- Rehearse at any time: run **Release** manually on `main` with a tag name, e.g. `v0.1.0.dev0` for the current
-  source. The tag need not exist. The run builds, checks and smoke-tests the distributions and never publishes.
+- Rehearse at any time: run **Release** manually on `main` with the tag name `v<version>` of the source's
+  `__version__`. When that tag does not exist yet, the run builds the head of `main`; when it exists, it builds the
+  tagged commit. The run builds, checks and smoke-tests the distributions and never publishes.
 - To release: in a pull request, set `__version__` in `src/os_optics_lc/_version.py` to the release version (no `.devN`),
-  give the `CHANGELOG.md` section and the `README.md` status line that version, and merge. Then tag the merge commit
-  `v<version>` and publish a GitHub release for it. A tag that differs from the built version, or does not name a
-  commit on `main`, fails the build before anything is published.
+  give the `CHANGELOG.md` section that version, and merge. Then tag the merge commit `v<version>` and publish a GitHub
+  release for it. A tag that differs from the built version, or does not name a commit on `main`, fails the build
+  before anything is published.
 - If the publish job fails after uploading only one of the two files, re-run that failed job. It uploads the same
   pinned bytes again, and PyPI accepts a re-upload of an identical file. A file name that PyPI already has can never
   take different bytes, even after deletion. A changed build therefore needs a new version.
+
+## Documentation follows the source
+
+- `README.md` describes the source on `main`. A feature PR writes its final text once, in that PR.
+- Do not write release status ("unpublished", "last published", "release candidate", "not yet on PyPI"), copy this
+  package's own exact version into install commands, or add placeholder links whose only purpose is a later release
+  update. A feature that needs another repository's not-yet-published `main` links that repository's source and gives
+  the source-install instruction it needs.
+- Real version constraints live in the package metadata (`__version__` in `src/os_optics_lc/_version.py`, read by
+  hatch, and the `engine` extra's os-optics range in `pyproject.toml`) and in the workflows: the engine source commit
+  and build id are `OS_OPTICS_COMMIT` and `OS_OPTICS_BUILD_ID` in `ci.yml`, checked there.
+- The release workflow verifies the actual distributions and records its evidence in its workflow run; the GitHub
+  release and `CHANGELOG.md` carry the release notes. A release needs no wording-only follow-up PR.
+- A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature, or
+  an example that does not run, is a defect worth an issue.

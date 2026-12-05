@@ -5,17 +5,17 @@ Liquid-crystal cell physics for reflective phase modulators (LCOS), as a small s
 field, what complex field does the device reflect at its reference plane? An optional adapter turns the answer into
 the response tables of the [os-optics](https://github.com/JunLin615/os-optics) `MODULATOR` device model.
 
-Status: 0.1.0, alpha.
+Status: alpha.
 
 ## Install
 
 ```
 python -m pip install os-optics-lc            # the cell physics library (numpy, scipy)
-python -m pip install "os-optics-lc[engine]"  # with os-optics 0.15 for the adapter
+python -m pip install "os-optics-lc[engine]"  # with os-optics for the engine adapter
 ```
 
-Python 3.11 or newer. The adapter `os_optics_lc.engine` needs os-optics with the `MODULATOR` contract (0.15 and
-later), which the `engine` extra installs.
+Python 3.11 or newer. The adapter `os_optics_lc.engine` uses the os-optics `MODULATOR` contract.
+The `engine` extra installs the compatible range specified in `pyproject.toml`.
 
 ## Test from source
 
@@ -195,12 +195,13 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   It runs two jobs, each on Python 3.11 and 3.13, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
     the sdist and wheel build.
-  - `engine`: os-optics 0.15.0 built from its public release commit `c1951811a9704b644d698199338e729ceb9fa4ef`
-    (Engine build id `0.15.0+a1659f83f867cdf9`, both checked) with that commit's own `scripts/build_dist.py` and
-    hashed build tools, installed into the locked environment (the locked packages unchanged, checked). The full
-    suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1`.
+  - `engine`: builds os-optics from the public source commit pinned by `OS_OPTICS_COMMIT` in `ci.yml`, using that
+    commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
+    (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
+    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
-  build-only release rehearsal and never publishes). See `RELEASING.md`.
+  build-only release rehearsal and never publishes).
+  See [RELEASING.md](https://github.com/JunLin615/os-optics-lc/blob/main/RELEASING.md) for release and documentation policy.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
 
