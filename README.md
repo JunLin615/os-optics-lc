@@ -11,11 +11,11 @@ Status: alpha.
 
 ```
 python -m pip install os-optics-lc            # the cell physics library (numpy, scipy)
-python -m pip install "os-optics-lc[engine]"  # with os-optics 0.15 for the adapter
+python -m pip install "os-optics-lc[engine]"  # with os-optics for the engine adapter
 ```
 
-Python 3.11 or newer. The adapter `os_optics_lc.engine` needs os-optics with the `MODULATOR` contract (0.15 and
-later), which the `engine` extra installs.
+Python 3.11 or newer. The adapter `os_optics_lc.engine` uses the os-optics `MODULATOR` contract.
+The `engine` extra installs the compatible range specified in `pyproject.toml`.
 
 ## Test from source
 
@@ -191,18 +191,50 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
   any other) fails.
-- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs two jobs, each on Python 3.11 and 3.13:
+- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
+  It runs two jobs, each on Python 3.11 and 3.13, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
     the sdist and wheel build.
-  - `engine`: os-optics built from the public source commit `OS_OPTICS_COMMIT` (its Engine build id must equal
-    `OS_OPTICS_BUILD_ID`; both are set in the job's `env` in `ci.yml` and checked) with that commit's own
-    `scripts/build_dist.py` and hashed build tools, installed into the locked environment (the locked packages
-    unchanged, checked). The full suite then runs with `OS_OPTICS_LC_REQUIRE_ENGINE=1` on every pull request and
-    every push to `main`.
-- Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run only
-  builds and checks). See `RELEASING.md`, which also says how documentation is maintained.
+  - `engine`: builds os-optics from the public source commit pinned by `OS_OPTICS_COMMIT` in `ci.yml`, using that
+    commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
+    (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
+    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`.
+- Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
+  build-only release rehearsal and never publishes).
+  See [RELEASING.md](https://github.com/JunLin615/os-optics-lc/blob/main/RELEASING.md) for release and documentation policy.
 - The Berreman method is implemented from the original formulation (D. W. Berreman, J. Opt. Soc. Am. 62, 502 (1972)).
   No code is copied from other liquid-crystal optics packages.
+
+### Choosing the checks
+
+A change runs the checks that exercise what it changes and what reads it:
+
+- **Prose** in any Markdown file, including a sentence that mentions pytest or pip install outside code: no check.
+  The author reviews the text diff, and that finishes the change. Deleting a document other than `README.md` (the
+  package readme) is prose too.
+- **A copyable example**, a code-block line or an inline command: the job that runs it. `test` runs the locked install,
+  `uv run pytest` and the build; `engine` runs the suite with os-optics and `OS_OPTICS_LC_REQUIRE_ENGINE=1`, for an
+  example that uses the engine. No job runs the Python example in *Scope*: run a changed one from the checkout
+  (`uv run --no-sync python`), and `test` checks the library it calls.
+- **A test file that does not mention the engine, or a library module that no other module imports and the engine
+  tests do not use**, such as `tests/test_fit.py` or `fit.py`: `test`.
+- **Everything else the package or CI reads** (the other source and tests, `tests/conftest.py`, `pyproject.toml`,
+  `uv.lock`, `.gitignore`, `LICENSE` and `ci.yml`): `test` and `engine`.
+
+`test` and `engine` each run on Python 3.11 and 3.13. `ci.yml` runs only on pull-request events and applies this list in
+its `changes` job. Opening, updating or reopening a pull request checks its current head merged into its base, compared
+with that base. Closing a pull request merged into `main` checks the commit that landed on `main`, compared with `main`
+before it landed: the first parent of a merge commit, or for a squash or rebase the commit before the push in GitHub's
+repository activity record of it (no record: both jobs). Any other close starts no job. A direct push to `main` runs no
+check, and there is no scheduled or manual CI run. The `changes` job reads the examples of a changed Markdown file as
+its code-block lines and its inline code that starts with `pip install`, `python -m`, `uv sync|run|build|pip`, `pytest`
+with arguments, `os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`, and compares them with the base.
+`release.yml` is read only by the Release workflow, so a change to it selects neither `test` nor `engine`. The manual
+Release run is the release rehearsal (`RELEASING.md`), not a check of a change.
+
+When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
+then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
+necessary, indivisible operation takes that long. This is a diagnostic, not a timeout.
 
 ## Acknowledgments
 
