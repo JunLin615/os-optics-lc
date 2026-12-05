@@ -1,10 +1,12 @@
 name: ci
 
+# Pull requests only: opened, updated or reopened (the current head merged into its base), and closed. A closed pull
+# request is checked only when it was merged into main, at the commit that landed on main; the changes job's if: skips
+# every other close before a runner starts. main accepts direct pushes, so this workflow has no push trigger: a direct
+# push runs nothing.
 on:
   pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
@@ -14,9 +16,12 @@ env:
 
 jobs:
   changes:
-    # Selects the jobs a change needs (README "Choosing the checks"). A pull request is compared with the base it merges
-    # into, a push to main with the commit before the push; a manual run, or a base that cannot be read, starts both.
+    # Selects the jobs a change needs (README "Choosing the checks"). An open pull request is compared with the base it
+    # merges into; a merged one with main before it landed. A base that cannot be found starts both jobs.
     name: changes
+    if: >-
+      github.event.action != 'closed'
+      || (github.event.pull_request.merged && github.event.pull_request.base.ref == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -25,6 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # a merged pull request: the commit that landed on main (not its stale refs/pull merge ref)
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || '' }}
           persist-credentials: false
           fetch-depth: 0
       - name: Select the jobs
@@ -32,7 +39,10 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          ACTION: ${{ github.event.action }}
+          LANDED: ${{ github.event.pull_request.merge_commit_sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           test=false engine=false
           use() {  # use test|both <reason>
@@ -44,10 +54,27 @@ jobs:
             echo "test: $test, engine: $engine" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           }
-          case "$EVENT" in
-            pull_request) base=$(git rev-parse HEAD^1) ;;  # the checked-out merge commit's base side
-            push) base=$BEFORE ;;
-            *) use both "a $EVENT run"; finish ;;
+          case "$EVENT/$ACTION" in
+            pull_request/closed)
+              # Merged into main (the job's if:): the landed commit, compared with main before it landed.
+              test "$(git rev-parse HEAD)" = "$LANDED"
+              if [ -n "$PR_HEAD" ] && [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$PR_HEAD" ]; then
+                base=$(git rev-parse 'HEAD^1')  # a merge commit: its first parent is main before the merge
+              else
+                # A squash or a rebase (one or more new commits): main before them is the "before" of GitHub's
+                # repository activity record of the push that landed them.
+                base=
+                for pause in 0 10 10 10 10; do
+                  sleep "$pause"
+                  base=$(gh api "repos/$GITHUB_REPOSITORY/activity?ref=refs/heads/main&per_page=100" --jq \
+                    "[.[] | select(.after == \"$LANDED\" and (.activity_type == \"pr_merge\"
+                      or .activity_type == \"merge_queue_merge\"))][0].before // empty") && [ -n "$base" ] && break
+                done
+                [ -n "$base" ] || { use both "no record of main before $LANDED landed"; finish; }
+              fi ;;
+            pull_request/opened | pull_request/synchronize | pull_request/reopened)
+              base=$(git rev-parse HEAD^1) ;;  # the checked-out merge commit's base side
+            *) echo "::error::ci.yml does not handle a $EVENT $ACTION run"; exit 1 ;;
           esac
           git cat-file -e "$base^{commit}" 2>/dev/null || { use both "no base commit to compare with"; finish; }
           # The copyable examples of a Markdown file: its code-block lines and its inline code that is a command.
@@ -107,6 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || '' }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -144,6 +172,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || '' }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
