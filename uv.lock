@@ -229,7 +229,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=1.26,<3" },
-    { name = "os-optics", marker = "extra == 'engine'", specifier = ">=0.15,<0.16" },
+    { name = "os-optics", marker = "extra == 'engine'", specifier = ">=0.15,<0.17" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
     { name = "scipy", specifier = ">=1.11,<2" },
 ]
