@@ -33,7 +33,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # The os-optics adapter (os_optics_lc.engine) imports os-optics lazily and needs the MODULATOR contract of 0.15.
-engine = ["os-optics>=0.15,<0.16"]
+# Verified with 0.15.0 (the 0.1.0 release) and 0.16.0 (0.1.1).
+engine = ["os-optics>=0.15,<0.17"]
 test = ["pytest>=8"]
 
 [tool.hatch.version]
