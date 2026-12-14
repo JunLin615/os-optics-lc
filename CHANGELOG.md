@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2
+
+Compatibility release: the library and the adapter are unchanged.
+
+### Changed
+
+- **`engine` extra** accepts os-optics 0.17: `os-optics>=0.15,<0.18`. The adapter and the library-vs-engine
+  equivalence tests were run against os-optics 0.17.0 (part of the OS Optics 1.0 joint release).
+- **CI engine job** builds os-optics 0.17.0 from its public release commit `fab8d3bfdee6bed8be64f97c327c20a1ec8560dc`
+  (Engine build id `0.17.0+c1ac01724de387c4`).
+
 ## 0.1.1
 
 Compatibility release: the library and the adapter are unchanged.
