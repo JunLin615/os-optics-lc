@@ -17,7 +17,11 @@ So the engine is exact for an untwisted cell at normal incidence with the Jones 
 ``|R_bb| = sqrt(R_m)``), and the report says by how much it is not when the cell is computed at oblique incidence or
 with interface reflections (``method="berreman"``). All field quantities are relative to an ideal mirror scaled by
 ``sqrt(R_m)`` and use the tangential Jones vectors of the table (at oblique incidence, the tangential projection; see
-the README *Conventions*).
+the README *Conventions*). At oblique incidence the norms, the error ratios and the conversion are taken in the
+plane-wave power metric, which weighs the p tangential component by ``1 / cos^2`` of the angle of incidence, as
+``power_ratio`` does; at normal incidence that metric is the plain one. The engine's own model splits the transverse,
+not the tangential, field along the modulated axis, so at oblique incidence its comparison here holds to second
+order in the angle.
 
 Per level (arrays indexed like ``table.levels``):
 
@@ -181,13 +185,26 @@ def phase_only_fidelity(
     m[:, 0, 0] = s * amplitude * np.exp(1j * engine_table.retardance_rad)
     m[:, 1, 1] = s
     e = t - m
+    t_w, m_w, e_w, j_w, j_perp_w = t, m, e, j_ab, j_perp
+    if table.incident.polar_deg != 0:
+        # Power at oblique incidence weighs the p tangential component by 1 / cos^2 (as reflect's power_ratio does):
+        # in u = G E, G = W^(1/2), the plane-wave flux is |u|^2, so the norms and the orthogonal polarization are taken
+        # there. At normal incidence G is the identity and the computation is the one above.
+        psi = math.radians(table.incident.azimuth_deg)
+        rot = np.array([[math.cos(psi), -math.sin(psi)], [math.sin(psi), math.cos(psi)]])
+        g = axes.T @ rot @ np.diag([1 / math.cos(math.radians(table.incident.polar_deg)), 1.0]) @ rot.T @ axes
+        g_inv = np.linalg.inv(g)
+        t_w, m_w, e_w = (g @ x @ g_inv for x in (t, m, e))
+        j_w = g @ j_ab
+        j_w = j_w / np.linalg.norm(j_w)
+        j_perp_w = np.array([-np.conj(j_w[1]), np.conj(j_w[0])])
 
     def conversion(matrices: np.ndarray) -> np.ndarray:
-        out = matrices @ j_ab
+        out = matrices @ j_w
         total = np.sum(np.abs(out) ** 2, axis=1)
-        return np.abs(out @ np.conj(j_perp)) ** 2 / np.where(total > 0, total, 1.0)
+        return np.abs(out @ np.conj(j_perp_w)) ** 2 / np.where(total > 0, total, 1.0)
 
-    true_out = np.linalg.norm(t @ j_ab, axis=1)
+    true_out = np.linalg.norm(t_w @ j_w, axis=1)
     peak = float(np.max(amplitude)) if amplitude.size else 1.0
     return PhaseOnlyFidelity(
         wavelength_nm=table.wavelength_nm,
@@ -197,14 +214,14 @@ def phase_only_fidelity(
         polar_deg=table.incident.polar_deg,
         azimuth_deg=table.incident.azimuth_deg,
         method=str(table.sampling.get("method", "")),
-        matrix_error=np.linalg.norm(e, ord=2, axis=(1, 2)) / s,
-        field_error=np.linalg.norm(e @ j_ab, axis=1) / np.where(true_out > 0, true_out, 1.0),
+        matrix_error=np.linalg.norm(e_w, ord=2, axis=(1, 2)) / s,
+        field_error=np.linalg.norm(e_w @ j_w, axis=1) / np.where(true_out > 0, true_out, 1.0),
         cross_ab=np.abs(t[:, 0, 1]) / s,
         cross_ba=np.abs(t[:, 1, 0]) / s,
         orthogonal_amplitude_error=table.orthogonal_amplitude / s - 1.0,
         amplitude_ripple=1.0 - amplitude / (peak if peak > 0 else 1.0),
-        conversion=conversion(t),
-        engine_conversion=conversion(m),
+        conversion=conversion(t_w),
+        engine_conversion=conversion(m_w),
         engine_matrix=m,
         inputs={
             "material": cell.material.name,

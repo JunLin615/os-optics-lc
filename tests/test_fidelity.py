@@ -39,20 +39,42 @@ def test_va_cell_converts_polarization_and_the_engine_represents_it():
 
 
 def test_oblique_berreman_reports_the_coupling_the_engine_drops():
-    cell = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0)
+    # An independent rebuild in the device x / y frame: alignment azimuth 37 deg, a complex incident polarization and a
+    # plane of incidence at -60 deg, with the plane-wave power metric (p weighted by 1 / cos^2) built from scratch.
+    cell = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, alignment_azimuth_deg=37.0,
+                mirror_reflectance=0.7)
+    polar, azimuth = 20.0, -60.0
     table = lookup_table(cell, DRIVE, 633.0, method="berreman",
-                         incident=Incident((1.0, 0.0), polar_deg=12.0, azimuth_deg=45.0))
+                         incident=Incident((0.3, 0.8j), polar_deg=polar, azimuth_deg=azimuth))
     report = phase_only_fidelity(cell, table)
-    assert report.method == "berreman" and report.polar_deg == 12.0
+    assert report.method == "berreman" and report.polar_deg == polar
     assert report.max_matrix_error > 0.05
     assert max(report.cross_ab.max(), report.cross_ba.max()) > 0.05
-    # field_error is |E J| / |T J| with E = T - M, from the table's own matrices
+
     s = math.sqrt(cell.mirror_reflectance)
-    t = table.jones * np.exp(-1j * table.orthogonal_phase_rad)[:, None, None]  # alignment azimuth 0: a / b = x / y
-    j = np.array([1.0, 0.0])
-    expected = np.linalg.norm((t - report.engine_matrix) @ j, axis=1) / np.linalg.norm(t @ j, axis=1)
-    np.testing.assert_allclose(report.field_error, expected, rtol=1e-12)
-    assert report.matrix_error[0] >= report.field_error[0] * np.linalg.norm(t[0] @ j) / s - 1e-12
+    al = math.radians(cell.alignment_azimuth_deg)
+    a, b = np.array([math.cos(al), math.sin(al)]), np.array([-math.sin(al), math.cos(al)])
+    p_dir = np.array([math.cos(math.radians(azimuth)), math.sin(math.radians(azimuth))])
+    s_dir = np.array([-p_dir[1], p_dir[0]])
+    cos_i = math.cos(math.radians(polar))
+    weight = np.outer(p_dir, p_dir) / cos_i**2 + np.outer(s_dir, s_dir)  # flux = E^H W E
+
+    def power(field):
+        return float(np.real(np.conj(field) @ weight @ field))
+
+    j = np.array([0.3, 0.8j]) / np.linalg.norm([0.3, 0.8j])
+    for g in range(len(table.levels)):
+        r = table.jones[g] * np.exp(-1j * table.orthogonal_phase_rad[g])
+        raa = a @ table.jones[g] @ a
+        amp = min(abs(raa) / s, 1.0)
+        m = s * (amp * np.exp(1j * table.retardance_rad[g]) * np.outer(a, a) + np.outer(b, b))
+        out, err = r @ j, (r - m) @ j
+        assert report.field_error[g] == pytest.approx(math.sqrt(power(err) / power(out)), rel=1e-10)
+        # conversion: the share of reflected power W-orthogonal to the incident polarization
+        jw = j / math.sqrt(power(j))
+        along = abs(np.conj(jw) @ weight @ out) ** 2
+        assert report.conversion[g] == pytest.approx(1 - along / power(out), abs=1e-12)
+        assert report.matrix_error[g] >= math.sqrt(power(err) / power(j)) / s - 1e-12
 
 
 def test_report_is_serialisable_with_provenance():

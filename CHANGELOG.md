@@ -37,6 +37,9 @@
 
 ### Fixed
 
+- **`phase_only_fidelity` at oblique incidence** takes its norms, error ratios and polarization conversion in the
+  plane-wave power metric (the p tangential component weighted by `1 / cos^2`, as `power_ratio` does) instead of the
+  plain tangential one. Normal-incidence reports are unchanged (#24).
 - **`phase_only_fidelity` cell checks.** `lookup_table` records its cell in `sampling["cell"]`; the report refuses a
   `table` of another cell, and an `engine_table` of a cell with another alignment azimuth or mirror reflectance (#28).
 - **LF checkouts.** A `.gitattributes` (`* text=auto eol=lf`) keeps LF line endings in every checkout, so a wheel built
