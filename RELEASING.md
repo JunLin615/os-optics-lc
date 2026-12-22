@@ -24,7 +24,10 @@
   the source-install instruction it needs.
 - Real version constraints live in the package metadata (`__version__` in `src/os_optics_lc/_version.py`, read by
   hatch, and the `engine` extra's os-optics range in `pyproject.toml`) and in the workflows: the engine source commit
-  and build id are `OS_OPTICS_COMMIT` and `OS_OPTICS_BUILD_ID` in `ci.yml`, checked there.
+  and build id are `OS_OPTICS_COMMIT` and `OS_OPTICS_BUILD_ID` in `ci.yml`, checked there. That pin is the evidence for
+  the `engine` range at a release. Between releases the `engine (Python 3.13, os-optics main)` check runs the same
+  suite against the head of os-optics `main`, so a change on either side that breaks the pair shows up in the next pull
+  request rather than at the next joint release.
 - The release workflow verifies the actual distributions and records its evidence in its workflow run; the GitHub
   release and `CHANGELOG.md` carry the release notes. A release needs no wording-only follow-up PR.
 - A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature, or

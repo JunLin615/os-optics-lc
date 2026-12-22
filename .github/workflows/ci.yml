@@ -155,7 +155,10 @@ jobs:
     # only os-optics needs take the versions and hashes of its own uv.lock; the packages this lock pins keep their
     # locked versions (checked). The full suite then runs with OS_OPTICS_LC_REQUIRE_ENGINE=1: the engine adapter and
     # library vs engine equivalence tests must be collected and a skipped test fails the job.
-    name: engine (Python ${{ matrix.python }})
+    # One more entry (os-optics main) builds the head of os-optics main at the time of the run instead of the pinned
+    # commit: main of this repository accumulates changes against the engine's main, which a joint release later pins.
+    # That entry states the commit and build id it resolved; the pinned entries check theirs.
+    name: engine (Python ${{ matrix.python }}${{ matrix.engine_ref && ', os-optics main' || '' }})
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
@@ -164,11 +167,17 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.11", "3.13"]
+        engine_ref: [""]
+        include:
+          - python: "3.13"
+            engine_ref: main
     env:
       # JunLin615/os-optics main at the 0.18.0 release commit (merge of #235).
       OS_OPTICS_COMMIT: ee8e93ef04428ec7772466016399085b44078442
       # The Engine build id of that commit (computed from the wheel's sources): another source gives another id.
       OS_OPTICS_BUILD_ID: 0.18.0+cd16114a0476ab78
+      # Empty: the pinned commit above; "main": the head of os-optics main.
+      OS_OPTICS_REF: ${{ matrix.engine_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,7 +186,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: JunLin615/os-optics
-          ref: ${{ env.OS_OPTICS_COMMIT }}
+          ref: ${{ matrix.engine_ref || env.OS_OPTICS_COMMIT }}
           path: os-optics-src
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -186,10 +195,17 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}
-      - name: Build os-optics at the pinned commit (its scripts/build_dist.py and hashed build tools)
+      - name: Build os-optics at the pinned commit or main (its scripts/build_dist.py and hashed build tools)
         shell: bash
         run: |
-          test "$(git -C os-optics-src rev-parse HEAD)" = "$OS_OPTICS_COMMIT"
+          if [ -z "$OS_OPTICS_REF" ]; then
+            test "$(git -C os-optics-src rev-parse HEAD)" = "$OS_OPTICS_COMMIT"
+          else
+            # the head of os-optics main at this run: the identity checks below compare with it
+            OS_OPTICS_COMMIT=$(git -C os-optics-src rev-parse HEAD) OS_OPTICS_BUILD_ID=
+            export OS_OPTICS_COMMIT OS_OPTICS_BUILD_ID
+            echo "os-optics main: $OS_OPTICS_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           uv venv "$RUNNER_TEMP/engine-build" --python ${{ matrix.python }}
           uv pip install --python "$RUNNER_TEMP/engine-build" --require-hashes \
             -r os-optics-src/scripts/build-requirements.txt
@@ -199,7 +215,8 @@ jobs:
           identity = json.load(open(sys.argv[1], encoding="utf-8"))
           assert identity["commit"] == os.environ["OS_OPTICS_COMMIT"], identity["commit"]
           assert not identity["dirty"], identity
-          assert identity["engine_build_id"] == os.environ["OS_OPTICS_BUILD_ID"], identity["engine_build_id"]
+          expected_build = os.environ["OS_OPTICS_BUILD_ID"]  # empty for os-optics main: stated, not checked
+          assert not expected_build or identity["engine_build_id"] == expected_build, identity["engine_build_id"]
           wheel = next(f for f in identity["files"] if f["name"].endswith(".whl"))
           print(f"os-optics {identity['version']} at {identity['commit']}, build {identity['engine_build_id']}, "
                 f"{wheel['name']} sha256 {wheel['sha256']}")
