@@ -95,20 +95,33 @@ class Material:
 
 @dataclass(frozen=True)
 class Layer:
-    """A plain isotropic, lossless layer (a cover glass, an ITO film, an alignment layer) of real index ``index`` and
-    thickness ``thickness_um``. It is optically active only (no voltage drop is modelled across it)."""
+    """A plain isotropic layer (a cover glass, an ITO film, an alignment layer) of refractive index ``index`` and
+    thickness ``thickness_um``. ``extinction`` is its extinction coefficient ``k`` (default 0, lossless): the complex
+    index is ``index + i extinction``, which with the time dependence ``exp(-i omega t)`` absorbs (a wave travelling a
+    distance ``t`` keeps ``exp(-2 pi k t / lambda)`` of its field). The values hold at every wavelength (no dispersion).
+    The layer is optically active only (no voltage drop is modelled across it)."""
 
     index: float
     thickness_um: float
     name: str = "layer"
+    extinction: float = 0.0
 
     def __post_init__(self) -> None:
         if _finite("index", self.index) <= 0:
             raise ValueError("a layer's index must be positive")
         if _finite("thickness_um", self.thickness_um) < 0:
             raise ValueError("a layer's thickness_um must not be negative")
+        if _finite("extinction", self.extinction) < 0:
+            raise ValueError("a layer's extinction must not be negative (a negative k would be gain)")
         object.__setattr__(self, "index", float(self.index))
         object.__setattr__(self, "thickness_um", float(self.thickness_um))
+        object.__setattr__(self, "extinction", float(self.extinction))
+
+    @property
+    def complex_index(self) -> float | complex:
+        """``index + i extinction``; the real ``index`` itself for a lossless layer."""
+
+        return self.index if self.extinction == 0 else complex(self.index, self.extinction)
 
 
 @dataclass(frozen=True)
@@ -123,7 +136,8 @@ class Cell:
       the modulated polarization axis.
     * ``mirror_reflectance``: power reflectance of the pixel mirror (a perfect electric conductor scaled by
       ``sqrt(mirror_reflectance)``).
-    * ``cover_layers``: plain index layers between the liquid crystal and the reference plane, listed from the
+    * ``cover_layers``: plain isotropic layers (lossless or absorbing) between the liquid crystal and the reference
+      plane, listed from the
       reference plane downward.
     * ``incident_index``: index of the incident medium above the reference plane; ``None`` (default) is index-matched to
       the ordinary index at each wavelength (an ideal anti-reflection cover: the orthogonal axis meets no interface).

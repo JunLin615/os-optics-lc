@@ -31,7 +31,7 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 
 | Part | What it does |
 | --- | --- |
-| `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance, optional plain cover layers and incident index; gray level -> RMS voltage (linear or table). |
+| `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance, optional plain cover layers (lossless or absorbing, `Layer(..., extinction=k)`) and incident index; gray level -> RMS voltage (linear or table). |
 | `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged at a stable point when the dimensionless Euler-Lagrange residual is below `1e-10`, or when the Newton step is below `1e-10 / 8` rad (fine grids, where the residual's roundoff floor grows as `eps n_z^2`); the converged state takes that last Newton step, so it is the discrete minimizer to roundoff. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
 | `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the stack is refused), including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
@@ -212,9 +212,11 @@ The full list of what is and is not modelled, with the issue that would change e
   with the same pretilt at both boundaries. The voltage is the RMS value across the liquid crystal, with no drop
   across alignment layers. Temperature enters only through a declared linear `Thermal` model, with no heat transport
   and no self-heating.
-- The optics are lossless. Cover layers are plain isotropic layers, and the mirror is a scaled perfect conductor with
-  no metal phase dispersion. A thick cover glass should be the incident medium (`incident_index`), not a coherent
-  layer.
+- Cover layers are plain isotropic layers, lossless or absorbing (`extinction`, the imaginary part of the index, the
+  same at every wavelength). `ReflectionResult.loss_ratio` is the power the stack and the mirror absorb. The mirror is
+  a scaled perfect conductor with no metal phase dispersion. A thick cover glass should be the incident medium
+  (`incident_index`), not a coherent layer. An absorbing cover lowers the orthogonal axis too, which the engine
+  reflects with the mirror's `sqrt(reflectance)`: `phase_only_fidelity` reports it as `orthogonal_amplitude_error`.
 - `"jones"` is a normal-incidence model. Oblique incidence needs `"berreman"`, and its Jones vectors are tangential
   components.
 - **Tables the engine cannot carry.** os-optics reflects the orthogonal axis unmodulated with amplitude

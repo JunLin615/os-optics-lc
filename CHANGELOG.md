@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Absorbing cover layers.** `Layer(..., extinction=k)` gives a layer the complex index `n + i k` (an ITO film), in
+  the Jones round trip (the field decays by `exp(-2 k0 k t)`) and in the Berreman transfer matrices;
+  `ReflectionResult.loss_ratio` is the absorbed share of the incident power. Lossless layers compute exactly as
+  before (#12).
 - **Temperature.** `Thermal`, a declared linear thermal model about a reference temperature (index shifts, elastic
   and permittivity coefficients, gap expansion, a valid range); `at_temperature(cell, thermal, T)`; and
   `temperature_sensitivity`, the per-level and per-pixel phase slope in rad/K. `to_phase_response` and
