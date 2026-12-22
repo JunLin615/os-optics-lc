@@ -146,10 +146,14 @@ def to_phase_response(
     (the chief ray's), and check with :func:`os_optics_lc.phase_only_fidelity` what the phase-only model drops there.
 
     Amplitude overshoot. The engine's amplitudes are at most 1 (of ``sqrt(reflectance)``). Over a lossy mirror the
-    interface reflections of a Berreman stack can raise ``|R_aa|`` a little above ``sqrt(mirror_reflectance)``.
+    interface reflections of a Berreman stack can raise ``|R_aa|`` above ``sqrt(mirror_reflectance)``: by a few
+    ``1e-4`` at ``mirror_reflectance`` 0.9, more as the mirror loses more (several percent at 0.5). At oblique
+    incidence off the planes of the two axes a lossless mirror can overshoot too, since the tangential reflection
+    matrix is not unitary there.
     ``amplitude_overshoot="refuse"`` (default) raises ``ValueError`` then; ``"clip"`` writes those entries as 1, so the
     engine's field of such a level is low by the overshoot, and the table's ``source`` states how many levels were
-    clipped and the largest amplitude. A table that needs no clip is the same either way.
+    clipped and the largest amplitude. A table that needs no clip is the same either way. Amplitudes within ``1e-9``
+    above 1 (below the table's grid) are written as 1 under either choice and are not counted.
     :func:`os_optics_lc.phase_only_fidelity` reports the clip in ``matrix_error`` and ``field_error``.
 
     Temperature. With ``thermal`` (a :class:`~os_optics_lc.Thermal`) and ``temperature_c`` (deg C) the table is for
@@ -182,7 +186,8 @@ def to_phase_response(
             "(amplitude_overshoot='clip' writes them as 1)"
         )
     clipped = "" if not np.any(over) else (
-        f"; amplitude clipped to 1 at {int(np.count_nonzero(over))} levels (largest {float(np.max(amplitude)):.6g})"
+        f"; amplitude clipped to 1 at {int(np.count_nonzero(over))} level{'' if np.count_nonzero(over) == 1 else 's'}"
+        f" (largest {float(np.max(amplitude)):.10g})"
     )
     amplitude = np.clip(amplitude, 0.0, 1.0)
     payload = {
