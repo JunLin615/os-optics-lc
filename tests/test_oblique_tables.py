@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import importlib
 import math
 
 import numpy as np
 import pytest
-from conftest import negative_material
+from conftest import engine, negative_material
 
 from os_optics_lc import Cell, DriveMap, Incident, lookup_table, phase_only_fidelity
 from os_optics_lc.engine import quantized_text, to_modulator_model, to_phase_response
@@ -16,19 +15,6 @@ DRIVE = DriveMap.linear(8, 0.0, 6.0)
 CELL = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, alignment_azimuth_deg=20.0)
 
 
-def _has_contract() -> bool:
-    try:
-        importlib.import_module("os_optics._vendor.shared_contracts.design_catalog.modulator")
-    except ImportError:
-        return False
-    return True
-
-
-def engine(test):
-    """Mark ``test`` as an engine test (``-m engine``) that skips without the MODULATOR contract."""
-
-    skip = pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is not installed")
-    return pytest.mark.engine(skip(test))
 
 
 def test_normal_incidence_table_is_unchanged():
@@ -90,3 +76,18 @@ def test_oblique_model_validates_with_the_engine_contract():
         assert response["source"].endswith("; incidence polar 8 deg, azimuth 20 deg")
     single = to_phase_response(CELL, DRIVE, 633.0, method="berreman", polar_deg=8.0, azimuth_deg=20.0)
     assert model["phase_responses"][1] == single
+
+
+def test_fidelity_checks_the_tables_belong_to_compatible_cells():
+    import dataclasses
+
+    table = lookup_table(CELL, DRIVE, 532.0, levels=[0, 3])
+    assert table.sampling["cell"] == CELL
+    with pytest.raises(ValueError, match="another cell"):
+        phase_only_fidelity(dataclasses.replace(CELL, pretilt_deg=85.0), table)
+    for other in (dataclasses.replace(CELL, alignment_azimuth_deg=21.0), dataclasses.replace(CELL, mirror_reflectance=0.8)):
+        with pytest.raises(ValueError, match="alignment azimuth or mirror reflectance"):
+            phase_only_fidelity(CELL, table, engine_table=lookup_table(other, DRIVE, 532.0, levels=[0, 3]))
+    # another temperature (another material) is allowed: it is the error of a table computed elsewhere
+    warmer = dataclasses.replace(CELL, gap_um=CELL.gap_um, material=dataclasses.replace(CELL.material, k33_pn=15.0))
+    phase_only_fidelity(CELL, table, engine_table=lookup_table(warmer, DRIVE, 532.0, levels=[0, 3]))

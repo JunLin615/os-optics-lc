@@ -26,7 +26,8 @@ PhaseReference = Literal["MIRROR", "ORTHOGONAL"]
 class LookupTable:
     """Per-level reflection of a cell at one wavelength (see :class:`~os_optics_lc.optics.ReflectionResult` for the
     meaning of each quantity). Arrays are indexed like ``levels``. ``stroke_rad`` is ``phase_rad[-1] - phase_rad[0]``
-    (signed: negative when the phase falls with level, as in an ECB cell)."""
+    (signed: negative when the phase falls with level, as in an ECB cell). ``sampling`` holds the method, grid and
+    convergence metadata, and ``sampling["cell"]`` the :class:`Cell` the table was computed for."""
 
     wavelength_nm: float
     levels: np.ndarray
@@ -114,6 +115,7 @@ def lookup_table(
         directors=tuple(profiles[v] for v in voltages),
         sampling={
             **results[0].sampling,
+            "cell": cell,
             "director_max_residual": max(p.residual for p in profiles.values()),
             "director_max_step_rad": max(p.step_rad for p in profiles.values()),
         },

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import importlib
 import math
 
 import numpy as np
 import pytest
-from conftest import negative_material, positive_material
+from conftest import engine, negative_material, positive_material
 
 from os_optics_lc import Cell, DriveMap, Thermal, at_temperature, lookup_table, temperature_sensitivity
 from os_optics_lc.engine import to_modulator_model, to_phase_response
@@ -17,19 +16,6 @@ THERMAL = Thermal(reference_c=25.0, dn_o_dt=2e-5, dn_e_dt=-6e-4, dk11_rel_dt=-0.
                   deps_par_dt=-0.04, deps_perp_dt=0.01, gap_expansion_dt=5e-5, valid_c=(15.0, 45.0))
 
 
-def _has_contract() -> bool:
-    try:
-        importlib.import_module("os_optics._vendor.shared_contracts.design_catalog.modulator")
-    except ImportError:
-        return False
-    return True
-
-
-def engine(test):
-    """Mark ``test`` as an engine test (``-m engine``) that skips without the MODULATOR contract."""
-
-    skip = pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is not installed")
-    return pytest.mark.engine(skip(test))
 
 
 def test_reference_temperature_is_the_cell_itself():

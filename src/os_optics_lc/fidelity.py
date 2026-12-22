@@ -147,11 +147,20 @@ def phase_only_fidelity(
     error of using the normal-incidence table there; without it, the error of the phase-only table computed at that
     angle (``polar_deg`` of :func:`~os_optics_lc.engine.to_phase_response`). For light along the modulated axis the
     second is the smaller ``field_error``; off the planes of the two axes, where the phase-only form is already far off,
-    either can be. ``engine_table`` must hold the same levels at the same wavelength."""
+    either can be. ``engine_table`` must hold the same levels at the same wavelength, of a cell with the same
+    alignment azimuth and mirror reflectance (it may differ otherwise, e.g. in temperature, to measure that)."""
 
+    own = table.sampling.get("cell")
+    if own is not None and own != cell:
+        raise ValueError("the table belongs to another cell (lookup_table records its cell in sampling['cell'])")
     for t in (table, engine_table):
         if t is not None and t.directors and abs(t.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
             raise ValueError("the table belongs to a cell of another gap")
+    given = None if engine_table is None else engine_table.sampling.get("cell")
+    if given is not None and (given.alignment_azimuth_deg != cell.alignment_azimuth_deg
+                              or given.mirror_reflectance != cell.mirror_reflectance):
+        raise ValueError("engine_table belongs to a cell of another alignment azimuth or mirror reflectance: the engine "
+                         "model's axes and normalization would differ")
     if engine_table is None:
         engine_table = table
     elif not (np.array_equal(engine_table.levels, table.levels)
