@@ -5,7 +5,7 @@ Liquid-crystal cell physics for reflective phase modulators (LCOS), as a small s
 field, what complex field does the device reflect at its reference plane? An optional adapter turns the answer into
 the response tables of the [os-optics](https://github.com/JunLin615/os-optics) `MODULATOR` device model.
 
-Status: alpha.
+Status: alpha. What the model covers and leaves out: [model boundaries](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 
 ## Install
 
@@ -33,7 +33,7 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 | --- | --- |
 | `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance, optional plain cover layers and incident index; gray level -> RMS voltage (linear or table). |
 | `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged at a stable point when the dimensionless Euler-Lagrange residual is below `1e-10`, or when the Newton step is below `1e-10 / 8` rad (fine grids, where the residual's roundoff floor grows as `eps n_z^2`); the converged state takes that last Newton step, so it is the discrete minimizer to roundoff. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
-| `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at any incidence, including interface reflections and eigenmode coupling. |
+| `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the stack is refused), including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
@@ -199,6 +199,9 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`.
 
 ## Limits
+
+The full list of what is and is not modelled, with the issue that would change each line, is
+[docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md). In short:
 
 - Untwisted cells only: no twist elastic term (`K22`), no twisted-nematic modes, no flexoelectricity. Strong anchoring
   with the same pretilt at both boundaries. The voltage is the RMS value across the liquid crystal, with no drop
