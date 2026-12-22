@@ -106,6 +106,13 @@ class ReflectionResult:
     director: DirectorProfile
     sampling: dict = field(default_factory=dict)
 
+    @property
+    def loss_ratio(self) -> float:
+        """``1 - power_ratio``: the share of the incident power the stack absorbs, its absorbing layers and the mirror
+        (``1 - mirror_reflectance`` of what reaches it) together. Zero for a lossless stack on an ideal mirror."""
+
+        return 1.0 - self.power_ratio
+
 
 def _rotation(angle_rad: float) -> np.ndarray:
     c, s = math.cos(angle_rad), math.sin(angle_rad)
@@ -195,7 +202,8 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
         transfer = step @ transfer
     cover_phase = 0.0
     for layer in reversed(cell.cover_layers):
-        eps_c = np.eye(3)[None] * layer.index * layer.index
+        n_c = layer.complex_index
+        eps_c = np.eye(3)[None] * (n_c * n_c)
         transfer = expm(1j * k0 * layer.thickness_um * _berreman_matrix(eps_c, xi)[0]) @ transfer
         cover_phase += 2 * k0 * layer.thickness_um * math.sqrt(layer.index * layer.index - xi * xi)
 
@@ -221,9 +229,13 @@ def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident
     e_phase = 2 * k0 * h * float(np.sum(n_eff))
     o_phase = 2 * k0 * director.gap_um * n_o
     cover_phase = sum(2 * k0 * layer.index * layer.thickness_um for layer in cell.cover_layers)
+    # absorbing layers: the round trip keeps exp(-2 k0 k t) of the field (the phase estimates stay real)
+    cover_decay = math.exp(-sum(2 * k0 * layer.extinction * layer.thickness_um for layer in cell.cover_layers))
     rot = _rotation(math.radians(director.azimuth_deg))
     diag = np.diag([np.exp(1j * e_phase), np.exp(1j * o_phase)])
     matrix = math.sqrt(cell.mirror_reflectance) * np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
+    if cover_decay != 1.0:
+        matrix = cover_decay * matrix
     return matrix, e_phase + cover_phase, o_phase + cover_phase, 1.0, np.eye(2)
 
 
