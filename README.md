@@ -5,7 +5,7 @@ Liquid-crystal cell physics for reflective phase modulators (LCOS), as a small s
 field, what complex field does the device reflect at its reference plane? An optional adapter turns the answer into
 the response tables of the [os-optics](https://github.com/JunLin615/os-optics) `MODULATOR` device model.
 
-Status: alpha.
+Status: alpha. What the model covers and leaves out: [model boundaries](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 
 ## Install
 
@@ -199,6 +199,9 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`.
 
 ## Limits
+
+The full list of what is and is not modelled, with the issue that would change each line, is
+[docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md). In short:
 
 - Untwisted cells only: no twist elastic term (`K22`), no twisted-nematic modes, no flexoelectricity. Strong anchoring
   with the same pretilt at both boundaries. The voltage is the RMS value across the liquid crystal, with no drop

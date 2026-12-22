@@ -1,0 +1,40 @@
+# Model boundaries
+
+What `os-optics-lc` models and what it does not, in one place. Each row is backed by the source on `main`. The last
+column names the open issue that would move the boundary, where there is one. The [README](../README.md) gives the
+conventions and the evidence.
+
+## The cell
+
+| Part | Modelled | Not modelled | Issue |
+| --- | --- | --- | --- |
+| Liquid-crystal mode | Untwisted ECB (positive dielectric anisotropy, homogeneous) and VA (negative anisotropy, vertical) cells. The director lies in the plane of +Z and the alignment azimuth (`cell.py`, `director.py`). | Twisted nematic, IPS / FFS (in-plane fields), the twist elastic constant `K22`, flexoelectricity, ions. | |
+| Anchoring | Strong anchoring with the same pretilt at both boundaries (`director.py`). | Weak anchoring, different pretilts at the two surfaces, hybrid alignment. | |
+| Director | 1D Frank-Oseen splay-bend energy across the gap with the self-consistent field at constant charge, solved by damped Newton (`solve_director`). | Lateral variation (see *Pixels*), hysteresis between director branches. | #10 |
+| Drive | A gray level maps to a steady RMS voltage across the liquid crystal (`DriveMap`, linear or table). | Voltage drop across alignment layers, gamma tables and bit depth of the electronics, PWM waveforms, the RC response of the cell, phase flicker. | #13 |
+| Materials | Cauchy `n_o` / `n_e`, `K11`, `K33`, `eps_par`, `eps_perp` at one fixed temperature. | Temperature dependence of any property and thermal expansion of the gap. | #14 |
+| Stack | Plain, lossless, isotropic cover layers with a real index; the incident medium's index, index-matched to `n_o` by default. A thick cover glass is the incident medium, not a coherent layer. | Absorbing layers (ITO, `n + i k`), anti-reflection stacks and dielectric mirrors with their own phase. | #12 |
+| Mirror | A perfect electric conductor scaled by `sqrt(mirror_reflectance)`. | Metal phase and its dispersion. | #12 |
+
+## The optics
+
+| Part | Modelled | Not modelled | Issue |
+| --- | --- | --- | --- |
+| Jones (`method="jones"`, default) | The normal-incidence round trip without internal reflections (`optics.py`). It refuses oblique incidence. | Interface reflections, oblique incidence. | |
+| Berreman (`method="berreman"`) | Own 4x4 transfer matrices at polar angles up to 80 deg, with interface and gradient reflections and eigenmode coupling. Jones vectors are tangential components, equal to transverse ones to second order in the angle. | Incidence beyond total internal reflection in the stack (refused). | |
+| Pixels (`pattern_field`) | The local 1D approximation: each pixel is an infinite uniform cell at its own level (`device.py`). | Fringing fields between pixels, lateral elasticity, pixel gaps, diffraction inside the cell. So phase steps between pixels are ideal, and the efficiency loss of short-period gratings is not predicted. | #10 |
+| Inverse problems | `fit_stroke`: gap and / or the extraordinary-index Cauchy coefficients from full-stroke phases at several wavelengths, with the combinations the data leave unconstrained (README *Fit scope*). | Fits to measured level curves, amplitudes or leakage; propagated uncertainty; design search and fabrication tolerance. | #15, #16 |
+
+## The handoff to the engine
+
+| Part | Modelled | Not modelled | Issue |
+| --- | --- | --- | --- |
+| Engine table | One `TabulatedPhaseResponseV1` per wavelength: the modulated-axis phase relative to the orthogonal axis, and its amplitude relative to `sqrt(mirror_reflectance)`, on a `1e-9` grid. By default it is at normal incidence; `polar_deg` / `azimuth_deg` (Berreman) compute it at the setup's angle (`engine.py`). | Anything that couples the two axes or changes the orthogonal axis: the os-optics `LCOS_PHASE` model is an ideal thin element with the orthogonal axis unmodulated. One table per wavelength, applied by the engine at every angle a ray meets the device. | #27 |
+| What the table drops | `phase_only_fidelity` reports it per level: field error, axis coupling, orthogonal-axis amplitude, polarization conversion. With `engine_table=` it reports the error of the table the engine is actually given. | At oblique incidence it is exact only to second order in the angle (tangential components, no power weight). | #24 |
+| Tables refused | Modulated-axis amplitudes above `sqrt(mirror_reflectance)`, from interface resonances over a lossy mirror, are refused rather than clipped. | A normalization that carries them. | #26 |
+| Pixel field | `device_plane_field`: the field at the pixel centres of an os-optics model for a level pattern and an incident field, at normal incidence, with the fill factor in the power only. | Sub-pixel structure. The engine takes per-pixel levels or phases, not a sampled field. | #10 |
+
+## Data
+
+The tests and examples use synthetic materials and cells only. No measured device data or product data ship with the
+package.

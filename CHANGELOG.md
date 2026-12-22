@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Model boundaries page** (`docs/MODEL_BOUNDARIES.md`): every modelled and unmodelled part of the cell, the optics
+  and the engine handoff in one place, each with the issue that would move it; linked from the README (#17).
 - **Engine tables at the setup's angle.** `to_phase_response` and `to_modulator_model` take `polar_deg` /
   `azimuth_deg` (with `method="berreman"`) and compute the table for light arriving at that angle; the table's
   `source` states the incidence. The default, normal incidence, writes the same bytes as before (#11).
