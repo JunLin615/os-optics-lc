@@ -153,7 +153,9 @@ At normal incidence with the Jones round trip the engine model is exact (errors 
 in a plane that is neither the modulated nor the orthogonal axis, a VA cell's near-vertical director couples the axes.
 For the example above (12 deg in the 45 deg plane) the largest field error is 0.36 of the reflected field, and the
 polarization conversion is off by up to 0.13 of the reflected power: the engine's table is then an approximation of
-that size, however accurately it was computed. At normal incidence the same cell gives `2e-16`.
+that size, however accurately it was computed. With the Jones method at normal incidence the same cell gives
+`2e-16`; with Berreman there, interface reflections leave about `1e-4`. At oblique incidence the errors use the
+plane-wave power metric (p weighted by `1 / cos^2`).
 
 **Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
 points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
