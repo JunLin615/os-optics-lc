@@ -165,10 +165,10 @@ jobs:
       matrix:
         python: ["3.11", "3.13"]
     env:
-      # JunLin615/os-optics main at the 0.17.0 release commit (merge of #215).
-      OS_OPTICS_COMMIT: fab8d3bfdee6bed8be64f97c327c20a1ec8560dc
+      # JunLin615/os-optics main at the 0.18.0 release commit (merge of #235).
+      OS_OPTICS_COMMIT: ee8e93ef04428ec7772466016399085b44078442
       # The Engine build id of that commit (computed from the wheel's sources): another source gives another id.
-      OS_OPTICS_BUILD_ID: 0.17.0+c1ac01724de387c4
+      OS_OPTICS_BUILD_ID: 0.18.0+cd16114a0476ab78
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
