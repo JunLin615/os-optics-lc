@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 
 import pytest
@@ -40,6 +41,24 @@ def va_cell() -> Cell:
 @pytest.fixture
 def drive() -> DriveMap:
     return DriveMap.linear(32, 0.0, 5.0)
+
+
+def has_contract() -> bool:
+    """Whether the installed os-optics has the ``MODULATOR`` contract the adapter validates with (0.15 and later)."""
+
+    try:
+        importlib.import_module("os_optics._vendor.shared_contracts.design_catalog.modulator")
+    except ImportError:
+        return False
+    return True
+
+
+def engine(test):
+    """Mark ``test`` as an engine test (``-m engine``) that skips without the ``MODULATOR`` contract (and fails instead
+    with ``OS_OPTICS_LC_REQUIRE_ENGINE=1``). Every engine test uses this one condition."""
+
+    skip = pytest.mark.skipif(not has_contract(), reason="os-optics with the MODULATOR contract is not installed")
+    return pytest.mark.engine(skip(test))
 
 
 #: ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (the CI engine job): the session must collect tests marked ``engine``, and a

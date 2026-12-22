@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **`phase_only_fidelity` cell checks.** `lookup_table` records its cell in `sampling["cell"]`; the report refuses a
+  `table` of another cell, and an `engine_table` of a cell with another alignment azimuth or mirror reflectance (#28).
 - **LF checkouts.** A `.gitattributes` (`* text=auto eol=lf`) keeps LF line endings in every checkout, so a wheel built
   locally from a Windows checkout (`core.autocrlf=true`) has the same bytes as the release workflow's build of that
   commit (#9).

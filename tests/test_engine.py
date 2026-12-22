@@ -2,7 +2,6 @@
 is absent (they fail instead with ``OS_OPTICS_LC_REQUIRE_ENGINE=1``)."""
 
 import dataclasses
-import importlib
 import math
 import sys
 import types
@@ -22,22 +21,9 @@ from os_optics_lc.engine import (
     to_phase_response,
 )
 
-from conftest import negative_material, positive_material
+from conftest import engine, has_contract, negative_material, positive_material
 
 
-def _has_contract() -> bool:
-    try:
-        importlib.import_module("os_optics._vendor.shared_contracts.design_catalog.modulator")
-    except ImportError:
-        return False
-    return True
-
-
-def engine(test):
-    """Mark ``test`` as an engine test (``-m engine``) that skips without the MODULATOR contract."""
-
-    skip = pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is not installed")
-    return pytest.mark.engine(skip(test))
 
 
 WAVELENGTH = 532.0
@@ -117,7 +103,7 @@ def test_an_undeformed_cell_table_is_the_analytic_retardance():
     drive = DriveMap.linear(5, 0.0, 0.9 * cell.threshold_v)
     wavelengths = [450.0, 532.0, 633.0, 1064.0]
     model = to_modulator_model(cell, drive, wavelengths, pixel_count=(4, 2), pitch_mm=(0.008, 0.008), fill_factor=1.0,
-                               validate=_has_contract())
+                               validate=has_contract())
     for wavelength, response in zip(wavelengths, model["phase_responses"]):
         n_o, n_e = cell.material.indices(wavelength)
         analytic = 2 * (2 * math.pi / (wavelength * 1e-3)) * (n_e - n_o) * cell.gap_um

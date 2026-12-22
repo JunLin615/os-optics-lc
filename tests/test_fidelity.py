@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 import pytest
-from conftest import negative_material, positive_material
+from conftest import engine, negative_material, positive_material
 
 from os_optics_lc import Cell, DriveMap, Incident, lookup_table, phase_only_fidelity
 
@@ -69,15 +69,14 @@ def test_report_is_serialisable_with_provenance():
 def test_refuses_a_table_of_another_cell_and_a_zero_incident():
     cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0)
     table = lookup_table(cell, DRIVE, 532.0, levels=[0, 5])
-    with pytest.raises(ValueError, match="another gap"):
+    with pytest.raises(ValueError, match="another cell"):
         phase_only_fidelity(Cell(positive_material(), gap_um=2.0, mode="ECB", pretilt_deg=2.0), table)
     with pytest.raises(ValueError, match="incident_jones"):
         phase_only_fidelity(cell, table, incident_jones=(0.0, 0.0))
 
 
-@pytest.mark.engine
+@engine
 def test_engine_matrix_is_the_table_the_engine_contract_accepts():
-    pytest.importorskip("os_optics", reason="os-optics with the MODULATOR contract (0.15 and later) is not installed")
     from os_optics_lc.engine import to_phase_response
 
     cell = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, mirror_reflectance=0.8,

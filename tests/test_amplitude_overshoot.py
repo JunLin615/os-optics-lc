@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
-import importlib
 import math
 
 import numpy as np
 import pytest
-from conftest import negative_material
+from conftest import engine, negative_material
 
 from os_optics_lc import Cell, DriveMap, lookup_table, phase_only_fidelity
 from os_optics_lc.engine import quantized_text, to_modulator_model, to_phase_response
@@ -17,19 +16,6 @@ DRIVE = DriveMap.linear(16, 0.0, 6.0)
 LOSSY = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, mirror_reflectance=0.9)
 
 
-def _has_contract() -> bool:
-    try:
-        importlib.import_module("os_optics._vendor.shared_contracts.design_catalog.modulator")
-    except ImportError:
-        return False
-    return True
-
-
-def engine(test):
-    """Mark ``test`` as an engine test (``-m engine``) that skips without the MODULATOR contract."""
-
-    skip = pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is not installed")
-    return pytest.mark.engine(skip(test))
 
 
 def test_overshoot_is_refused_by_default_and_names_the_option():
