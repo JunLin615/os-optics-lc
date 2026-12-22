@@ -49,7 +49,7 @@ from ._version import __version__
 from .cell import Cell, DriveMap
 from .device import lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
-from .optics import Method
+from .optics import Incident, Method
 
 TableReference = Literal["ORTHOGONAL", "LEVEL_0"]
 #: Significant digits of the decimal strings of declared scalars (wavelength, pitch, fill factor, ...).
@@ -126,15 +126,24 @@ def to_phase_response(
     n_z: int = DEFAULT_N_Z,
     tol: float = DEFAULT_TOL,
     validate: bool = True,
+    polar_deg: float = 0.0,
+    azimuth_deg: float = 0.0,
 ) -> dict:
-    """``TabulatedPhaseResponseV1`` payload of every level of ``drive`` at ``wavelength_nm`` (normal incidence): entry
-    ``g`` is the modulated-axis phase of level ``g`` (see the module docstring for ``reference``) and its relative
-    amplitude, both on the ``1e-9`` grid (module docstring, *Table resolution*). ``validate`` parses it with the engine
-    contract (needs os-optics); the returned dict is the contract's JSON payload."""
+    """``TabulatedPhaseResponseV1`` payload of every level of ``drive`` at ``wavelength_nm``: entry ``g`` is the
+    modulated-axis phase of level ``g`` (see the module docstring for ``reference``) and its relative amplitude, both on
+    the ``1e-9`` grid (module docstring, *Table resolution*). ``validate`` parses it with the engine contract (needs
+    os-optics); the returned dict is the contract's JSON payload.
+
+    Incidence. By default the table is for normal incidence. ``polar_deg`` > 0 computes it for light arriving at that
+    polar angle in the plane of incidence at ``azimuth_deg`` (from +X toward +Y, :class:`~os_optics_lc.Incident`),
+    which needs ``method="berreman"``; the table's ``source`` then states the incidence. The engine contract holds one
+    table per wavelength and applies it at whatever angle the light meets the device, so give the angle of the setup
+    (the chief ray's), and check with :func:`os_optics_lc.phase_only_fidelity` what the phase-only model drops there."""
 
     if reference not in ("ORTHOGONAL", "LEVEL_0"):
         raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
-    table = lookup_table(cell, drive, wavelength_nm, method=method, n_z=n_z, tol=tol)
+    incident = _incidence(cell, polar_deg, azimuth_deg)
+    table = lookup_table(cell, drive, wavelength_nm, incident=incident, method=method, n_z=n_z, tol=tol)
     phase = table.retardance_rad.copy()
     if reference == "LEVEL_0":
         phase = phase - phase[0]
@@ -154,11 +163,26 @@ def to_phase_response(
         "source": (
             f"os-optics-lc {__version__} {method}; 1D Frank-Oseen director, n_z {n_z}; "
             f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
+            + ("" if incident is None else
+               f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
         ),
     }
     if validate:
         payload = _contract().TabulatedPhaseResponseV1.model_validate(payload).model_dump(mode="json")
     return payload
+
+
+def _incidence(cell: Cell, polar_deg: float, azimuth_deg: float) -> Incident | None:
+    """The incidence of a table: ``None`` for normal incidence (the default table, unchanged), else an
+    :class:`Incident` polarized along the modulated axis (the polarization does not enter the table)."""
+
+    polar, azimuth = float(polar_deg), float(azimuth_deg)
+    if not (math.isfinite(polar) and math.isfinite(azimuth)):
+        raise ValueError("polar_deg and azimuth_deg are finite")
+    if polar == 0:
+        return None
+    a = math.radians(cell.alignment_azimuth_deg)
+    return Incident((math.cos(a), math.sin(a)), polar_deg=polar, azimuth_deg=azimuth)
 
 
 def to_modulator_model(
@@ -175,13 +199,17 @@ def to_modulator_model(
     n_z: int = DEFAULT_N_Z,
     tol: float = DEFAULT_TOL,
     validate: bool = True,
+    polar_deg: float = 0.0,
+    azimuth_deg: float = 0.0,
 ) -> dict:
     """An ``LCOS_PHASE`` ``ModulatorModelV1`` payload: the given grid (``pixel_count`` = ``[columns, rows]``,
     ``pitch_mm`` = ``[x, y]``, ``fill_factor``), the cell's alignment azimuth as the modulated polarization angle, its
-    mirror reflectance as ``reflectance`` and one table per wavelength (:func:`to_phase_response`)."""
+    mirror reflectance as ``reflectance`` and one table per wavelength (:func:`to_phase_response`, at the incidence
+    ``polar_deg`` / ``azimuth_deg``)."""
 
     responses = [
-        to_phase_response(cell, drive, w, reference=reference, method=method, n_z=n_z, tol=tol, validate=False)
+        to_phase_response(cell, drive, w, reference=reference, method=method, n_z=n_z, tol=tol, validate=False,
+                          polar_deg=polar_deg, azimuth_deg=azimuth_deg)
         for w in wavelengths_nm
     ]
     payload = {

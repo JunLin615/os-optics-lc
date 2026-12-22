@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Engine tables at the setup's angle.** `to_phase_response` and `to_modulator_model` take `polar_deg` /
+  `azimuth_deg` (with `method="berreman"`) and compute the table for light arriving at that angle; the table's
+  `source` states the incidence. The default, normal incidence, writes the same bytes as before (#11).
+- **`phase_only_fidelity(..., engine_table=...)`** builds the engine's model from the table the engine is given, such
+  as the normal-incidence one, and so measures the error of using it at the setup's angle.
 - **`phase_only_fidelity(cell, table)`** (`PhaseOnlyFidelity`): how well the os-optics `LCOS_PHASE` model, an ideal
   thin element with an unmodulated orthogonal axis, represents a computed `lookup_table` at any incidence and method.
   Per level it reports the field error over every polarization and for a declared one, the axis coupling and

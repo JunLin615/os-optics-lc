@@ -25,10 +25,14 @@ Per level (arrays indexed like ``table.levels``):
 * ``field_error``: ``|E_g J| / |T_g J|`` for the declared incident Jones vector ``J`` (default: the table's).
 * ``cross_ab`` / ``cross_ba``: ``|R_ab| / sqrt(R_m)`` and ``|R_ba| / sqrt(R_m)`` (coupling the engine drops).
 * ``orthogonal_amplitude_error``: ``|R_bb| / sqrt(R_m) - 1`` (the engine reflects ``b`` with amplitude 1).
-* ``amplitude_ripple``: ``1 - A_g / max(A)``, the amplitude modulation the table carries (not an engine error).
+* ``amplitude_ripple``: ``1 - A_g / max(A)``, the amplitude modulation the engine's table carries (not an engine
+  error).
 * ``conversion`` / ``engine_conversion``: the share of reflected power in the polarization orthogonal to ``J``, from
   ``T_g`` and from ``M_g``. A retarder converts polarization physically (a VA cell at 45 deg), and the engine
   represents that; the difference of the two is the conversion the engine gets wrong.
+
+By default ``M_g`` is built from ``table`` itself: the error of the phase-only form at the table's own incidence.
+``engine_table`` builds it from another table, such as the normal-incidence one the engine is usually given.
 
 The report is a standalone function so :class:`~os_optics_lc.device.LookupTable` stays one-directional. It needs no
 os-optics; ``tests/test_fidelity.py`` checks ``M_g`` against the tables the engine contract accepts.
@@ -131,13 +135,28 @@ def phase_only_fidelity(
     table: LookupTable,
     *,
     incident_jones: Sequence[complex] | None = None,
+    engine_table: LookupTable | None = None,
 ) -> PhaseOnlyFidelity:
     """The fidelity of the engine's phase-only model for ``table``, a :func:`~os_optics_lc.lookup_table` of ``cell``
     (any method and incidence). ``incident_jones`` is the incident tangential Jones vector ``(E_x, E_y)`` of
-    ``field_error`` and ``conversion`` (default: the table's incident)."""
+    ``field_error`` and ``conversion`` (default: the table's incident).
 
-    if table.directors and abs(table.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
-        raise ValueError("the table belongs to a cell of another gap")
+    ``engine_table`` is the table the engine is given, when it is not ``table`` itself: ``M_g`` is then built from its
+    amplitude and retardance. With the normal-incidence table (the default of
+    :func:`~os_optics_lc.engine.to_phase_response`) and ``table`` computed at the setup's angle, the report states the
+    error of using the normal-incidence table there; without it, the error of the phase-only table computed at that
+    angle (``polar_deg`` of :func:`~os_optics_lc.engine.to_phase_response`). For light along the modulated axis the
+    second is the smaller ``field_error``; off the planes of the two axes, where the phase-only form is already far off,
+    either can be. ``engine_table`` must hold the same levels at the same wavelength."""
+
+    for t in (table, engine_table):
+        if t is not None and t.directors and abs(t.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
+            raise ValueError("the table belongs to a cell of another gap")
+    if engine_table is None:
+        engine_table = table
+    elif not (np.array_equal(engine_table.levels, table.levels)
+              and abs(engine_table.wavelength_nm - table.wavelength_nm) <= 1e-12 * table.wavelength_nm):
+        raise ValueError("engine_table holds other levels or another wavelength than table")
     jones = np.array(table.incident.jones if incident_jones is None else tuple(incident_jones), dtype=complex)
     if jones.shape != (2,) or not np.all(np.isfinite(jones)) or not np.any(jones):
         raise ValueError("incident_jones is two finite complex numbers, not both zero")
@@ -148,9 +167,9 @@ def phase_only_fidelity(
     j_perp = np.array([-np.conj(j_ab[1]), np.conj(j_ab[0])])  # orthogonal polarization (unit, a / b frame)
 
     t = np.einsum("ij,njk,kl->nil", axes.T, table.jones, axes) * np.exp(-1j * table.orthogonal_phase_rad)[:, None, None]
-    amplitude = np.clip(table.amplitude / s, 0.0, 1.0)
+    amplitude = np.clip(engine_table.amplitude / s, 0.0, 1.0)
     m = np.zeros_like(t)
-    m[:, 0, 0] = s * amplitude * np.exp(1j * table.retardance_rad)
+    m[:, 0, 0] = s * amplitude * np.exp(1j * engine_table.retardance_rad)
     m[:, 1, 1] = s
     e = t - m
 
@@ -188,5 +207,10 @@ def phase_only_fidelity(
             "cover_layers": len(cell.cover_layers),
             "incident_index": cell.incident_index_at(table.wavelength_nm),
             "n_z": table.directors[0].n_z if table.directors else None,
+            "engine_table": {
+                "method": str(engine_table.sampling.get("method", "")),
+                "polar_deg": engine_table.incident.polar_deg,
+                "azimuth_deg": engine_table.incident.azimuth_deg,
+            },
         },
     )
