@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **LF checkouts.** A `.gitattributes` (`* text=auto eol=lf`) keeps LF line endings in every checkout, so a wheel built
+  locally from a Windows checkout (`core.autocrlf=true`) has the same bytes as the release workflow's build of that
+  commit (#9).
+
 ## 0.2.0
 
 Support for os-optics 0.18 and os-optics-kit 0.9, the OS Optics 1.1 joint release. The library and the adapter are
