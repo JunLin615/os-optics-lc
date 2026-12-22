@@ -52,6 +52,7 @@ from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Incident, Method
 
 TableReference = Literal["ORTHOGONAL", "LEVEL_0"]
+AmplitudeOvershoot = Literal["refuse", "clip"]
 #: Significant digits of the decimal strings of declared scalars (wavelength, pitch, fill factor, ...).
 DECIMAL_DIGITS = 15
 #: Decimal places of the computed table values (``phase_rad``, ``amplitude``): a grid of ``1e-9``.
@@ -128,6 +129,7 @@ def to_phase_response(
     validate: bool = True,
     polar_deg: float = 0.0,
     azimuth_deg: float = 0.0,
+    amplitude_overshoot: AmplitudeOvershoot = "refuse",
 ) -> dict:
     """``TabulatedPhaseResponseV1`` payload of every level of ``drive`` at ``wavelength_nm``: entry ``g`` is the
     modulated-axis phase of level ``g`` (see the module docstring for ``reference``) and its relative amplitude, both on
@@ -138,21 +140,35 @@ def to_phase_response(
     polar angle in the plane of incidence at ``azimuth_deg`` (from +X toward +Y, :class:`~os_optics_lc.Incident`),
     which needs ``method="berreman"``; the table's ``source`` then states the incidence. The engine contract holds one
     table per wavelength and applies it at whatever angle the light meets the device, so give the angle of the setup
-    (the chief ray's), and check with :func:`os_optics_lc.phase_only_fidelity` what the phase-only model drops there."""
+    (the chief ray's), and check with :func:`os_optics_lc.phase_only_fidelity` what the phase-only model drops there.
+
+    Amplitude overshoot. The engine's amplitudes are at most 1 (of ``sqrt(reflectance)``). Over a lossy mirror the
+    interface reflections of a Berreman stack can raise ``|R_aa|`` a little above ``sqrt(mirror_reflectance)``.
+    ``amplitude_overshoot="refuse"`` (default) raises ``ValueError`` then; ``"clip"`` writes those entries as 1, so the
+    engine's field of such a level is low by the overshoot, and the table's ``source`` states how many levels were
+    clipped and the largest amplitude. A table that needs no clip is the same either way.
+    :func:`os_optics_lc.phase_only_fidelity` reports the clip in ``matrix_error`` and ``field_error``."""
 
     if reference not in ("ORTHOGONAL", "LEVEL_0"):
         raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
+    if amplitude_overshoot not in ("refuse", "clip"):
+        raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
     incident = _incidence(cell, polar_deg, azimuth_deg)
     table = lookup_table(cell, drive, wavelength_nm, incident=incident, method=method, n_z=n_z, tol=tol)
     phase = table.retardance_rad.copy()
     if reference == "LEVEL_0":
         phase = phase - phase[0]
     amplitude = table.amplitude / math.sqrt(cell.mirror_reflectance)
-    if np.any(amplitude > 1 + AMPLITUDE_SLACK):
+    over = amplitude > 1 + AMPLITUDE_SLACK
+    if np.any(over) and amplitude_overshoot == "refuse":
         raise ValueError(
             f"the modulated-axis amplitude reaches {float(np.max(amplitude)):.6g} of sqrt(mirror_reflectance): "
-            "interface resonances of the declared stack, not a passive table the engine can carry"
+            "interface resonances of the declared stack, not a passive table the engine can carry "
+            "(amplitude_overshoot='clip' writes them as 1)"
         )
+    clipped = "" if not np.any(over) else (
+        f"; amplitude clipped to 1 at {int(np.count_nonzero(over))} levels (largest {float(np.max(amplitude)):.6g})"
+    )
     amplitude = np.clip(amplitude, 0.0, 1.0)
     payload = {
         "kind": "TABLE",
@@ -165,6 +181,7 @@ def to_phase_response(
             f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
             + ("" if incident is None else
                f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
+            + clipped
         ),
     }
     if validate:
@@ -201,15 +218,16 @@ def to_modulator_model(
     validate: bool = True,
     polar_deg: float = 0.0,
     azimuth_deg: float = 0.0,
+    amplitude_overshoot: AmplitudeOvershoot = "refuse",
 ) -> dict:
     """An ``LCOS_PHASE`` ``ModulatorModelV1`` payload: the given grid (``pixel_count`` = ``[columns, rows]``,
     ``pitch_mm`` = ``[x, y]``, ``fill_factor``), the cell's alignment azimuth as the modulated polarization angle, its
     mirror reflectance as ``reflectance`` and one table per wavelength (:func:`to_phase_response`, at the incidence
-    ``polar_deg`` / ``azimuth_deg``)."""
+    ``polar_deg`` / ``azimuth_deg`` and with its ``amplitude_overshoot``)."""
 
     responses = [
         to_phase_response(cell, drive, w, reference=reference, method=method, n_z=n_z, tol=tol, validate=False,
-                          polar_deg=polar_deg, azimuth_deg=azimuth_deg)
+                          polar_deg=polar_deg, azimuth_deg=azimuth_deg, amplitude_overshoot=amplitude_overshoot)
         for w in wavelengths_nm
     ]
     payload = {

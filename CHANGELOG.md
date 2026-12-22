@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`amplitude_overshoot="clip"`** on `to_phase_response` and `to_modulator_model`: a Berreman table over a lossy
+  mirror whose modulated-axis amplitude rises above `sqrt(mirror_reflectance)` (interface resonances, a few `1e-4` to a
+  few `1e-3`) is written with those amplitudes at 1 instead of refused; its `source` states how many levels and the
+  largest amplitude. The default still refuses, and a table that needs no clip is unchanged (#26).
 - **Model boundaries page** (`docs/MODEL_BOUNDARIES.md`): every modelled and unmodelled part of the cell, the optics
   and the engine handoff in one place, each with the issue that would move it; linked from the README (#17).
 - **Engine tables at the setup's angle.** `to_phase_response` and `to_modulator_model` take `polar_deg` /
