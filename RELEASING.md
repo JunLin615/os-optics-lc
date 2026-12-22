@@ -11,6 +11,10 @@
   give the `CHANGELOG.md` section that version, and merge. Then tag the merge commit `v<version>` and publish a GitHub
   release for it. A tag that differs from the built version, or does not name a commit on `main`, fails the build
   before anything is published.
+- Only the release workflow's hashes are release evidence. A local build can differ for reasons outside the source,
+  such as another build-backend version. A Windows clone made before `.gitattributes` was added keeps its CRLF working
+  files after a pull; refresh a clean one with `git rm --cached -r . && git reset --hard` before comparing a local
+  build.
 - If the publish job fails after uploading only one of the two files, re-run that failed job. It uploads the same
   pinned bytes again, and PyPI accepts a re-upload of an identical file. A file name that PyPI already has can never
   take different bytes, even after deletion. A changed build therefore needs a new version.
@@ -27,7 +31,10 @@
   and build id are `OS_OPTICS_COMMIT` and `OS_OPTICS_BUILD_ID` in `ci.yml`, checked there. That pin is the evidence for
   the `engine` range at a release. Between releases the `engine (Python 3.13, os-optics main)` check runs the same
   suite against the head of os-optics `main`, so a change on either side that breaks the pair shows up in the next pull
-  request rather than at the next joint release.
+  request that runs the `engine` job (README *Choosing the checks*) rather than at the next joint release. A
+  prose-only pull request runs no engine check, and there is no scheduled run, so before a joint release also check
+  the newest `main` with a pull request that does. The check states the os-optics commit and Engine build id it built
+  in its step summary.
 - The release workflow verifies the actual distributions and records its evidence in its workflow run; the GitHub
   release and `CHANGELOG.md` carry the release notes. A release needs no wording-only follow-up PR.
 - A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature, or

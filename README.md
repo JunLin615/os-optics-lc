@@ -242,7 +242,8 @@ The full list of what is and is not modelled, with the issue that would change e
     commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
     (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
     suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A third entry, `engine (Python 3.13, os-optics main)`, does the same
-    with the head of os-optics `main` at the time of the run and states the commit and build ID it built: `main` of
+    with the head of os-optics `main` at the time of the run and states the commit and build ID it built in its step
+    summary: `main` of
     this repository tracks the engine's `main`, and a joint release pins the versions against each other.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
   build-only release rehearsal and never publishes).

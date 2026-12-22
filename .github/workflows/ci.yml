@@ -218,8 +218,11 @@ jobs:
           expected_build = os.environ["OS_OPTICS_BUILD_ID"]  # empty for os-optics main: stated, not checked
           assert not expected_build or identity["engine_build_id"] == expected_build, identity["engine_build_id"]
           wheel = next(f for f in identity["files"] if f["name"].endswith(".whl"))
-          print(f"os-optics {identity['version']} at {identity['commit']}, build {identity['engine_build_id']}, "
-                f"{wheel['name']} sha256 {wheel['sha256']}")
+          line = (f"os-optics {identity['version']} at {identity['commit']}, build {identity['engine_build_id']}, "
+                  f"{wheel['name']} sha256 {wheel['sha256']}")
+          print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(line + "\n")
           PY
       - name: Install (locked; test extra; plus the os-optics wheel)
         shell: bash
