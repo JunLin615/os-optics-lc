@@ -5,6 +5,8 @@
 * :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at any incidence).
 * :func:`lookup_table` / :func:`pattern_field`: per-level responses and pixel-pattern fields (local 1D approximation).
 * :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table.
+* :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
+  phase-versus-temperature slope per level.
 * :func:`fit_stroke`: birefringence dispersion and/or gap from full-stroke phases at several wavelengths.
 * :mod:`os_optics_lc.engine` (optional, needs os-optics): os-optics ``MODULATOR`` response tables and device-plane fields.
 
@@ -20,6 +22,7 @@ from .fidelity import PhaseOnlyFidelity, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .fit import StrokeFit, fit_stroke
 from .optics import Incident, ReflectionResult, reflect
+from .thermal import TemperatureSensitivity, Thermal, at_temperature, temperature_sensitivity
 
 __all__ = [
     "EPSILON_0",
@@ -35,7 +38,10 @@ __all__ = [
     "PhaseOnlyFidelity",
     "ReflectionResult",
     "StrokeFit",
+    "TemperatureSensitivity",
+    "Thermal",
     "__version__",
+    "at_temperature",
     "discrete_threshold_v",
     "fit_stroke",
     "freedericksz_threshold_v",
@@ -44,4 +50,5 @@ __all__ = [
     "phase_only_fidelity",
     "reflect",
     "solve_director",
+    "temperature_sensitivity",
 ]
