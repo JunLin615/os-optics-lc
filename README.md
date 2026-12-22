@@ -35,6 +35,7 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 | `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged at a stable point when the dimensionless Euler-Lagrange residual is below `1e-10`, or when the Newton step is below `1e-10 / 8` rad (fine grids, where the residual's roundoff floor grows as `eps n_z^2`); the converged state takes that last Newton step, so it is the discrete minimizer to roundoff. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
 | `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at any incidence, including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
+| `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
 | `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, and its reflected / incident power). |
 
@@ -120,6 +121,25 @@ field times `sqrt(reflectance)` when `E_in` is the run's beam at the pixel centr
 device at normal incidence, `E_in` is the source's Jones vector in the device frame times `exp(-r^2 / w^2)`,
 normalized to unit power on the region's pixels.
 
+**Is the phase-only table enough?** The engine contract takes only the modulated-axis table above, so it drops
+whatever couples the two axes or changes the orthogonal axis. `phase_only_fidelity(cell, table)` says how much that is
+for a `lookup_table` of the cell at the incidence and with the method of the setup (here the `cell` and `drive` of
+*Scope*):
+
+```python
+from os_optics_lc import Incident, lookup_table, phase_only_fidelity
+
+table = lookup_table(cell, drive, 532.0, method="berreman", incident=Incident((1, 0), polar_deg=12.0, azimuth_deg=45.0))
+report = phase_only_fidelity(cell, table)
+print(report.max_field_error, report.max_matrix_error, report.max_conversion_error)
+```
+
+At normal incidence with the Jones round trip the engine model is exact (errors at roundoff). At oblique incidence
+in a plane that is neither the modulated nor the orthogonal axis, a VA cell's near-vertical director couples the axes.
+For the example above (12 deg in the 45 deg plane) the largest field error is 0.36 of the reflected field, and the
+polarization conversion is off by up to 0.13 of the reflected power: the engine's table is then an approximation of
+that size, however accurately it was computed. At normal incidence the same cell gives `2e-16`.
+
 **Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
 points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
 skip when the installed os-optics has no `MODULATOR_FIELD` analysis. The setup is a generic ECB cell with alignment
@@ -181,7 +201,8 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 - **Tables the engine cannot carry.** os-optics reflects the orthogonal axis unmodulated with amplitude
   `sqrt(reflectance)`. A stack whose orthogonal axis meets reflecting interfaces cannot be represented exactly, nor can
   one whose modulated-axis amplitude exceeds `sqrt(mirror_reflectance)` (a lossy mirror under a reflecting top
-  interface). `to_phase_response` refuses the second case.
+  interface). `to_phase_response` refuses the second case. `phase_only_fidelity` measures what the first case, and
+  the cross-coupling of oblique incidence, cost.
 - No temporal response, no drive electronics (gamma tables, bit depth) and no measured device data. The tests and
   examples use synthetic numbers only.
 
