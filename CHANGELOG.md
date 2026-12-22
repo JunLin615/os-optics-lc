@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **`phase_only_fidelity(cell, table)`** (`PhaseOnlyFidelity`): how well the os-optics `LCOS_PHASE` model, an ideal
+  thin element with an unmodulated orthogonal axis, represents a computed `lookup_table` at any incidence and method.
+  Per level it reports the field error over every polarization and for a declared one, the axis coupling and
+  orthogonal-axis amplitude the engine drops, the amplitude ripple and the polarization conversion of the device and of
+  the engine model; `to_dict()` gives a JSON record with provenance (#11).
+
 ### Changed
 
 - **CI engine job** also runs on Python 3.13 against the head of os-optics `main` (`engine (Python 3.13, os-optics

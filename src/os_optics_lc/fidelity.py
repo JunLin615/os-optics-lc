@@ -1,0 +1,192 @@
+"""How well the os-optics ``MODULATOR`` model represents a computed cell: the phase-only fidelity report.
+
+The engine's ``LCOS_PHASE`` model is an ideal thin element: in the frame of the modulated axis ``a`` and the orthogonal
+axis ``b`` a pixel at level ``g`` reflects with the matrix
+
+    M_g = sqrt(R_m) * diag(A_g exp(i phi_g), 1)
+
+where ``R_m`` is the model's ``reflectance``, and ``A_g`` / ``phi_g`` are the table entries that
+:func:`os_optics_lc.engine.to_phase_response` writes with ``reference="ORTHOGONAL"``: ``A_g = |R_aa| / sqrt(R_m)``
+(clipped to 1, as the adapter does) and ``phi_g`` the retardance. The library computes the full reflection matrix
+``R_g`` of the declared cell. With the common factor ``exp(i orthogonal_phase_rad)`` removed, which the engine never
+sees, ``T_g = R_g exp(-i orthogonal_phase_rad)`` (in the ``a`` / ``b`` frame) and the engine's error is
+
+    E_g = T_g - M_g:  E_aa = 0 (up to the clip),  E_bb = |R_bb| - sqrt(R_m),  E_ab = T_ab,  E_ba = T_ba.
+
+So the engine is exact for an untwisted cell at normal incidence with the Jones method (``R_g`` is diagonal and
+``|R_bb| = sqrt(R_m)``), and the report says by how much it is not when the cell is computed at oblique incidence or
+with interface reflections (``method="berreman"``). All field quantities are relative to an ideal mirror scaled by
+``sqrt(R_m)`` and use the tangential Jones vectors of the table (at oblique incidence, the tangential projection; see
+the README *Conventions*).
+
+Per level (arrays indexed like ``table.levels``):
+
+* ``matrix_error``: ``||E_g||_2 / sqrt(R_m)``, the largest relative field error over every incident polarization.
+* ``field_error``: ``|E_g J| / |T_g J|`` for the declared incident Jones vector ``J`` (default: the table's).
+* ``cross_ab`` / ``cross_ba``: ``|R_ab| / sqrt(R_m)`` and ``|R_ba| / sqrt(R_m)`` (coupling the engine drops).
+* ``orthogonal_amplitude_error``: ``|R_bb| / sqrt(R_m) - 1`` (the engine reflects ``b`` with amplitude 1).
+* ``amplitude_ripple``: ``1 - A_g / max(A)``, the amplitude modulation the table carries (not an engine error).
+* ``conversion`` / ``engine_conversion``: the share of reflected power in the polarization orthogonal to ``J``, from
+  ``T_g`` and from ``M_g``. A retarder converts polarization physically (a VA cell at 45 deg), and the engine
+  represents that; the difference of the two is the conversion the engine gets wrong.
+
+The report is a standalone function so :class:`~os_optics_lc.device.LookupTable` stays one-directional. It needs no
+os-optics; ``tests/test_fidelity.py`` checks ``M_g`` against the tables the engine contract accepts.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ._version import __version__
+from .cell import Cell
+from .device import LookupTable
+
+
+@dataclass(frozen=True)
+class PhaseOnlyFidelity:
+    """Per-level fidelity of the engine's phase-only model of a :class:`LookupTable` (see the module docstring)."""
+
+    wavelength_nm: float
+    levels: np.ndarray
+    voltages_v: np.ndarray
+    incident_jones: np.ndarray
+    polar_deg: float
+    azimuth_deg: float
+    method: str
+    matrix_error: np.ndarray
+    field_error: np.ndarray
+    cross_ab: np.ndarray
+    cross_ba: np.ndarray
+    orthogonal_amplitude_error: np.ndarray
+    amplitude_ripple: np.ndarray
+    conversion: np.ndarray
+    engine_conversion: np.ndarray
+    engine_matrix: np.ndarray
+    inputs: dict = field(default_factory=dict)
+
+    @property
+    def max_matrix_error(self) -> float:
+        return float(np.max(self.matrix_error))
+
+    @property
+    def max_field_error(self) -> float:
+        """The figure of merit: the largest relative field error over the drive range for the declared incidence."""
+
+        return float(np.max(self.field_error))
+
+    @property
+    def max_conversion_error(self) -> float:
+        return float(np.max(np.abs(self.conversion - self.engine_conversion)))
+
+    def to_dict(self) -> dict:
+        """A JSON-serialisable record: provenance (``data_kind INDEPENDENTLY_COMPUTED``, method, resolved inputs),
+        the per-level arrays and the summary maxima."""
+
+        def floats(values: np.ndarray) -> list[float]:
+            return [float(v) for v in np.asarray(values, dtype=float)]
+
+        return {
+            "kind": "PHASE_ONLY_FIDELITY",
+            "data_kind": "INDEPENDENTLY_COMPUTED",
+            "source": f"os-optics-lc {__version__} {self.method}",
+            "engine_model": "MODULATOR LCOS_PHASE: sqrt(reflectance) diag(amplitude exp(i phase), 1), "
+            "phase reference ORTHOGONAL",
+            "wavelength_nm": float(self.wavelength_nm),
+            "incident": {
+                "jones": [[float(v.real), float(v.imag)] for v in self.incident_jones],
+                "polar_deg": float(self.polar_deg),
+                "azimuth_deg": float(self.azimuth_deg),
+            },
+            "inputs": dict(self.inputs),
+            "levels": [int(v) for v in self.levels],
+            "voltages_v": floats(self.voltages_v),
+            "matrix_error": floats(self.matrix_error),
+            "field_error": floats(self.field_error),
+            "cross_ab": floats(self.cross_ab),
+            "cross_ba": floats(self.cross_ba),
+            "orthogonal_amplitude_error": floats(self.orthogonal_amplitude_error),
+            "amplitude_ripple": floats(self.amplitude_ripple),
+            "conversion": floats(self.conversion),
+            "engine_conversion": floats(self.engine_conversion),
+            "summary": {
+                "max_matrix_error": self.max_matrix_error,
+                "max_field_error": self.max_field_error,
+                "max_conversion_error": self.max_conversion_error,
+            },
+        }
+
+
+def _axes(cell: Cell) -> np.ndarray:
+    a = math.radians(cell.alignment_azimuth_deg)
+    return np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+
+
+def phase_only_fidelity(
+    cell: Cell,
+    table: LookupTable,
+    *,
+    incident_jones: Sequence[complex] | None = None,
+) -> PhaseOnlyFidelity:
+    """The fidelity of the engine's phase-only model for ``table``, a :func:`~os_optics_lc.lookup_table` of ``cell``
+    (any method and incidence). ``incident_jones`` is the incident tangential Jones vector ``(E_x, E_y)`` of
+    ``field_error`` and ``conversion`` (default: the table's incident)."""
+
+    if table.directors and abs(table.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
+        raise ValueError("the table belongs to a cell of another gap")
+    jones = np.array(table.incident.jones if incident_jones is None else tuple(incident_jones), dtype=complex)
+    if jones.shape != (2,) or not np.all(np.isfinite(jones)) or not np.any(jones):
+        raise ValueError("incident_jones is two finite complex numbers, not both zero")
+    jones = jones / np.linalg.norm(jones)
+    s = math.sqrt(cell.mirror_reflectance)
+    axes = _axes(cell)
+    j_ab = axes.T @ jones  # the incident in the a / b frame
+    j_perp = np.array([-np.conj(j_ab[1]), np.conj(j_ab[0])])  # orthogonal polarization (unit, a / b frame)
+
+    t = np.einsum("ij,njk,kl->nil", axes.T, table.jones, axes) * np.exp(-1j * table.orthogonal_phase_rad)[:, None, None]
+    amplitude = np.clip(table.amplitude / s, 0.0, 1.0)
+    m = np.zeros_like(t)
+    m[:, 0, 0] = s * amplitude * np.exp(1j * table.retardance_rad)
+    m[:, 1, 1] = s
+    e = t - m
+
+    def conversion(matrices: np.ndarray) -> np.ndarray:
+        out = matrices @ j_ab
+        total = np.sum(np.abs(out) ** 2, axis=1)
+        return np.abs(out @ np.conj(j_perp)) ** 2 / np.where(total > 0, total, 1.0)
+
+    true_out = np.linalg.norm(t @ j_ab, axis=1)
+    peak = float(np.max(amplitude)) if amplitude.size else 1.0
+    return PhaseOnlyFidelity(
+        wavelength_nm=table.wavelength_nm,
+        levels=table.levels.copy(),
+        voltages_v=table.voltages_v.copy(),
+        incident_jones=jones,
+        polar_deg=table.incident.polar_deg,
+        azimuth_deg=table.incident.azimuth_deg,
+        method=str(table.sampling.get("method", "")),
+        matrix_error=np.linalg.norm(e, ord=2, axis=(1, 2)) / s,
+        field_error=np.linalg.norm(e @ j_ab, axis=1) / np.where(true_out > 0, true_out, 1.0),
+        cross_ab=np.abs(t[:, 0, 1]) / s,
+        cross_ba=np.abs(t[:, 1, 0]) / s,
+        orthogonal_amplitude_error=table.orthogonal_amplitude / s - 1.0,
+        amplitude_ripple=1.0 - amplitude / (peak if peak > 0 else 1.0),
+        conversion=conversion(t),
+        engine_conversion=conversion(m),
+        engine_matrix=m,
+        inputs={
+            "material": cell.material.name,
+            "mode": cell.mode,
+            "gap_um": cell.gap_um,
+            "pretilt_deg": cell.pretilt_deg,
+            "alignment_azimuth_deg": cell.alignment_azimuth_deg,
+            "mirror_reflectance": cell.mirror_reflectance,
+            "cover_layers": len(cell.cover_layers),
+            "incident_index": cell.incident_index_at(table.wavelength_nm),
+            "n_z": table.directors[0].n_z if table.directors else None,
+        },
+    )

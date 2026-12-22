@@ -4,6 +4,7 @@
 * :func:`solve_director`: 1D Frank-Oseen director of an untwisted ECB / VA cell with the self-consistent field.
 * :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at any incidence).
 * :func:`lookup_table` / :func:`pattern_field`: per-level responses and pixel-pattern fields (local 1D approximation).
+* :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table.
 * :func:`fit_stroke`: birefringence dispersion and/or gap from full-stroke phases at several wavelengths.
 * :mod:`os_optics_lc.engine` (optional, needs os-optics): os-optics ``MODULATOR`` response tables and device-plane fields.
 
@@ -15,6 +16,7 @@ device frame, fields normalized to an ideal mirror at the reference plane.
 from ._version import __version__
 from .cell import EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, freedericksz_threshold_v
 from .device import LookupTable, PatternField, lookup_table, pattern_field
+from .fidelity import PhaseOnlyFidelity, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .fit import StrokeFit, fit_stroke
 from .optics import Incident, ReflectionResult, reflect
@@ -30,6 +32,7 @@ __all__ = [
     "LookupTable",
     "Material",
     "PatternField",
+    "PhaseOnlyFidelity",
     "ReflectionResult",
     "StrokeFit",
     "__version__",
@@ -38,6 +41,7 @@ __all__ = [
     "freedericksz_threshold_v",
     "lookup_table",
     "pattern_field",
+    "phase_only_fidelity",
     "reflect",
     "solve_director",
 ]
