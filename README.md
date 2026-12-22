@@ -36,6 +36,7 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 | `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the stack is refused), including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
+| `Thermal`, `at_temperature`, `temperature_sensitivity` | A declared, linearised thermal model about a reference temperature (index shifts, relative elastic-constant and absolute permittivity coefficients, gap expansion, a valid range), the cell at a temperature, and the per-level phase-versus-temperature slope in rad/K (also per pixel of a pattern). The adapter takes `thermal=` / `temperature_c=` for tables at the os-optics Project's environment temperature. |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
 | `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, and its reflected / incident power). |
 
@@ -71,6 +72,10 @@ These are the conventions of the os-optics `MODULATOR` model.
   `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`.
 - **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
   mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`.
+- **Temperature.** A `Cell` holds at one temperature. A `Thermal` model states its coefficients about `reference_c`
+  (deg C), to first order, and holds only in its `valid_c` range (default 10 K either side), which `at_temperature`
+  enforces. os-optics evaluates a native Project's materials at its environment's `temperature_c` (20 C when the
+  Project states none), so give that temperature to `to_phase_response` / `to_modulator_model` with the model.
 - **Pixel indexing** (adapter). Pixel arrays are `[row][column]`. Column 0 is at -X and row 0 at +Y:
   `x = (c - (Nx-1)/2) px`, `y = ((Ny-1)/2 - r) py`.
 - **Engine tables.** The engine reflects the orthogonal axis unmodulated with phase 0. A table entry is therefore the
@@ -205,7 +210,8 @@ The full list of what is and is not modelled, with the issue that would change e
 
 - Untwisted cells only: no twist elastic term (`K22`), no twisted-nematic modes, no flexoelectricity. Strong anchoring
   with the same pretilt at both boundaries. The voltage is the RMS value across the liquid crystal, with no drop
-  across alignment layers. Material properties are static, and temperature is not modelled.
+  across alignment layers. Temperature enters only through a declared linear `Thermal` model, with no heat transport
+  and no self-heating.
 - The optics are lossless. Cover layers are plain isotropic layers, and the mirror is a scaled perfect conductor with
   no metal phase dispersion. A thick cover glass should be the incident medium (`incident_index`), not a coherent
   layer.

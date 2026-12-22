@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Temperature.** `Thermal`, a declared linear thermal model about a reference temperature (index shifts, elastic
+  and permittivity coefficients, gap expansion, a valid range); `at_temperature(cell, thermal, T)`; and
+  `temperature_sensitivity`, the per-level and per-pixel phase slope in rad/K. `to_phase_response` and
+  `to_modulator_model` take `thermal=` / `temperature_c=`, for tables at the os-optics Project's environment
+  temperature, and state it in the `source`. A cell without a thermal model computes as before (#14).
 - **`amplitude_overshoot="clip"`** on `to_phase_response` and `to_modulator_model`: a Berreman table over a lossy
   mirror whose modulated-axis amplitude rises above `sqrt(mirror_reflectance)` (interface resonances, a few `1e-4` to a
   few `1e-3`) is written with those amplitudes at 1 instead of refused; its `source` states how many levels and the

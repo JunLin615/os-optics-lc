@@ -50,6 +50,7 @@ from .cell import Cell, DriveMap
 from .device import lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Incident, Method
+from .thermal import Thermal, at_temperature
 
 TableReference = Literal["ORTHOGONAL", "LEVEL_0"]
 AmplitudeOvershoot = Literal["refuse", "clip"]
@@ -130,6 +131,8 @@ def to_phase_response(
     polar_deg: float = 0.0,
     azimuth_deg: float = 0.0,
     amplitude_overshoot: AmplitudeOvershoot = "refuse",
+    thermal: Thermal | None = None,
+    temperature_c: float | None = None,
 ) -> dict:
     """``TabulatedPhaseResponseV1`` payload of every level of ``drive`` at ``wavelength_nm``: entry ``g`` is the
     modulated-axis phase of level ``g`` (see the module docstring for ``reference``) and its relative amplitude, both on
@@ -147,12 +150,24 @@ def to_phase_response(
     ``amplitude_overshoot="refuse"`` (default) raises ``ValueError`` then; ``"clip"`` writes those entries as 1, so the
     engine's field of such a level is low by the overshoot, and the table's ``source`` states how many levels were
     clipped and the largest amplitude. A table that needs no clip is the same either way.
-    :func:`os_optics_lc.phase_only_fidelity` reports the clip in ``matrix_error`` and ``field_error``."""
+    :func:`os_optics_lc.phase_only_fidelity` reports the clip in ``matrix_error`` and ``field_error``.
+
+    Temperature. With ``thermal`` (a :class:`~os_optics_lc.Thermal`) and ``temperature_c`` (deg C) the table is for
+    the cell at that temperature (:func:`~os_optics_lc.at_temperature`), and its ``source`` states the temperature and
+    the model's reference. Give the os-optics Project's environment ``temperature_c`` (20 C when it states none), at
+    which the engine evaluates its own materials. Give both or neither."""
 
     if reference not in ("ORTHOGONAL", "LEVEL_0"):
         raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
     if amplitude_overshoot not in ("refuse", "clip"):
         raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
+    if (thermal is None) != (temperature_c is None):
+        raise ValueError("give both thermal and temperature_c, or neither")
+    temperature = ""
+    if thermal is not None:
+        cell = at_temperature(cell, thermal, temperature_c)
+        temperature = (f"; temperature {decimal_text(temperature_c)} C "
+                       f"(linear thermal model about {decimal_text(thermal.reference_c)} C)")
     incident = _incidence(cell, polar_deg, azimuth_deg)
     table = lookup_table(cell, drive, wavelength_nm, incident=incident, method=method, n_z=n_z, tol=tol)
     phase = table.retardance_rad.copy()
@@ -181,6 +196,7 @@ def to_phase_response(
             f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
             + ("" if incident is None else
                f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
+            + temperature
             + clipped
         ),
     }
@@ -219,15 +235,18 @@ def to_modulator_model(
     polar_deg: float = 0.0,
     azimuth_deg: float = 0.0,
     amplitude_overshoot: AmplitudeOvershoot = "refuse",
+    thermal: Thermal | None = None,
+    temperature_c: float | None = None,
 ) -> dict:
     """An ``LCOS_PHASE`` ``ModulatorModelV1`` payload: the given grid (``pixel_count`` = ``[columns, rows]``,
     ``pitch_mm`` = ``[x, y]``, ``fill_factor``), the cell's alignment azimuth as the modulated polarization angle, its
     mirror reflectance as ``reflectance`` and one table per wavelength (:func:`to_phase_response`, at the incidence
-    ``polar_deg`` / ``azimuth_deg`` and with its ``amplitude_overshoot``)."""
+    ``polar_deg`` / ``azimuth_deg``, with its ``amplitude_overshoot`` and at its ``temperature_c``)."""
 
     responses = [
         to_phase_response(cell, drive, w, reference=reference, method=method, n_z=n_z, tol=tol, validate=False,
-                          polar_deg=polar_deg, azimuth_deg=azimuth_deg, amplitude_overshoot=amplitude_overshoot)
+                          polar_deg=polar_deg, azimuth_deg=azimuth_deg, amplitude_overshoot=amplitude_overshoot,
+                          thermal=thermal, temperature_c=temperature_c)
         for w in wavelengths_nm
     ]
     payload = {
