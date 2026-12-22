@@ -144,9 +144,10 @@ def phase_only_fidelity(
     ``engine_table`` is the table the engine is given, when it is not ``table`` itself: ``M_g`` is then built from its
     amplitude and retardance. With the normal-incidence table (the default of
     :func:`~os_optics_lc.engine.to_phase_response`) and ``table`` computed at the setup's angle, the report states the
-    error of using the normal-incidence table there; without it, the error of the best phase-only table at that angle
-    (``polar_deg`` of :func:`~os_optics_lc.engine.to_phase_response`), a lower bound on the first. ``engine_table`` must
-    hold the same levels at the same wavelength."""
+    error of using the normal-incidence table there; without it, the error of the phase-only table computed at that
+    angle (``polar_deg`` of :func:`~os_optics_lc.engine.to_phase_response`). For light along the modulated axis the
+    second is the smaller ``field_error``; off the planes of the two axes, where the phase-only form is already far off,
+    either can be. ``engine_table`` must hold the same levels at the same wavelength."""
 
     for t in (table, engine_table):
         if t is not None and t.directors and abs(t.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:

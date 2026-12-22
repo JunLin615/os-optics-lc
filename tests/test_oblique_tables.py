@@ -24,8 +24,11 @@ def _has_contract() -> bool:
     return True
 
 
-engine = pytest.mark.engine(pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is "
-                                               "not installed"))
+def engine(test):
+    """Mark ``test`` as an engine test (``-m engine``) that skips without the MODULATOR contract."""
+
+    skip = pytest.mark.skipif(not _has_contract(), reason="os-optics with the MODULATOR contract is not installed")
+    return pytest.mark.engine(skip(test))
 
 
 def test_normal_incidence_table_is_unchanged():

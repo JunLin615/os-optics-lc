@@ -138,7 +138,7 @@ report = phase_only_fidelity(cell, table)
 print(report.max_field_error, report.max_matrix_error, report.max_conversion_error)
 ```
 
-By default the report builds the engine's model from `table` itself: the best phase-only table at that angle.
+By default the report builds the engine's model from `table` itself: the phase-only table computed at that angle.
 `engine_table=` builds it from the table the engine is actually given, such as the normal-incidence default, and so
 says what using that table at the setup's angle costs. For the synthetic VA cell of `tests/test_oblique_tables.py` at
 10 deg in the plane of its modulated axis, the table computed at 10 deg leaves a field error below `1e-3`, while the
