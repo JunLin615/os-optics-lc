@@ -13,8 +13,8 @@
   before anything is published.
 - Only the release workflow's hashes are release evidence. A local build can differ for reasons outside the source,
   such as another build-backend version. A Windows clone made before `.gitattributes` was added keeps its CRLF working
-  files after a pull; refresh a clean one with `git rm --cached -r . && git reset --hard` before comparing a local
-  build.
+  files after a pull; refresh a clean one with `git rm --cached -r .` and then `git reset --hard` (two commands, for
+  shells without `&&`) before comparing a local build.
 - If the publish job fails after uploading only one of the two files, re-run that failed job. It uploads the same
   pinned bytes again, and PyPI accepts a re-upload of an identical file. A file name that PyPI already has can never
   take different bytes, even after deletion. A changed build therefore needs a new version.

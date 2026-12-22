@@ -34,7 +34,7 @@ def test_clip_writes_one_and_states_it():
     assert payload["amplitude"] == [quantized_text(v) for v in np.minimum(ratio, 1.0)]
     assert payload["phase_rad"] == [quantized_text(v) for v in table.retardance_rad]
     assert payload["source"].endswith(
-        f"; amplitude clipped to 1 at {int(over.sum())} levels (largest {float(ratio.max()):.6g})")
+        f"; amplitude clipped to 1 at {int(over.sum())} levels (largest {float(ratio.max()):.10g})")
 
 
 def test_clip_changes_nothing_when_no_level_overshoots():
@@ -61,3 +61,14 @@ def test_clipped_model_validates_with_the_engine_contract():
     assert any("amplitude clipped" in r["source"] for r in model["phase_responses"])
     for response in model["phase_responses"]:
         assert max(float(a) for a in response["amplitude"]) <= 1.0
+
+
+def test_fidelity_engine_matrix_is_the_clipped_payload():
+    table = lookup_table(LOSSY, DRIVE, 532.0, method="berreman")
+    report = phase_only_fidelity(LOSSY, table)
+    payload = to_phase_response(LOSSY, DRIVE, 532.0, validate=False, method="berreman", amplitude_overshoot="clip")
+    s = math.sqrt(LOSSY.mirror_reflectance)
+    amplitude = np.array([float(v) for v in payload["amplitude"]])
+    phase = np.array([float(v) for v in payload["phase_rad"]])
+    np.testing.assert_allclose(report.engine_matrix[:, 0, 0], s * amplitude * np.exp(1j * phase), atol=2e-9)
+

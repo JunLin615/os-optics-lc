@@ -23,8 +23,9 @@ Methods:
 * ``"berreman"``: an own implementation of the Berreman 4x4 transfer-matrix method (Berreman, J. Opt. Soc.
   Am. 62, 502 (1972)) on the director's midpoint sublayers plus the plain cover layers, with the mirror as a perfect
   electric conductor scaled by ``sqrt(mirror_reflectance)`` in the eigenmode basis of the bottom sublayer. Rigorous
-  for a stratified medium at any incidence: includes interface and gradient reflections (Fabry-Perot effects) and the
-  coupling of the eigenmodes at oblique incidence. Interface reflections make the phase ripple with gap and voltage
+  for a stratified medium at polar angles up to ``MAX_POLAR_DEG`` (80 deg), short of total internal reflection:
+  includes interface and gradient reflections (Fabry-Perot effects) and the coupling of the eigenmodes at oblique
+  incidence. Interface reflections make the phase ripple with gap and voltage
   (an extraordinary wave meets an index step wherever the declared stack is not matched to it).
 """
 

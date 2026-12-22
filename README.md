@@ -14,6 +14,10 @@ python -m pip install os-optics-lc            # the cell physics library (numpy,
 python -m pip install "os-optics-lc[engine]"  # with os-optics for the engine adapter
 ```
 
+Before using the adapter, see what the engine's model of the device leaves out:
+[model boundaries](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md), *The handoff to the
+engine*.
+
 Python 3.11 or newer. The adapter `os_optics_lc.engine` uses the os-optics `MODULATOR` contract.
 The `engine` extra installs the compatible range specified in `pyproject.toml`.
 
@@ -224,7 +228,7 @@ The full list of what is and is not modelled, with the issue that would change e
 - **Tables the engine cannot carry.** os-optics reflects the orthogonal axis unmodulated with amplitude
   `sqrt(reflectance)`. A stack whose orthogonal axis meets reflecting interfaces cannot be represented exactly, nor can
   one whose modulated-axis amplitude exceeds `sqrt(mirror_reflectance)` (a lossy mirror under a reflecting top
-  interface). `to_phase_response` refuses the second case, or with `amplitude_overshoot="clip"` writes those amplitudes as 1 and
+  interface, or oblique incidence off the planes of the two axes). `to_phase_response` refuses the second case, or with `amplitude_overshoot="clip"` writes those amplitudes as 1 and
   states it in the table's `source`. `phase_only_fidelity` measures what the first case, and
   the cross-coupling of oblique incidence, cost.
 - No temporal response, no drive electronics (gamma tables, bit depth) and no measured device data. The tests and
@@ -244,9 +248,9 @@ The full list of what is and is not modelled, with the issue that would change e
     commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
     (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
     suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A third entry, `engine (Python 3.13, os-optics main)`, does the same
-    with the head of os-optics `main` at the time of the run and states the commit and build ID it built in its step
-    summary: `main` of
-    this repository tracks the engine's `main`, and a joint release pins the versions against each other.
+    with the head of os-optics `main` at the time of the run, and writes the commit and build ID it built to its step
+    summary. `main` of this repository tracks the engine's `main`, and a joint release pins the versions against each
+    other.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
   build-only release rehearsal and never publishes).
   See [RELEASING.md](https://github.com/JunLin615/os-optics-lc/blob/main/RELEASING.md) for release and documentation policy.

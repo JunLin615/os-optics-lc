@@ -2,7 +2,8 @@
 
 * :mod:`~os_optics_lc.cell`: :class:`Material`, :class:`Cell`, :class:`DriveMap` (declared inputs).
 * :func:`solve_director`: 1D Frank-Oseen director of an untwisted ECB / VA cell with the self-consistent field.
-* :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at any incidence).
+* :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at polar angles up
+  to 80 deg).
 * :func:`lookup_table` / :func:`pattern_field`: per-level responses and pixel-pattern fields (local 1D approximation).
 * :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table.
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
