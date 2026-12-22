@@ -13,13 +13,16 @@ OS Optics 1.1 generation.
 - **`engine` extra** accepts os-optics 0.18: `os-optics>=0.15,<0.19`. The full suite, with the adapter and the
   library-vs-engine equivalence tests required to run, passed against os-optics 0.18.0 and, for the range's floor,
   0.15.0.
+- **CI engine job** builds os-optics 0.18.0 from its public release commit `ee8e93ef04428ec7772466016399085b44078442`
+  (Engine build id `0.18.0+cd16114a0476ab78`).
+
+### Verified
+
 - **os-optics-kit 0.9**: the Kit's route for an LCOS response computed by this library (`os-optics-kit modulator`,
   its `modulator` guide and the `lcos-dmd` skill page) works as documented: a `to_modulator_model` model placed with
   `modulator place --model ... --response model`, and a `to_phase_response` table given to `modulator pattern
   --response FILE` (levels or `--content PHASE_RAD`), run and analysed by os-optics 0.18.0. This package does not
   depend on the Kit.
-- **CI engine job** builds os-optics 0.18.0 from its public release commit `ee8e93ef04428ec7772466016399085b44078442`
-  (Engine build id `0.18.0+cd16114a0476ab78`).
 
 ## 0.1.2
 
