@@ -198,7 +198,9 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   - `engine`: builds os-optics from the public source commit pinned by `OS_OPTICS_COMMIT` in `ci.yml`, using that
     commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
     (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
-    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`.
+    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A third entry, `engine (Python 3.13, os-optics main)`, does the same
+    with the head of os-optics `main` at the time of the run and states the commit and build ID it built: `main` of
+    this repository tracks the engine's `main`, and a joint release pins the versions against each other.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
   build-only release rehearsal and never publishes).
   See [RELEASING.md](https://github.com/JunLin615/os-optics-lc/blob/main/RELEASING.md) for release and documentation policy.
@@ -221,7 +223,7 @@ A change runs the checks that exercise what it changes and what reads it:
 - **Everything else the package or CI reads** (the other source and tests, `tests/conftest.py`, `pyproject.toml`,
   `uv.lock`, `.gitignore`, `LICENSE` and `ci.yml`): `test` and `engine`.
 
-`test` and `engine` each run on Python 3.11 and 3.13. `ci.yml` runs only on pull-request events and applies this list in
+`test` and `engine` each run on Python 3.11 and 3.13, and `engine` also on Python 3.13 with os-optics `main`. `ci.yml` runs only on pull-request events and applies this list in
 its `changes` job. Opening, updating or reopening a pull request checks its current head merged into its base, compared
 with that base. Closing a pull request merged into `main` checks the commit that landed on `main`, compared with `main`
 before it landed: the first parent of a merge commit, or for a squash or rebase the commit before the push in GitHub's
