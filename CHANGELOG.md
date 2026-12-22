@@ -33,7 +33,7 @@
 ### Changed
 
 - **CI engine job** also runs on Python 3.13 against the head of os-optics `main` (`engine (Python 3.13, os-optics
-  main)`), beside the pinned release commit, and states the commit and Engine build id it built.
+  main)`), beside the pinned release commit, and states the commit and Engine build id it built in its step summary.
 
 ### Fixed
 
