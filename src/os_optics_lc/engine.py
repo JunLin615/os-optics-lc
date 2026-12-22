@@ -146,8 +146,9 @@ def to_phase_response(
     (the chief ray's), and check with :func:`os_optics_lc.phase_only_fidelity` what the phase-only model drops there.
 
     Amplitude overshoot. The engine's amplitudes are at most 1 (of ``sqrt(reflectance)``). Over a lossy mirror the
-    interface reflections of a Berreman stack can raise ``|R_aa|`` above ``sqrt(mirror_reflectance)``: by a few
-    ``1e-4`` at ``mirror_reflectance`` 0.9, more as the mirror loses more (several percent at 0.5). At oblique
+    interface reflections of a Berreman stack can raise ``|R_aa|`` above ``sqrt(mirror_reflectance)``. For generic
+    cells at ``mirror_reflectance`` 0.9 it ranges from about ``1e-4`` (a VA cell) to several ``1e-3`` (an ECB cell),
+    and it grows as the mirror loses more (several percent for an ECB cell at 0.5). At oblique
     incidence off the planes of the two axes a lossless mirror can overshoot too, since the tangential reflection
     matrix is not unitary there.
     ``amplitude_overshoot="refuse"`` (default) raises ``ValueError`` then; ``"clip"`` writes those entries as 1, so the
@@ -181,7 +182,7 @@ def to_phase_response(
     over = amplitude > 1 + AMPLITUDE_SLACK
     if np.any(over) and amplitude_overshoot == "refuse":
         raise ValueError(
-            f"the modulated-axis amplitude reaches {float(np.max(amplitude)):.6g} of sqrt(mirror_reflectance): "
+            f"the modulated-axis amplitude reaches {float(np.max(amplitude)):.10g} of sqrt(mirror_reflectance): "
             "interface resonances of the declared stack, not a passive table the engine can carry "
             "(amplitude_overshoot='clip' writes them as 1)"
         )

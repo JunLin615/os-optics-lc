@@ -14,9 +14,10 @@
   `to_modulator_model` take `thermal=` / `temperature_c=`, for tables at the os-optics Project's environment
   temperature, and state it in the `source`. A cell without a thermal model computes as before (#14).
 - **`amplitude_overshoot="clip"`** on `to_phase_response` and `to_modulator_model`: a Berreman table over a lossy
-  mirror whose modulated-axis amplitude rises above `sqrt(mirror_reflectance)` (interface resonances: from a few `1e-4` at
-  `mirror_reflectance` 0.9 to several percent over lossier mirrors, and also at oblique incidence off the planes of
-  the two axes, where the tangential reflection matrix is not unitary) is written with those amplitudes at 1 instead of refused; its `source` states how many levels and the
+  mirror whose modulated-axis amplitude rises above `sqrt(mirror_reflectance)` (interface resonances: at
+  `mirror_reflectance` 0.9 from about `1e-4` for a VA cell to several `1e-3` for an ECB cell, several percent over
+  lossier mirrors, and also at oblique incidence off the planes of the two axes, where the tangential reflection
+  matrix is not unitary) is written with those amplitudes at 1 instead of refused; its `source` states how many levels and the
   largest amplitude (to 10 significant digits). The default still refuses, and a table that needs no clip is unchanged (#26).
 - **Model boundaries page** (`docs/MODEL_BOUNDARIES.md`): every modelled and unmodelled part of the cell, the optics
   and the engine handoff in one place, each with the issue that would move it; linked from the README (#17).
