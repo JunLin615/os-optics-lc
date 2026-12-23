@@ -16,6 +16,20 @@ elastic constants and the dielectric anisotropy, vary slowly enough for this; ne
 a narrower range is needed. There is no heat transport: the whole cell is at one temperature, with no thermal lensing
 and no self-heating from absorbed light.
 
+The incident medium. A cell with ``incident_index=None`` (the default) is index-matched to the ordinary index: an
+ideal anti-reflection cover. The shifted cell keeps that idealisation, so its incident medium is matched to
+``n_o(T)`` and follows the liquid crystal's ``dn_o_dt``: the orthogonal axis still meets no interface, and an oblique
+``polar_deg`` is the angle in a medium whose index has moved by ``dn_o_dt (T - T0)``, so the tangential wavenumber
+moves by ``dn_o_dt (T - T0) / n_o`` (below ``1e-3`` over 10 K for ``|dn_o_dt|`` up to ``1e-4`` per K). A cell that
+declares ``incident_index`` keeps that index at every temperature. Declare it to hold the incident medium fixed, as
+for a cover glass, whose index changes with temperature far less than a liquid crystal's.
+
+The optical anisotropy. The library models a nematic of positive optical anisotropy (``n_e > n_o``): an ECB cell's phase
+then falls with voltage and a VA cell's rises. A linearised ``dn_e_dt - dn_o_dt`` that closes the
+birefringence within ``valid_c`` takes the model past the clearing point, where it does not hold: the indices of such a
+cell are refused at the wavelength they are evaluated at (:meth:`~os_optics_lc.cell.Material.indices`), as a declared
+material's are, just as a dielectric anisotropy that changes sign is refused by :class:`Cell`.
+
 The os-optics engine evaluates the materials of a native Project at its environment's ``temperature_c`` (air at 20 C
 by default, ``PropagationEnvironmentV1``). :func:`os_optics_lc.engine.to_phase_response` and
 :func:`~os_optics_lc.engine.to_modulator_model` take ``thermal=`` and ``temperature_c=`` so a modulator table can be
@@ -77,10 +91,15 @@ class Thermal:
 
 def at_temperature(cell: Cell, thermal: Thermal, temperature_c: float) -> Cell:
     """``cell`` at ``temperature_c`` (deg C) under ``thermal``: a plain :class:`Cell` with the shifted indices, elastic
-    constants, permittivities and gap. At ``thermal.reference_c`` it equals ``cell`` exactly. Outside
-    ``thermal.valid_c``, or where the shifted cell is not a valid cell of its mode (for example a dielectric anisotropy
-    that changes sign), it raises ``ValueError``."""
+    constants, permittivities and gap. At ``thermal.reference_c`` it equals ``cell`` exactly. A ``thermal`` that is not
+    a :class:`Thermal`, a temperature outside ``thermal.valid_c``, or a shifted cell that is not a valid cell of its
+    mode (for example a dielectric anisotropy that changes sign) raises ``ValueError``. The indices depend on the
+    wavelength, so a birefringence the shift closes (``n_e <= n_o``) is refused where they are evaluated, at that
+    wavelength (module docstring). The incident medium keeps the cell's declaration: index-matched to ``n_o(T)`` when
+    ``incident_index`` is ``None``, else the declared index."""
 
+    if not isinstance(thermal, Thermal):
+        raise ValueError(f"thermal is a Thermal model, not {type(thermal).__name__}")
     t = _finite("temperature_c", temperature_c)
     low, high = thermal.valid_c
     if not low <= t <= high:

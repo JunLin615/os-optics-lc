@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import numpy as np
@@ -44,6 +45,55 @@ def test_outside_the_valid_range_is_refused():
     assert Thermal(reference_c=25.0).valid_c == (15.0, 35.0)
 
 
+def test_a_thermal_model_must_be_a_thermal():
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0)
+    for wrong in ({"reference_c": 25.0}, 25.0):
+        with pytest.raises(ValueError, match="thermal is a Thermal model"):
+            at_temperature(cell, wrong, 30.0)
+        with pytest.raises(ValueError, match="thermal is a Thermal model"):
+            to_phase_response(cell, DRIVE, 532.0, validate=False, thermal=wrong, temperature_c=30.0)
+        with pytest.raises(ValueError, match="thermal is a Thermal model"):
+            temperature_sensitivity(cell, wrong, DRIVE, 532.0, 30.0)
+
+
+def test_a_closed_birefringence_is_refused():
+    # dn_e/dT - dn_o/dT = -0.03 per K closes the 0.205 birefringence (633 nm) of the synthetic nematic about 7 K above
+    # the reference: the linear model has run past the clearing point, inside its declared valid range.
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0)
+    steep = Thermal(reference_c=25.0, dn_e_dt=-0.03)
+    warm = at_temperature(cell, steep, 30.0)  # still birefringent
+    assert warm.material.birefringence(633.0) > 0
+    lookup_table(warm, DRIVE, 633.0, levels=[0])
+    hot = at_temperature(cell, steep, 35.0)
+    with pytest.raises(ValueError, match="does not exceed n_o"):
+        lookup_table(hot, DRIVE, 633.0, levels=[0])
+    with pytest.raises(ValueError, match="does not exceed n_o"):
+        to_phase_response(cell, DRIVE, 633.0, validate=False, thermal=steep, temperature_c=35.0)
+    with pytest.raises(ValueError, match="does not exceed n_o"):
+        temperature_sensitivity(cell, steep, DRIVE, 633.0, 33.0, step_k=2.0)
+    # a declared material is held to the same rule, at each wavelength (here no birefringence at all)
+    n_o = cell.material.n_o
+    flat = Cell(positive_material(n_e=n_o), gap_um=3.0, mode="ECB", pretilt_deg=2.0)
+    with pytest.raises(ValueError, match="does not exceed n_o"):
+        lookup_table(flat, DRIVE, 633.0, levels=[0])
+
+
+def test_the_incident_medium_keeps_the_cells_declaration():
+    # incident_index=None: index-matched to n_o(T), an ideal anti-reflection cover at every temperature, so at normal
+    # incidence the orthogonal axis meets no interface (|R_bb| = sqrt(R_m) exactly, also with Berreman); a declared
+    # incident index stays as declared.
+    thermal = Thermal(reference_c=25.0, dn_o_dt=-2e-4, dn_e_dt=-6e-4)
+    matched = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, mirror_reflectance=0.9)
+    hot = at_temperature(matched, thermal, 35.0)
+    assert hot.incident_index is None
+    assert hot.incident_index_at(633.0) == hot.material.n_o.index(633.0)
+    assert hot.incident_index_at(633.0) == pytest.approx(matched.incident_index_at(633.0) - 2e-3, abs=1e-15)
+    table = lookup_table(hot, DRIVE, 633.0, levels=[0, 6], method="berreman")
+    np.testing.assert_allclose(table.orthogonal_amplitude, math.sqrt(0.9), rtol=0, atol=1e-12)
+    cover = dataclasses.replace(matched, incident_index=1.52)
+    assert at_temperature(cover, thermal, 35.0).incident_index_at(633.0) == 1.52
+
+
 def test_undeformed_slope_is_the_analytic_one():
     # Below threshold an ECB cell with zero pretilt stays undeformed: retardance 2 k0 (n_e - n_o) d, whose slope is
     # 2 k0 [(dn_e/dT - dn_o/dT) d + (n_e - n_o) d0 alpha] at the temperature: a quadratic in dT, whose central
@@ -71,7 +121,9 @@ def test_slope_predicts_a_small_temperature_step():
     # the linear prediction misses by the curvature term only: second order in the step
     assert miss(0.2) < 1e-4 * np.max(np.abs(sens.retardance_rad))
     assert miss(0.05) < 0.3 * miss(0.1)
-    # driven levels are the thermally sensitive ones: the rest state hardly moves
+    # in this VA cell the driven levels are the thermally sensitive ones: its near-homeotropic rest state (n_eff close
+    # to n_o) has little retardance to shift. Not in general: an ECB cell's rest state, the full n_e - n_o, is its
+    # most temperature-sensitive level.
     assert abs(sens.retardance_slope_rad_per_k[0]) < 0.1 * np.max(np.abs(sens.retardance_slope_rad_per_k))
     pattern = np.array([[0, 9], [9, 4]])
     np.testing.assert_array_equal(sens.pattern_slope_rad_per_k(pattern),

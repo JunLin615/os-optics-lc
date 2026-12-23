@@ -57,7 +57,9 @@ class Material:
     """A nematic liquid crystal: ordinary and extraordinary refractive indices (Cauchy), splay and bend elastic
     constants ``k11_pn`` / ``k33_pn`` (pN; no twist term is needed for an untwisted cell) and the static relative
     permittivities parallel and perpendicular to the director. ``eps_par > eps_perp`` is positive dielectric anisotropy
-    (an ECB cell), ``eps_par < eps_perp`` negative (a VA cell)."""
+    (an ECB cell), ``eps_par < eps_perp`` negative (a VA cell). The optical anisotropy is positive (``n_e > n_o``, a
+    calamitic nematic) in both: the indices depend on the wavelength, so :meth:`indices` refuses any other at the
+    wavelength it is asked for."""
 
     n_o: Cauchy
     n_e: Cauchy
@@ -81,11 +83,16 @@ class Material:
         return self.eps_par - self.eps_perp
 
     def indices(self, wavelength_nm: float) -> tuple[float, float]:
-        """``(n_o, n_e)`` at the wavelength."""
+        """``(n_o, n_e)`` at the wavelength. ``ValueError`` where an index is not positive, or where ``n_e`` does not
+        exceed ``n_o`` (no or negative birefringence: the cell would not modulate as its mode declares; a linear thermal
+        model taken past the clearing point gives this)."""
 
         n_o, n_e = self.n_o.index(wavelength_nm), self.n_e.index(wavelength_nm)
         if n_o <= 0 or n_e <= 0:
             raise ValueError(f"the Cauchy indices are not positive at {wavelength_nm} nm")
+        if n_e <= n_o:
+            raise ValueError(f"n_e {n_e:.9g} does not exceed n_o {n_o:.9g} at {wavelength_nm} nm: the library models a "
+                             "nematic of positive optical anisotropy")
         return n_o, n_e
 
     def birefringence(self, wavelength_nm: float) -> float:

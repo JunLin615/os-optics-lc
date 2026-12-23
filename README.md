@@ -80,7 +80,9 @@ These are the conventions of the os-optics `MODULATOR` model.
 - **Temperature.** A `Cell` holds at one temperature. A `Thermal` model states its coefficients about `reference_c`
   (deg C), to first order, and holds only in its `valid_c` range (default 10 K either side), which `at_temperature`
   enforces. os-optics evaluates a native Project's materials at its environment's `temperature_c` (20 C when the
-  Project states none), so give that temperature to `to_phase_response` / `to_modulator_model` with the model.
+  Project states none), so give that temperature to `to_phase_response` / `to_modulator_model` with the model. An
+  undeclared incident medium stays index-matched to `n_o(T)`; declare `incident_index` to hold it fixed. A shift that
+  closes the birefringence (`n_e <= n_o`, past the clearing point) is refused, as for a declared material.
 - **Pixel indexing** (adapter). Pixel arrays are `[row][column]`. Column 0 is at -X and row 0 at +Y:
   `x = (c - (Nx-1)/2) px`, `y = ((Ny-1)/2 - r) py`.
 - **Engine tables.** The engine reflects the orthogonal axis unmodulated with phase 0. A table entry is therefore the

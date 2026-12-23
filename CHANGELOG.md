@@ -63,6 +63,13 @@
 
 ### Fixed
 
+- **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
+  `temperature_sensitivity`) refuses a `thermal` that is not a `Thermal` with a `ValueError` instead of an
+  `AttributeError`. `Material.indices` refuses `n_e <= n_o` at the wavelength asked for: a linear thermal model that
+  closes the birefringence inside its valid range has run past the clearing point, and a declared material without
+  positive optical anisotropy would not modulate as its mode declares. The `Thermal` docs state that an undeclared
+  incident medium stays index-matched to `n_o(T)` (declare `incident_index` to hold it fixed). Valid cells compute as
+  before.
 - **`phase_only_fidelity` at oblique incidence** takes its norms, error ratios and polarization conversion in the
   plane-wave power metric (the p tangential component weighted by `1 / cos^2`, as `power_ratio` does) instead of the
   plain tangential one. Normal-incidence reports are unchanged (#24).
