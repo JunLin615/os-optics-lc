@@ -17,13 +17,20 @@ on:
 permissions:
   contents: read
 
+# A newer revision of an open pull request cancels the run of the older one. Every other run (a merged pull request,
+# manual, scheduled) is a group of its own and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
+
 env:
   UV_VERSION: "0.12.17"
 
 jobs:
   changes:
-    # Selects the jobs a change needs (README "Choosing the checks"). An open pull request is compared with the base it
-    # merges into; a merged one with main before it landed. A base that cannot be found starts both jobs.
+    # Selects the jobs a change needs and their Python versions (CONTRIBUTING.md "What runs when"). An open pull request
+    # is compared with the base it merges into; a merged one with main before it landed. A base that cannot be found
+    # starts every job on every version.
     name: changes
     if: >-
       github.event.action != 'closed'
@@ -33,6 +40,8 @@ jobs:
     outputs:
       test: ${{ steps.select.outputs.test }}
       engine: ${{ steps.select.outputs.engine }}
+      test_python: ${{ steps.select.outputs.test_python }}
+      engine_python: ${{ steps.select.outputs.engine_python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,14 +59,23 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          test=false engine=false
-          use() {  # use test|both <reason>
-            test=true; [ "$1" = both ] && engine=true
+          test=false engine=false full=false
+          use() {  # use test|both|full <reason>
+            test=true
+            case "$1" in both) engine=true ;; full) engine=true full=true ;; esac
             echo "$1: $2" | tee -a "$GITHUB_STEP_SUMMARY"
           }
           finish() {
-            { echo "test=$test"; echo "engine=$engine"; } >> "$GITHUB_OUTPUT"
-            echo "test: $test, engine: $engine" | tee -a "$GITHUB_STEP_SUMMARY"
+            local test_python='["3.11", "3.13"]' engine_python='["3.11", "3.13"]'
+            if [ "$engine" = true ] && [ "$full" = false ]; then
+              # The engine job runs the suite of the test job and more, so one version of each is enough: the engine on
+              # 3.11 at the pinned commit and on 3.13 at os-optics main, the library alone on 3.13. Both versions then
+              # have a run that does not depend on the moving os-optics main.
+              test_python='["3.13"]' engine_python='["3.11"]'
+            fi
+            { echo "test=$test"; echo "engine=$engine"; echo "full=$full"
+              echo "test_python=$test_python"; echo "engine_python=$engine_python"; } >> "$GITHUB_OUTPUT"
+            echo "test: $test, engine: $engine, every job on every version: $full" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           }
           case "$EVENT/$ACTION" in
@@ -81,13 +99,17 @@ jobs:
                     "[.[] | select(.after == \"$LANDED\" and (.activity_type == \"pr_merge\"
                       or .activity_type == \"merge_queue_merge\"))][0].before // empty") && [ -n "$base" ] && break
                 done
-                [ -n "$base" ] || { use both "no record of main before $LANDED landed"; finish; }
+                [ -n "$base" ] || { use full "no record of main before $LANDED landed"; finish; }
               fi ;;
             pull_request/opened | pull_request/synchronize | pull_request/reopened)
-              base=$(git rev-parse HEAD^1) ;;  # the checked-out merge commit's base side
+              # the base side of the checked-out merge commit; anything else checked out has no known base
+              base=
+              if [ -n "$PR_HEAD" ] && [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$PR_HEAD" ]; then
+                base=$(git rev-parse 'HEAD^1')
+              fi ;;
             *) echo "::error::ci.yml does not handle a $EVENT $ACTION run"; exit 1 ;;
           esac
-          git cat-file -e "$base^{commit}" 2>/dev/null || { use both "no base commit to compare with"; finish; }
+          git cat-file -e "$base^{commit}" 2>/dev/null || { use full "no base commit to compare with"; finish; }
           # The copyable examples of a Markdown file: its code-block lines and its inline code that is a command.
           examples() {
             git show "$1:$2" 2>/dev/null | awk '
@@ -98,15 +120,23 @@ jobs:
                   if (span ~ /^(pip install|python -m|uv (sync|run|build|pip)|pytest |os-optics |OS_OPTICS_LC_REQUIRE_ENGINE=)/) print span
               } }' || true
           }
-          # A library module the other modules (the adapter's imports among them) or the engine tests use reaches the
-          # engine job.
+          # A library module reaches the engine job when another module imports it, at any indentation (the adapter
+          # imports fidelity inside a function), or when a test file that mentions the engine names it or a name the
+          # package exports from it. A grep error counts as reaching it; /dev/null keeps grep off this loop's stdin.
           reaches_engine() {
-            local m names
+            local m names rc=0
             m=$(basename "$1" .py)
-            case "$m" in engine|__init__|_version) return 0 ;; esac
-            grep -qE "^from \.$m import" $(ls src/os_optics_lc/*.py | grep -vE "/(__init__|$m)\.py$") && return 0
+            case "$m" in engine|__init__) return 0 ;; esac
+            grep -qE "^[[:space:]]*from \.$m import|^[[:space:]]*from \. import .*\b$m\b|os_optics_lc\.$m\b" \
+              $(ls src/os_optics_lc/*.py | grep -vE "/(__init__|$m)\.py$") /dev/null || rc=$?
+            [ "$rc" -eq 1 ] || return 0
+            # an export list over several lines is not read here: count it as reaching the engine
+            ! grep -qE "^from \.$m import .*[(\\]" src/os_optics_lc/__init__.py || return 0
             names=$(sed -n "s/^from \.$m import //p" src/os_optics_lc/__init__.py | sed 's/, */|/g')
-            grep -qwE "os_optics_lc\.$m${names:+|$names}" tests/test_engine*.py
+            rc=0
+            grep -qwE "os_optics_lc\.$m|from os_optics_lc import .*\b$m${names:+|$names}" \
+              $(grep -liw engine tests/*.py /dev/null) /dev/null || rc=$?
+            [ "$rc" -ne 1 ]
           }
           changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD)
           while IFS= read -r f; do
@@ -119,20 +149,25 @@ jobs:
                 elif [ -n "$new" ]; then use test "$f: a changed example"
                 fi ;;
               .github/workflows/release.yml) ;;  # read by the Release workflow only
-              tests/conftest.py) use both "$f" ;;
-              tests/*)
+              tests/conftest.py | src/os_optics_lc/_version.py) use full "$f" ;;  # every test's fixtures; a release
+              tests/*/* | src/os_optics_lc/*/*) use full "$f" ;;  # a subdirectory: no rule reads it
+              tests/*.py)
                 text=$(git show "$base:$f" 2>/dev/null; git show "HEAD:$f" 2>/dev/null || true)
                 if grep -qiw engine <<<"$text"; then use both "$f"; else use test "$f (no engine test)"; fi ;;
               src/os_optics_lc/*.py)
                 if reaches_engine "$f"; then use both "$f"; else use test "$f (not used by the adapter or the engine tests)"; fi ;;
-              *) use both "$f" ;;
+              *) use full "$f" ;;  # pyproject.toml, uv.lock, this workflow, and any path not named above
             esac
           done <<<"$changed"
           finish
+      - name: Test the selection itself (a change of this workflow is among the full ones)
+        if: steps.select.outputs.full == 'true'
+        run: python3 .github/tests/test_ci_selection.py
 
   test:
     # The library alone, in its locked environment: os-optics is not a dependency, so the engine tests skip here (-ra
-    # lists them). The engine job below runs them.
+    # lists them). The engine job below runs them. This is the only job that runs without os-optics, so it is the one
+    # that fails when a test or the library needs os-optics without saying so.
     name: test (Python ${{ matrix.python }})
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -141,7 +176,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        python: ${{ fromJSON(needs.changes.outputs.test_python) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,7 +218,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        python: ${{ fromJSON(needs.changes.outputs.engine_python) }}
         engine_ref: [""]
         exclude:
           # a pull request event matches nothing here; a manual or scheduled run drops the pinned entries
@@ -287,3 +322,66 @@ jobs:
           OS_OPTICS_LC_REQUIRE_ENGINE_JONES: ${{ matrix.engine_ref == 'main' && '1' || '' }}
           OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL: ${{ matrix.engine_ref == 'main' && '1' || '' }}
         run: uv run --no-sync pytest
+
+  gate:
+    # The one result to read: it fails unless `changes` succeeded and every job entry it selected ran and succeeded
+    # (a failed, cancelled, skipped or missing entry fails it), and a job it did not select was skipped. It runs after a
+    # failure or a cancellation too (always()), so a stopped run never leaves it skipped.
+    name: gate
+    needs: [changes, test, engine]
+    if: >-
+      always()
+      && (github.event.action != 'closed'
+        || (github.event.pull_request.merged && github.event.pull_request.base.ref == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Check the selected jobs
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          TEST: ${{ needs.changes.outputs.test }}
+          TEST_RESULT: ${{ needs.test.result }}
+          TEST_PYTHON: ${{ needs.changes.outputs.test_python }}
+          ENGINE: ${{ needs.changes.outputs.engine }}
+          ENGINE_RESULT: ${{ needs.engine.result }}
+          ENGINE_PYTHON: ${{ needs.changes.outputs.engine_python }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fail=0
+          problem() { echo "::error::$1"; echo "- $1" >> "$GITHUB_STEP_SUMMARY"; fail=1; }
+          [ "$CHANGES" = success ] || problem "changes: $CHANGES (nothing was selected or checked)"
+          for job in test engine; do
+            wanted=${job^^} result=${job^^}_RESULT
+            case "${!wanted}/${!result}" in
+              true/success | false/skipped) ;;
+              true/*) problem "$job: selected, but its result is ${!result}" ;;
+              *) problem "$job: not selected (${!wanted:-no selection}), but its result is ${!result}" ;;
+            esac
+          done
+          # Every entry the selection implies, by name, must be among this run's jobs and have succeeded.
+          expected=()
+          if [ "$TEST" = true ]; then
+            for v in $(jq -r '.[]' <<<"$TEST_PYTHON"); do expected+=("test (Python $v)"); done
+          fi
+          if [ "$ENGINE" = true ]; then
+            if [ "$EVENT" = pull_request ]; then
+              for v in $(jq -r '.[]' <<<"$ENGINE_PYTHON"); do expected+=("engine (Python $v)"); done
+            fi
+            expected+=("engine (Python 3.13, os-optics main)")
+          fi
+          if [ "${#expected[@]}" -gt 0 ]; then
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+              --jq '.jobs[] | "\(.name)\t\(.conclusion)"') || { problem "the jobs of this run could not be read"; jobs=; }
+            for name in "${expected[@]}"; do
+              conclusion=$(awk -F'\t' -v n="$name" '$1 == n { print $2; exit }' <<<"$jobs")
+              [ "$conclusion" = success ] || problem "$name: ${conclusion:-missing}"
+            done
+          fi
+          printf -v checked '; %s' "${expected[@]}"
+          echo "checked: changes${expected[*]:+$checked}" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$fail"

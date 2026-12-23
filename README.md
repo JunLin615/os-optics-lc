@@ -309,13 +309,13 @@ The full list of what is and is not modelled, with the issue that would change e
   both). `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fail those too; each
   implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable.
 - Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
-  It runs two jobs, each on Python 3.11 and 3.13, when a change needs them (see *Choosing the checks*):
+  It runs two jobs, on Python 3.11, 3.13 or both, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
     the sdist and wheel build.
   - `engine`: builds os-optics from the public source commit pinned by `OS_OPTICS_COMMIT` in `ci.yml`, using that
     commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
     (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
-    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A third entry, `engine (Python 3.13, os-optics main)`, does the same
+    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A further entry, `engine (Python 3.13, os-optics main)`, does the same
     with the head of os-optics `main` at the time of the run, and writes the commit and build ID it built to its step
     summary. That entry also sets `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`,
     so the `engine_jones` and `engine_subpixel` tests must run there; the pinned entries let them skip until a joint
@@ -330,36 +330,11 @@ The full list of what is and is not modelled, with the issue that would change e
 
 ### Choosing the checks
 
-A change runs the checks that exercise what it changes and what reads it:
-
-- **Prose** in any Markdown file, including a sentence that mentions pytest or pip install outside code: no check.
-  The author reviews the text diff, and that finishes the change. Deleting a document other than `README.md` (the
-  package readme) is prose too.
-- **A copyable example**, a code-block line or an inline command: the job that runs it. `test` runs the locked install,
-  `uv run pytest` and the build; `engine` runs the suite with os-optics and `OS_OPTICS_LC_REQUIRE_ENGINE=1`, for an
-  example that uses the engine. No job runs the Python example in *Scope*: run a changed one from the checkout
-  (`uv run --no-sync python`), and `test` checks the library it calls.
-- **A test file that does not mention the engine, or a library module that no other module imports and the engine
-  tests do not use**, such as `tests/test_fit.py` or `fit.py`: `test`.
-- **Everything else the package or CI reads** (the other source and tests, `tests/conftest.py`, `pyproject.toml`,
-  `uv.lock`, `.gitignore`, `LICENSE` and `ci.yml`): `test` and `engine`.
-
-`test` and `engine` each run on Python 3.11 and 3.13, and `engine` also on Python 3.13 with os-optics `main`. On
-pull-request events `ci.yml` applies this list in its `changes` job. Opening, updating or reopening a pull request
-checks its current head merged into its base, compared with that base. Closing a pull request merged into `main` checks
-the commit that landed on `main`, compared with `main` before it landed: the first parent of a merge commit, or for a
-squash or rebase the commit before the push in GitHub's repository activity record of it (no record: both jobs). Any
-other close starts no job. A direct push to `main` runs no check. A manual or scheduled run compares no change: it runs
-only `engine (Python 3.13, os-optics main)`, on the branch it was started on or on `main`. The `changes` job reads the
-examples of a changed Markdown file as its code-block lines and its inline code that starts with `pip install`,
-`python -m`, `uv sync|run|build|pip`, `pytest` with arguments, `os-optics` with a subcommand or
-`OS_OPTICS_LC_REQUIRE_ENGINE=`, and compares them with the base. `release.yml` is read only by the Release workflow, so
-a change to it selects neither `test` nor `engine`. The manual Release run is the release rehearsal (`RELEASING.md`),
-not a check of a change.
-
-When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
-then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
-necessary, indivisible operation takes that long. This is a diagnostic, not a timeout.
+A change runs the checks that exercise what it changes and what reads it: none for prose, `test` for a part the engine
+does not reach, `test` and `engine` for the rest, on more Python versions the wider the change reaches. The `gate` job
+passes only when every job the change selected ran and succeeded; it is the one result to read. The rules, the CI time
+and cost targets and what to state when changing CI are in
+[CONTRIBUTING.md](https://github.com/JunLin615/os-optics-lc/blob/main/CONTRIBUTING.md#ci-policy-and-budget).
 
 ## Acknowledgments
 

@@ -31,7 +31,7 @@
   and build id are `OS_OPTICS_COMMIT` and `OS_OPTICS_BUILD_ID` in `ci.yml`, checked there. That pin is the evidence for
   the `engine` range at a release. Between releases the `engine (Python 3.13, os-optics main)` check runs the same
   suite against the head of os-optics `main`, so a change on either side that breaks the pair shows up in the next pull
-  request that runs the `engine` job (README *Choosing the checks*) rather than at the next joint release. A
+  request that runs the `engine` job (`CONTRIBUTING.md`, *What runs when*) rather than at the next joint release. A
   prose-only pull request runs no engine check, so the same entry also runs weekly on `main` (scheduled) and on demand:
   before a joint release, run the `ci` workflow manually on `main` (*Run workflow*), which runs only that entry. The
   check states the os-optics commit and Engine build id it built in its step summary. GitHub turns off a scheduled
