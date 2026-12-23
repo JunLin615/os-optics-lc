@@ -40,6 +40,24 @@ By default ``M_g`` is built from ``table`` itself: the error of the phase-only f
 
 The report is a standalone function so :class:`~os_optics_lc.device.LookupTable` stays one-directional. It needs no
 os-optics; ``tests/test_fidelity.py`` checks ``M_g`` against the tables the engine contract accepts.
+
+The full reflection matrix in the engine's frame (:func:`engine_reflection_matrix`, issue #27). An os-optics engine
+whose ``TabulatedPhaseResponseV1`` states each level's whole reflection matrix (``orthogonal_amplitude``,
+``orthogonal_phase_rad``, ``coupling_ab_*``, ``coupling_ba_*``: os-optics PR #237, not on engine ``main``) takes it in
+its own frame: across the incident direction ``d``, ``a_t`` is the unit field direction nearest the modulated axis
+(``a - (a . d) d``, normalized) and ``b_t = d x a_t``; the reflected components are along the directions an ideal metal
+mirror reflects ``a_t`` and ``b_t`` into, relative to that mirror scaled by ``sqrt(R_m)``. With ``Q`` the 2x2 matrix
+whose columns are the tangential ``(x, y)`` components of ``a_t`` and ``b_t``, the library's tangential matrix
+``R_g`` (normalized to the ideal mirror) gives exactly
+
+    N_g = Q^-1 R_g Q / sqrt(R_m)  =  [[N_aa, N_ab], [N_ba, N_bb]],
+
+with no common phase removed (``arg N_bb`` is the orthogonal axis's phase relative to the ideal mirror). At normal
+incidence ``a_t = a`` and ``b_t = -b`` (``d`` is ``-Z``, so ``d x a`` is ``a`` turned -90 deg, the opposite of the
+library's ``b``): the diagonal is ``R_aa`` / ``R_bb`` over ``sqrt(R_m)`` and the coupling elements are ``-R_ab`` /
+``-R_ba`` over ``sqrt(R_m)``. In this frame the components are orthonormal transverse fields, so the plane-wave power is
+the plain norm and ``sqrt(R_m) N_g`` of a passive cell has singular values at most 1 (exactly 1 for a lossless stack on a
+perfect mirror, also at oblique incidence off the planes of the two axes, where the tangential ``R_g`` is not unitary).
 """
 
 from __future__ import annotations
@@ -132,6 +150,41 @@ class PhaseOnlyFidelity:
 def _axes(cell: Cell) -> np.ndarray:
     a = math.radians(cell.alignment_azimuth_deg)
     return np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+
+
+def engine_frame(alignment_azimuth_deg: float, polar_deg: float = 0.0, azimuth_deg: float = 0.0) -> np.ndarray:
+    """``Q``: the columns are the tangential ``(x, y)`` components of the engine's ``a_t`` and ``b_t = d x a_t`` (module
+    docstring) for light arriving at ``polar_deg`` in the plane at ``azimuth_deg`` (:class:`~os_optics_lc.Incident`'s
+    direction ``(sin p cos az, sin p sin az, -cos p)``), the modulated axis at ``alignment_azimuth_deg``."""
+
+    p, az, al = (math.radians(float(v)) for v in (polar_deg, azimuth_deg, alignment_azimuth_deg))
+    d = np.array([math.sin(p) * math.cos(az), math.sin(p) * math.sin(az), -math.cos(p)])
+    axis = np.array([math.cos(al), math.sin(al), 0.0])
+    a_t = axis - float(axis @ d) * d
+    norm = float(np.linalg.norm(a_t))
+    if norm < 1e-12:
+        raise ValueError("the incident direction runs along the modulated axis: the engine's a_t is undefined")
+    a_t = a_t / norm
+    b_t = np.cross(d, a_t)
+    return np.array([[a_t[0], b_t[0]], [a_t[1], b_t[1]]])
+
+
+def engine_reflection_matrix(table: LookupTable, cell: Cell | None = None) -> np.ndarray:
+    """Per level (indexed like ``table.levels``), the whole reflection matrix ``N_g = [[N_aa, N_ab], [N_ba, N_bb]]`` of
+    ``table`` in the engine's ``(a_t, b_t)`` frame, relative to an ideal mirror scaled by ``sqrt(mirror_reflectance)``
+    (module docstring): shape ``(levels, 2, 2)``, complex. ``cell`` defaults to the table's own
+    (``table.sampling["cell"]``). It needs no os-optics; :func:`os_optics_lc.engine.to_phase_response` with
+    ``coupling="include"`` writes it into an engine table that can carry it."""
+
+    own = table.sampling.get("cell")
+    if cell is None:
+        if own is None:
+            raise ValueError("the table records no cell: pass cell")
+        cell = own
+    elif own is not None and own != cell:
+        raise ValueError("the table belongs to another cell (lookup_table records its cell in sampling['cell'])")
+    q = engine_frame(cell.alignment_azimuth_deg, table.incident.polar_deg, table.incident.azimuth_deg)
+    return np.linalg.solve(q, table.jones @ q) / math.sqrt(cell.mirror_reflectance)
 
 
 def phase_only_fidelity(

@@ -51,4 +51,5 @@ addopts = "-ra --strict-markers"
 testpaths = ["tests"]
 markers = [
   "engine: needs os-optics with the MODULATOR contract (skipped when absent; fails with OS_OPTICS_LC_REQUIRE_ENGINE=1)",
+  "engine_jones: needs the engine contract's reflection-matrix fields (os-optics PR #237; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1)",
 ]
