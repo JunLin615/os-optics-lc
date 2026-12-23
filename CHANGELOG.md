@@ -4,6 +4,19 @@
 
 ### Added
 
+- **Sub-pixel field, opt-in (#10, LC side).** `subpixel_field(cell, drive, pattern, wavelength, pitch_mm=...,
+  fill_factor=..., oversampling=(s_x, s_y), fringing_um=...)` samples a level pattern's reflection 1 to 16 times per
+  pixel and axis on the active apertures, with a declared inter-pixel transition (the pixel RMS voltages smoothed by
+  a Gaussian of standard deviation `fringing_um`) and the local 1D cell at each sample: a defensible estimate of the
+  smoothing, not a fringing-field solution (the width is an input; limits in `docs/MODEL_BOUNDARIES.md`). A uniform
+  pattern and `fringing_um=0` give the per-pixel field exactly. `engine.subpixel_samples` writes it in the layout of
+  the engine's `SubpixelFieldV1` (a-a elements, or whole matrices with `coupling="include"`, on the `1e-9` grid; a
+  reproducible `.npy` and its SHA-256); `to_subpixel_field` and `with_subpixel_fields` state it on a pattern, which
+  needs engine support that is not on os-optics `main` yet (os-optics PR #237): they raise `EngineSupportError`
+  otherwise. `device_plane_field(..., subpixel=...)` evaluates the field at the samples. Every default payload is
+  unchanged. Tests that need the engine support are marked `engine_subpixel` (`OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`
+  fails their skips).
+
 - **Polarization coupling, opt-in (#27, LC side).** `engine_reflection_matrix(table)` (and `engine_frame`): each
   level's whole reflection matrix in the os-optics `(a_t, b_t)` frame (`b_t = d x a_t`, so `-b` at normal incidence),
   relative to `sqrt(mirror_reflectance)`; unitary for a lossless cell also at oblique incidence. `to_phase_response`

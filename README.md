@@ -39,10 +39,11 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 | `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged at a stable point when the dimensionless Euler-Lagrange residual is below `1e-10`, or when the Newton step is below `1e-10 / 8` rad (fine grids, where the residual's roundoff floor grows as `eps n_z^2`); the converged state takes that last Newton step, so it is the discrete minimizer to roundoff. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
 | `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the stack is refused), including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
+| `subpixel_field` | A level array's reflection sampled `s_x x s_y` times per pixel (1 to 16 per axis) on the pixels' active apertures, with a declared inter-pixel transition: the pixel RMS voltages smoothed by a Gaussian of standard deviation `fringing_um`, and the local 1D cell (director and round trip) at each sample's voltage. A uniform pattern, or `fringing_um=0`, gives the per-pixel field exactly. |
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
 | `Thermal`, `at_temperature`, `temperature_sensitivity` | A declared, linearised thermal model about a reference temperature (index shifts, relative elastic-constant and absolute permittivity coefficients, gap expansion, a valid range), the cell at a temperature, and the per-level phase-versus-temperature slope in rad/K (also per pixel of a pattern). The adapter takes `thermal=` / `temperature_c=` for tables at the os-optics Project's environment temperature. |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
-| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, and its reflected / incident power). |
+| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, or at the samples of a sub-pixel field, and its reflected / incident power); opt-in, `subpixel_samples`, `to_subpixel_field` and `with_subpixel_fields` (a pattern's sub-pixel field, for an engine that carries one). |
 
 ```python
 from os_optics_lc import Cauchy, Cell, DriveMap, Material, lookup_table, pattern_field
@@ -177,6 +178,42 @@ checks the installed contract's fields and raises `EngineSupportError` (an `Impo
 tests are marked `engine_jones`; they skip on such an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and
 `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail when running against an engine that has the fields.
 
+**Sub-pixel field (opt-in, #10).** The engine's per-pixel model holds each pixel's response constant across the pixel,
+so phase steps between pixels are ideal. `subpixel_samples(cell, drive, pattern, wavelength, pitch_mm=...,
+fill_factor=..., oversampling=(s_x, s_y), fringing_um=...)` computes the pattern's reflected field finer than one pixel
+with the transition model of `subpixel_field` (*Scope*; `src/os_optics_lc/subpixel.py`), in the layout of the
+engine's `SubpixelFieldV1`: samples tiling each pixel's active aperture, sample `(i, j)` of pixel `(r, c)` at entry `[r
+s_y + i][c s_x + j]`, each the a-a element relative to `sqrt(reflectance)` (`coupling="omit"`, the per-pixel table's
+convention) or the whole matrix (`coupling="include"`), on the `1e-9` grid. `samples.write("field.npy")` writes the
+`.npy` file and returns its SHA-256; `to_subpixel_field(samples, "field.npy")` is the field entry and
+`with_subpixel_fields(pattern, [entry])` adds it to the component's `modulator_pattern`:
+
+```python
+from os_optics_lc.engine import subpixel_samples, to_subpixel_field, with_subpixel_fields
+
+samples = subpixel_samples(cell, drive, levels, 532.0, pitch_mm=(0.008, 0.008), fill_factor=0.93,
+                           oversampling=(4, 4), fringing_um=1.5)
+samples.write("field.npy")  # beside the Project
+pattern = with_subpixel_fields(pattern, [to_subpixel_field(samples, "field.npy")])
+```
+
+`fringing_um` is an input, not a result: the Gaussian stands in for the fringing field and the lateral elasticity
+together, and its width should come from a measurement (a grating's efficiency) or a 2D cell calculation. The model's
+limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
+For an 8-pixel blaze of 4 um pixels on the synthetic ECB cell of the tests, the first order falls from the
+staircase's 0.950 to 0.887, 0.821 and 0.676 at `fringing_um` 0.5, 1 and 2, and the zero order rises to 0.003, 0.011
+and 0.050 (`tests/test_subpixel.py`, scalar Fourier series of the samples). **Carrying the field needs an engine whose
+pattern contract has `subpixel_fields`, which os-optics `main` does not have yet** (os-optics PR #237):
+`to_subpixel_field` and `with_subpixel_fields` check the installed contract and raise `EngineSupportError` naming what is
+missing. `subpixel_samples` itself, `device_plane_field(..., subpixel=samples)` and every default payload need no such
+engine. The tests that need it are marked `engine_subpixel`; they skip on such an engine, also under
+`OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` makes those skips fail. Against os-optics
+PR #237 (head `c796039`), the blazed grating with its marker of the equivalence tests at 4 x 2 samples per pixel and
+`fringing_um=1.5` gives the engine's `DEVICE_PLANE` field at the samples within `7.1e-10` of the largest field value of
+`device_plane_field(..., subpixel=...)` and within `1.1e-9` of the library's own field (tolerance `5e-9`), the a-a
+elements it applied are the file's, its powers agree within `1e-9`, a whole-matrix field agrees within the reflection
+matrix test's tolerance, and other bytes under the field's name are refused.
+
 **Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
 points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
 skip when the installed os-optics has no `MODULATOR_FIELD` analysis. The setup is a generic ECB cell with alignment
@@ -213,7 +250,10 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
 - **Pixel patterns.** `pattern_field` uses the local one-dimensional approximation. Each pixel is an infinite uniform
   cell driven at its level. The model has no fringing field between pixels, no lateral elasticity, no pixel gaps and no
   diffraction inside the cell, so phase steps between pixels are ideal. Real devices smooth them over a few
-  micrometres, and that loss of short-period grating efficiency is not predicted here.
+  micrometres, and that loss of short-period grating efficiency is not predicted here. `subpixel_field` estimates it
+  with a declared transition width (a Gaussian smoothing of the RMS voltage), not a fringing-field solution: the width
+  is an input, and the shape of the transition, its asymmetry and disclinations are not modelled
+  (docs/MODEL_BOUNDARIES.md).
 - **What strokes fix.** A full stroke is `|phase(V_last) - phase(V_first)|` at normal incidence. Strokes at several
   wavelengths fix the retardance dispersion `d * delta_n(lambda)` at those wavelengths, and nothing else:
   - **Gap and birefringence.** The reduced director profile does not depend on the gap, so strokes cannot separate the

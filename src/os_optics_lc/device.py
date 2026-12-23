@@ -5,6 +5,7 @@ driven at its own level: its reflected field is the per-level table entry times 
 fringing field between neighbouring pixels, no lateral director elasticity, no pixel gap or diffraction inside the
 cell. Phase steps between pixels are therefore ideal; real devices smooth them over a few micrometres (the cross-talk
 that lowers the efficiency of short-period gratings), which this model does not predict.
+:func:`os_optics_lc.subpixel_field` samples a pattern finer than one pixel with a declared transition width instead.
 """
 
 from __future__ import annotations
