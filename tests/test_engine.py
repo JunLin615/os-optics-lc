@@ -231,3 +231,16 @@ def test_linear_response_and_phase_patterns(cell):
         device_plane_field(model, levels + 1, jones, 532.0)
     with pytest.raises(ValueError, match="shape"):
         device_plane_field(model, levels.T, jones, 532.0)
+
+
+def test_a_stricter_engine_requirement_implies_the_engine_requirement():
+    # OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1 or ..._SUBPIXEL=1 alone asks for a run against an engine with those fields,
+    # so it also fails every other skip, as OS_OPTICS_LC_REQUIRE_ENGINE=1 does.
+    from conftest import require_flags
+
+    prefix = "OS_OPTICS_LC_REQUIRE_ENGINE"
+    assert require_flags({}) == (False, False, False)
+    assert require_flags({prefix: "1"}) == (True, False, False)
+    assert require_flags({f"{prefix}_JONES": "1"}) == (True, True, False)
+    assert require_flags({f"{prefix}_SUBPIXEL": "1"}) == (True, False, True)
+    assert require_flags({prefix: "0", f"{prefix}_JONES": "0", f"{prefix}_SUBPIXEL": "yes"}) == (False, False, False)

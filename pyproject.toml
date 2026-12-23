@@ -51,6 +51,6 @@ addopts = "-ra --strict-markers"
 testpaths = ["tests"]
 markers = [
   "engine: needs os-optics with the MODULATOR contract (skipped when absent; fails with OS_OPTICS_LC_REQUIRE_ENGINE=1)",
-  "engine_jones: needs the engine contract's reflection-matrix fields (os-optics PR #237; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1)",
-  "engine_subpixel: needs the engine contract's sub-pixel fields (os-optics PR #237; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1)",
+  "engine_jones: needs the engine contract's reflection-matrix fields (os-optics PR #237; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1, which implies OS_OPTICS_LC_REQUIRE_ENGINE=1)",
+  "engine_subpixel: needs the engine contract's sub-pixel fields (os-optics PR #237; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1, which implies OS_OPTICS_LC_REQUIRE_ENGINE=1)",
 ]

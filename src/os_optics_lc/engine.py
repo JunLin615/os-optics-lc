@@ -44,16 +44,21 @@ reflection matrix in the engine's ``(a_t, b_t)`` frame (:func:`os_optics_lc.engi
 ``orthogonal_amplitude`` / ``orthogonal_phase_rad`` (``|N_bb|`` and ``arg N_bb``, relative to the ideal mirror,
 unwrapped onto the library's branch) and ``coupling_ab_amplitude`` / ``coupling_ab_phase_rad`` (``N_ab``: the ``a``
 field from the incident ``b``) and ``coupling_ba_...`` (``N_ba``), on the same ``1e-9`` grid. ``phase_rad`` stays the a-a
-phase relative to the b-b element, so it needs ``reference="ORTHOGONAL"``; at normal incidence ``phase_rad`` and
-``amplitude`` are exactly the ``"omit"`` table's, and at oblique incidence they are ``N_aa``'s (the engine's transverse
-frame; they differ from the tangential ``"omit"`` entries at second order in the angle). A coupling element is written
-from its real and imaginary parts rounded to the grid (then modulus and phase, phase 0 for a zero element), so a tiny
-element's ill-conditioned phase does not make the text depend on roundoff. The engine requires each level's matrix to be
-passive (largest singular value at most 1, ``JONES_PASSIVITY_TOL`` = ``1e-8`` for rounding); a level above 1 by more than
-:data:`AMPLITUDE_SLACK` is an overshoot, refused or (``amplitude_overshoot="clip"``) scaled to 1 as a whole matrix and
-stated in the ``source``. Only an engine contract that has these fields accepts them: they are on os-optics PR #237,
-not on engine ``main``. ``"include"`` checks the installed contract's fields and raises :class:`EngineSupportError`
-naming the missing ones otherwise.
+phase relative to the b-b element, so it needs ``reference="ORTHOGONAL"``. At normal incidence ``phase_rad`` is
+exactly the ``"omit"`` table's. So is ``amplitude``, except at a level whose matrix overshoots (below): ``"include"``
+tests each level's largest singular value, which ``|N_bb|`` alone can lift above 1 (an orthogonal axis under a
+reflecting cover over a lossy mirror), and scales the whole matrix by it, while ``"omit"`` tests and clips the a-a
+amplitude only. With ``amplitude_overshoot="refuse"`` a level whose a-a amplitude is within 1 but whose matrix is not
+is refused by ``"include"`` and accepted by ``"omit"``; with ``"clip"`` ``"include"`` writes ``|N_aa| / s_max``, at
+most ``"omit"``'s ``min(|N_aa|, 1)``. At oblique incidence ``phase_rad`` and ``amplitude`` are ``N_aa``'s (the engine's
+transverse frame; they differ from the tangential ``"omit"`` entries at second order in the angle). A coupling element
+is written from its real and imaginary parts rounded to the grid (then modulus and phase, phase 0 for a zero element),
+so a tiny element's ill-conditioned phase does not make the text depend on roundoff. The engine requires each level's
+matrix to be passive (largest singular value at most 1, ``JONES_PASSIVITY_TOL`` = ``1e-8`` for rounding); a level above
+1 by more than :data:`AMPLITUDE_SLACK` is an overshoot, refused or (``amplitude_overshoot="clip"``) scaled to 1 as a
+whole matrix and stated in the ``source``. Only an engine contract that has these fields accepts them: they are on
+os-optics PR #237, not on engine ``main``. ``"include"`` checks the installed contract's fields and raises
+:class:`EngineSupportError` naming the missing ones otherwise.
 
 Sub-pixel field (issue #10). :func:`subpixel_samples` computes the field of a level pattern ``s_x x s_y`` times per
 pixel (1 to 16 per axis) with the declared inter-pixel transition of :mod:`os_optics_lc.subpixel`: the pixel RMS
@@ -400,7 +405,7 @@ def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     s = math.sqrt(cell.mirror_reflectance)
     psi = _on_branch(matrix[:, 1, 1], table.orthogonal_phase_rad)
     if table.incident.polar_deg == 0:
-        # a_t = a: N_aa is R_aa / sqrt(R_m), so these are exactly the coupling="omit" entries
+        # a_t = a: N_aa is R_aa / sqrt(R_m), so these are the coupling="omit" entries before any scaling below
         phase, amplitude = table.retardance_rad.copy(), table.amplitude / s
     else:
         phase = _on_branch(matrix[:, 0, 0], table.phase_rad) - psi
