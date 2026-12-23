@@ -1,12 +1,18 @@
 name: ci
 
-# Pull requests only: opened, updated or reopened (the current head merged into its base), and closed. A closed pull
+# Pull requests: opened, updated or reopened (the current head merged into its base), and closed. A closed pull
 # request is checked only when it was merged into main, at the commit that landed on main; the changes job's if: skips
 # every other close before a runner starts. main accepts direct pushes, so this workflow has no push trigger: a direct
 # push runs nothing.
+# A manual run (workflow_dispatch, on the branch it is started on) and the weekly scheduled run (on main) start only the
+# engine (Python 3.13, os-optics main) entry: the newest os-optics main against this repository, without a pull request
+# made for it (RELEASING.md). Such a run belongs to no pull request, so its result is never a pull request's check.
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"  # Mondays 04:17 UTC
 
 permissions:
   contents: read
@@ -55,6 +61,11 @@ jobs:
             exit 0
           }
           case "$EVENT/$ACTION" in
+            workflow_dispatch/* | schedule/*)
+              # A manual or scheduled run: the engine job only, which then keeps only its os-optics main entry.
+              engine=true
+              echo "$EVENT: the engine job's os-optics main entry" | tee -a "$GITHUB_STEP_SUMMARY"
+              finish ;;
             pull_request/closed)
               # Merged into main (the job's if:): the landed commit, compared with main before it landed.
               test "$(git rev-parse HEAD)" = "$LANDED"
@@ -158,7 +169,8 @@ jobs:
     # an engine contract without the reflection-matrix fields, which os-optics main does not have yet: tests/conftest.py).
     # One more entry (os-optics main) builds the head of os-optics main at the time of the run instead of the pinned
     # commit: main of this repository accumulates changes against the engine's main, which a joint release later pins.
-    # That entry states the commit and build id it resolved; the pinned entries check theirs.
+    # That entry states the commit and build id it resolved; the pinned entries check theirs. A manual or scheduled run
+    # keeps only that entry (the exclude below drops the pinned ones; include adds its entry after exclude).
     name: engine (Python ${{ matrix.python }}${{ matrix.engine_ref && ', os-optics main' || '' }})
     needs: changes
     if: needs.changes.outputs.engine == 'true'
@@ -169,6 +181,9 @@ jobs:
       matrix:
         python: ["3.11", "3.13"]
         engine_ref: [""]
+        exclude:
+          # a pull request event matches nothing here; a manual or scheduled run drops the pinned entries
+          - engine_ref: ${{ github.event_name == 'pull_request' && 'none' || '' }}
         include:
           - python: "3.13"
             engine_ref: main

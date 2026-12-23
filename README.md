@@ -309,7 +309,8 @@ The full list of what is and is not modelled, with the issue that would change e
     suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A third entry, `engine (Python 3.13, os-optics main)`, does the same
     with the head of os-optics `main` at the time of the run, and writes the commit and build ID it built to its step
     summary. `main` of this repository tracks the engine's `main`, and a joint release pins the versions against each
-    other.
+    other. A manual run of `ci` (*Run workflow*, `workflow_dispatch`) and a weekly scheduled run on `main` run only that
+    entry, without a pull request; they belong to no pull request, so they never decide one's checks.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
   build-only release rehearsal and never publishes).
   See [RELEASING.md](https://github.com/JunLin615/os-optics-lc/blob/main/RELEASING.md) for release and documentation policy.
@@ -332,16 +333,18 @@ A change runs the checks that exercise what it changes and what reads it:
 - **Everything else the package or CI reads** (the other source and tests, `tests/conftest.py`, `pyproject.toml`,
   `uv.lock`, `.gitignore`, `LICENSE` and `ci.yml`): `test` and `engine`.
 
-`test` and `engine` each run on Python 3.11 and 3.13, and `engine` also on Python 3.13 with os-optics `main`. `ci.yml` runs only on pull-request events and applies this list in
-its `changes` job. Opening, updating or reopening a pull request checks its current head merged into its base, compared
-with that base. Closing a pull request merged into `main` checks the commit that landed on `main`, compared with `main`
-before it landed: the first parent of a merge commit, or for a squash or rebase the commit before the push in GitHub's
-repository activity record of it (no record: both jobs). Any other close starts no job. A direct push to `main` runs no
-check, and there is no scheduled or manual CI run. The `changes` job reads the examples of a changed Markdown file as
-its code-block lines and its inline code that starts with `pip install`, `python -m`, `uv sync|run|build|pip`, `pytest`
-with arguments, `os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`, and compares them with the base.
-`release.yml` is read only by the Release workflow, so a change to it selects neither `test` nor `engine`. The manual
-Release run is the release rehearsal (`RELEASING.md`), not a check of a change.
+`test` and `engine` each run on Python 3.11 and 3.13, and `engine` also on Python 3.13 with os-optics `main`. On
+pull-request events `ci.yml` applies this list in its `changes` job. Opening, updating or reopening a pull request
+checks its current head merged into its base, compared with that base. Closing a pull request merged into `main` checks
+the commit that landed on `main`, compared with `main` before it landed: the first parent of a merge commit, or for a
+squash or rebase the commit before the push in GitHub's repository activity record of it (no record: both jobs). Any
+other close starts no job. A direct push to `main` runs no check. A manual or scheduled run compares no change: it runs
+only `engine (Python 3.13, os-optics main)`, on the branch it was started on or on `main`. The `changes` job reads the
+examples of a changed Markdown file as its code-block lines and its inline code that starts with `pip install`,
+`python -m`, `uv sync|run|build|pip`, `pytest` with arguments, `os-optics` with a subcommand or
+`OS_OPTICS_LC_REQUIRE_ENGINE=`, and compares them with the base. `release.yml` is read only by the Release workflow, so
+a change to it selects neither `test` nor `engine`. The manual Release run is the release rehearsal (`RELEASING.md`),
+not a check of a change.
 
 When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
 then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one
