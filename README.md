@@ -267,6 +267,9 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     its end levels. The fit uses their declared values.
   - **Ripple.** With `method="berreman"`, interface reflections add a ripple to every stroke that oscillates with the
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`.
+  - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
+    has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
+    are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals.
 
 ## Limits
 

@@ -67,8 +67,14 @@
   (`sampling["cell"]`, which `lookup_table` records): its alignment azimuth and mirror reflectance, which set the
   engine model's axes and normalization, could not be checked. `fit_stroke` rejects a trial step that makes
   `n_e <= n_o` at a data wavelength, so the trust region shrinks, instead of aborting with `Material.indices`'
-  `ValueError` (near-zero strokes the declared dispersion cannot meet could do this). Such a fit ends at the limit,
-  and its statement counts the rejected steps and gives the smallest fitted birefringence. A starting cell that is
+  `ValueError` (near-zero strokes the declared dispersion cannot meet could do this). Its finite-difference Jacobian
+  steps towards the admissible side, so a fit near the limit (a negative fitted `ne_b_um2` or `ne_c_um4`, whose
+  difference step points to smaller birefringence) no longer differences into the rejected-step residual, which had
+  corrupted its singular values and uncertainties; the probes are not counted as rejected steps. A trust region
+  cannot slide along the limit, so a solve that rejected steps continues with the nearest limit as a solver bound
+  and ends at the constrained optimum on `n_e = n_o`. Its statement counts the rejected trial steps, gives the
+  smallest fitted birefringence and, where a fitted birefringence lies within its one-sigma uncertainty of the limit,
+  says that the uncertainties are one-sided there. Fits that never meet the limit are unchanged. A starting cell that is
   refused at a data wavelength is refused before the fit. The docs of the default incident medium say that it
   matches the ordinary wave, and so the orthogonal axis only at normal incidence.
 - **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
