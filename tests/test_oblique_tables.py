@@ -15,8 +15,6 @@ DRIVE = DriveMap.linear(8, 0.0, 6.0)
 CELL = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, alignment_azimuth_deg=20.0)
 
 
-
-
 def test_normal_incidence_table_is_unchanged():
     default = to_phase_response(CELL, DRIVE, 532.0, validate=False)
     assert to_phase_response(CELL, DRIVE, 532.0, validate=False, polar_deg=0.0, azimuth_deg=33.0) == default

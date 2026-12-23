@@ -24,8 +24,6 @@ from os_optics_lc.engine import (
 from conftest import engine, has_contract, negative_material, positive_material
 
 
-
-
 WAVELENGTH = 532.0
 
 

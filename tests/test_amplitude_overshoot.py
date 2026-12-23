@@ -16,8 +16,6 @@ DRIVE = DriveMap.linear(16, 0.0, 6.0)
 LOSSY = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, mirror_reflectance=0.9)
 
 
-
-
 def test_overshoot_is_refused_by_default_and_names_the_option():
     with pytest.raises(ValueError, match="amplitude_overshoot='clip'"):
         to_phase_response(LOSSY, DRIVE, 532.0, validate=False, method="berreman")

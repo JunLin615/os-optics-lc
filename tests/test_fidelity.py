@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 
 import numpy as np
 import pytest
+import scipy.linalg
 from conftest import engine, negative_material, positive_material
 
-from os_optics_lc import Cell, DriveMap, Incident, lookup_table, phase_only_fidelity
+from os_optics_lc import Cell, DriveMap, Incident, Thermal, at_temperature, lookup_table, phase_only_fidelity
 
 DRIVE = DriveMap.linear(12, 0.0, 5.0)
 
@@ -74,6 +76,11 @@ def test_oblique_berreman_reports_the_coupling_the_engine_drops():
         jw = j / math.sqrt(power(j))
         along = abs(np.conj(jw) @ weight @ out) ** 2
         assert report.conversion[g] == pytest.approx(1 - along / power(out), abs=1e-12)
+        # matrix_error: the largest W-norm gain of E over every incident polarization, the square root of the
+        # largest generalized eigenvalue of (E^H W E, W)
+        e = r - m
+        gain = float(np.max(scipy.linalg.eigh(np.conj(e).T @ weight @ e, weight, eigvals_only=True)))
+        assert report.matrix_error[g] == pytest.approx(math.sqrt(gain) / s, rel=1e-12, abs=1e-15)
         assert report.matrix_error[g] >= math.sqrt(power(err) / power(j)) / s - 1e-12
 
 
@@ -95,6 +102,44 @@ def test_refuses_a_table_of_another_cell_and_a_zero_incident():
         phase_only_fidelity(Cell(positive_material(), gap_um=2.0, mode="ECB", pretilt_deg=2.0), table)
     with pytest.raises(ValueError, match="incident_jones"):
         phase_only_fidelity(cell, table, incident_jones=(0.0, 0.0))
+
+
+def test_refuses_a_table_without_its_cell_of_another_gap():
+    # A table that records no cell (sampling["cell"] dropped) is still checked against the cell by its gap.
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0)
+    table = lookup_table(cell, DRIVE, 532.0, levels=[0, 5])
+    bare = dataclasses.replace(table, sampling={k: v for k, v in table.sampling.items() if k != "cell"})
+    with pytest.raises(ValueError, match="another gap"):
+        phase_only_fidelity(dataclasses.replace(cell, gap_um=3.1), bare)
+    assert phase_only_fidelity(cell, bare).max_matrix_error < 1e-12
+
+
+def test_engine_table_at_another_temperature_with_gap_expansion():
+    # The engine holds the table of the cell at 35 C, gap expanded, and the device runs at 25 C. Below threshold an
+    # ECB cell with zero pretilt is undeformed at both: T = s diag(exp(i r_25), 1), M = s diag(exp(i r_35), 1) with
+    # r = 2 k0 (n_e - n_o) d, so the error is |exp(i r_25) - exp(i r_35)| = 2 |sin((r_25 - r_35) / 2)| exactly.
+    thermal = Thermal(reference_c=25.0, dn_o_dt=2e-5, dn_e_dt=-6e-4, gap_expansion_dt=5e-5)
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=0.0, mirror_reflectance=0.9,
+                alignment_azimuth_deg=30.0)
+    hot = at_temperature(cell, thermal, 35.0)
+    assert hot.gap_um != cell.gap_um
+    table, held = lookup_table(cell, DRIVE, 633.0, levels=[0, 8]), lookup_table(hot, DRIVE, 633.0, levels=[0, 8])
+    report = phase_only_fidelity(cell, table, engine_table=held)
+
+    k0 = 2 * math.pi / 0.633
+    r = [2 * k0 * (c.material.birefringence(633.0)) * c.gap_um for c in (cell, hot)]
+    expected = 2 * abs(math.sin((r[0] - r[1]) / 2))
+    assert expected > 0.3  # a real error: 0.36 rad of retardance over 10 K
+    assert report.matrix_error[0] == pytest.approx(expected, rel=1e-9)
+    assert report.field_error[0] == pytest.approx(expected, rel=1e-9)  # the table's incident is along a
+    # M_g is the held table's (the engine's), the device's own quantities are the 25 C table's
+    s = math.sqrt(cell.mirror_reflectance)
+    np.testing.assert_allclose(report.engine_matrix[:, 0, 0], held.amplitude * np.exp(1j * held.retardance_rad),
+                               rtol=0, atol=1e-12)
+    np.testing.assert_allclose(report.engine_matrix[:, 1, 1], s, rtol=0, atol=0)
+    own = phase_only_fidelity(cell, table)
+    np.testing.assert_array_equal(report.conversion, own.conversion)
+    assert own.max_matrix_error < 1e-12
 
 
 @engine

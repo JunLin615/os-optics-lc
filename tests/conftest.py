@@ -55,7 +55,9 @@ def has_contract() -> bool:
 
 def engine(test):
     """Mark ``test`` as an engine test (``-m engine``) that skips without the ``MODULATOR`` contract (and fails instead
-    with ``OS_OPTICS_LC_REQUIRE_ENGINE=1``). Every engine test uses this one condition."""
+    with ``OS_OPTICS_LC_REQUIRE_ENGINE=1``). Engine tests use it (``engine_jones`` and ``engine_subpixel`` add their own
+    condition to it); ``tests/test_engine_equivalence.py`` keeps its own, stricter one: an os-optics with the
+    ``MODULATOR_FIELD`` analysis."""
 
     skip = pytest.mark.skipif(not has_contract(), reason="os-optics with the MODULATOR contract is not installed")
     return pytest.mark.engine(skip(test))

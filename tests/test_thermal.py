@@ -16,8 +16,6 @@ THERMAL = Thermal(reference_c=25.0, dn_o_dt=2e-5, dn_e_dt=-6e-4, dk11_rel_dt=-0.
                   deps_par_dt=-0.04, deps_perp_dt=0.01, gap_expansion_dt=5e-5, valid_c=(15.0, 45.0))
 
 
-
-
 def test_reference_temperature_is_the_cell_itself():
     cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0)
     assert at_temperature(cell, THERMAL, 25.0) is cell
