@@ -306,3 +306,28 @@ def test_included_matrix_overshoot_is_refused_or_scaled(drive):
     response = adapter._contract().TabulatedPhaseResponseV1.model_validate(payload)
     gains = np.array(response.largest_field_gains())
     assert np.max(gains) <= 1.0 + 1e-8 and np.max(gains) >= 1.0 - 1e-8
+
+
+def test_at_normal_incidence_include_differs_from_omit_only_where_the_matrix_overshoots(drive):
+    # Normal incidence, a reflecting cover over a lossy mirror: the phase is always the "omit" table's, the amplitude
+    # too wherever the matrix needs no scaling. "include" tests the largest singular value, which |N_bb| alone lifts
+    # above 1 at some levels: "clip" then writes a lower amplitude than "omit", and "refuse" refuses a level that
+    # "omit" accepts.
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=ALIGNMENT_DEG,
+                mirror_reflectance=0.5, cover_layers=(Layer(1.9, 0.10),))
+    table = lookup_table(cell, drive, WAVELENGTH, method="berreman")
+    phase_omit, amplitude_omit, _ = adapter._scalar_values(cell, table, "ORTHOGONAL", "clip")
+    _, phase_include, amplitude_include, _, _ = adapter._jones_values(cell, table, "clip")
+    assert np.array_equal(phase_omit, phase_include)
+    gain = _singular_values(engine_reflection_matrix(table))[:, 0]
+    scaled = gain > 1.0
+    assert np.array_equal(amplitude_omit[~scaled], amplitude_include[~scaled])
+    assert np.all(amplitude_include[scaled] <= amplitude_omit[scaled])
+    assert np.max(amplitude_omit - amplitude_include) > 1e-4
+    only_the_matrix = scaled & (table.amplitude / math.sqrt(cell.mirror_reflectance) <= 1.0)
+    assert only_the_matrix.any()
+    levels = DriveMap(tuple(np.asarray(drive.voltages_v)[only_the_matrix][:2]))
+    accepted = lookup_table(cell, levels, WAVELENGTH, method="berreman")
+    adapter._scalar_values(cell, accepted, "ORTHOGONAL", "refuse")
+    with pytest.raises(ValueError, match="largest singular value"):
+        adapter._jones_values(cell, accepted, "refuse")

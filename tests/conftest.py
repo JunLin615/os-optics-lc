@@ -82,7 +82,8 @@ JONES_SKIP_REASON = ("the installed os-optics contract has no reflection-matrix 
 def engine_jones(test):
     """Mark ``test`` as an engine test that needs the reflection-matrix fields of the engine contract (``-m
     engine_jones``). It skips without them, also with ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (engine ``main`` does not have
-    them yet); ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`` makes that skip fail too (a run against such an engine)."""
+    them yet); ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`` makes that skip fail too (a run against such an engine; it
+    implies ``OS_OPTICS_LC_REQUIRE_ENGINE=1``)."""
 
     skip = pytest.mark.skipif(not has_jones_contract(), reason=JONES_SKIP_REASON)
     return pytest.mark.engine(pytest.mark.engine_jones(skip(test)))
@@ -107,7 +108,8 @@ SUBPIXEL_SKIP_REASON = ("the installed os-optics contract has no sub-pixel field
 def engine_subpixel(test):
     """Mark ``test`` as an engine test that needs the engine contract's sub-pixel fields (``-m engine_subpixel``). It
     skips without them, also with ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (engine ``main`` does not have them yet);
-    ``OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`` makes that skip fail too (a run against such an engine)."""
+    ``OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`` makes that skip fail too (a run against such an engine; it implies
+    ``OS_OPTICS_LC_REQUIRE_ENGINE=1``)."""
 
     skip = pytest.mark.skipif(not has_subpixel_contract(), reason=SUBPIXEL_SKIP_REASON)
     return pytest.mark.engine(pytest.mark.engine_subpixel(skip(test)))
@@ -117,10 +119,20 @@ def engine_subpixel(test):
 #: skipped test (an engine test without os-optics, or any other) fails instead of passing silently, except an
 #: ``engine_jones`` test without the reflection-matrix fields (unless ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1``) and an
 #: ``engine_subpixel`` test without the sub-pixel fields (unless ``OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1``). An
-#: expected failure (xfail) is not a skip.
-REQUIRE_ENGINE = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE") == "1"
-REQUIRE_ENGINE_JONES = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE_JONES") == "1"
-REQUIRE_ENGINE_SUBPIXEL = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL") == "1"
+#: expected failure (xfail) is not a skip. Either of those two variables alone implies
+#: ``OS_OPTICS_LC_REQUIRE_ENGINE=1``: it asks for a run against an engine with those fields, so no other skip may pass.
+
+
+def require_flags(environ) -> tuple[bool, bool, bool]:
+    """``(engine, jones, subpixel)``: which ``OS_OPTICS_LC_REQUIRE_ENGINE*`` requirements ``environ`` sets (``"1"``).
+    ``jones`` or ``subpixel`` implies ``engine``."""
+
+    jones = environ.get("OS_OPTICS_LC_REQUIRE_ENGINE_JONES") == "1"
+    subpixel = environ.get("OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL") == "1"
+    return environ.get("OS_OPTICS_LC_REQUIRE_ENGINE") == "1" or jones or subpixel, jones, subpixel
+
+
+REQUIRE_ENGINE, REQUIRE_ENGINE_JONES, REQUIRE_ENGINE_SUBPIXEL = require_flags(os.environ)
 
 
 def _allowed_skip(item) -> bool:

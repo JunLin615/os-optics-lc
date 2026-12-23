@@ -178,7 +178,8 @@ default, `coupling="omit"`, writes exactly the table above (same bytes and hashe
 contract has these fields, which os-optics `main` does not have yet** (they are on os-optics PR #237): the adapter
 checks the installed contract's fields and raises `EngineSupportError` (an `ImportError`) naming the missing ones. Its
 tests are marked `engine_jones`; they skip on such an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and
-`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail when running against an engine that has the fields.
+`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail when running against an engine that has the fields (it
+implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so no other skip passes either).
 
 **Sub-pixel field (opt-in, #10).** The engine's per-pixel model holds each pixel's response constant across the pixel,
 so phase steps between pixels are ideal. `subpixel_samples(cell, drive, pattern, wavelength, pitch_mm=...,
@@ -209,12 +210,12 @@ pattern contract has `subpixel_fields`, which os-optics `main` does not have yet
 `to_subpixel_field` and `with_subpixel_fields` check the installed contract and raise `EngineSupportError` naming what is
 missing. `subpixel_samples` itself, `device_plane_field(..., subpixel=samples)` and every default payload need no such
 engine. The tests that need it are marked `engine_subpixel`; they skip on such an engine, also under
-`OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` makes those skips fail. Against os-optics
-PR #237 (head `c796039`), the blazed grating with its marker of the equivalence tests at 4 x 2 samples per pixel and
-`fringing_um=1.5` gives the engine's `DEVICE_PLANE` field at the samples within `7.1e-10` of the largest field value of
-`device_plane_field(..., subpixel=...)` and within `1.1e-9` of the library's own field (tolerance `5e-9`), the a-a
-elements it applied are the file's, its powers agree within `1e-9`, a whole-matrix field agrees within the reflection
-matrix test's tolerance, and other bytes under the field's name are refused.
+`OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` (which implies the former) makes those
+skips fail. Against os-optics PR #237 (head `c796039`), the blazed grating with its marker of the equivalence tests at 4
+x 2 samples per pixel and `fringing_um=1.5` gives the engine's `DEVICE_PLANE` field at the samples within `7.1e-10` of
+the largest field value of `device_plane_field(..., subpixel=...)` and within `1.1e-9` of the library's own field
+(tolerance `5e-9`), the a-a elements it applied are the file's, its powers agree within `1e-9`, a whole-matrix field
+agrees within the reflection matrix test's tolerance, and other bytes under the field's name are refused.
 
 **Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
 points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
@@ -297,8 +298,10 @@ The full list of what is and is not modelled, with the issue that would change e
 - `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter and equivalence tests, add the engine:
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
-  any other) fails, except an `engine_jones` test on an engine contract without the reflection-matrix fields (os-optics
-  `main` today; `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` fails those too).
+  any other) fails, except an `engine_jones` test on an engine contract without the reflection-matrix fields and an
+  `engine_subpixel` test on one without the sub-pixel fields (os-optics `main` today).
+  `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fail those too; each implies
+  `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable.
 - Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
   It runs two jobs, each on Python 3.11 and 3.13, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then

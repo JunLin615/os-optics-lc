@@ -15,7 +15,7 @@
   needs engine support that is not on os-optics `main` yet (os-optics PR #237): they raise `EngineSupportError`
   otherwise. `device_plane_field(..., subpixel=...)` evaluates the field at the samples. Every default payload is
   unchanged. Tests that need the engine support are marked `engine_subpixel` (`OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`
-  fails their skips).
+  fails their skips and implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`).
 
 - **Polarization coupling, opt-in (#27, LC side).** `engine_reflection_matrix(table)` (and `engine_frame`): each
   level's whole reflection matrix in the os-optics `(a_t, b_t)` frame (`b_t = d x a_t`, so `-b` at normal incidence),
@@ -26,7 +26,9 @@
   needs engine support that is not on os-optics `main` yet (os-optics PR #237): the adapter checks the installed
   contract's fields and raises `EngineSupportError` naming the missing ones. `device_plane_field` applies a stated
   matrix. Tests that need the fields are marked `engine_jones` and skip without them, also under
-  `OS_OPTICS_LC_REQUIRE_ENGINE=1` (`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` fails them instead).
+  `OS_OPTICS_LC_REQUIRE_ENGINE=1` (`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`, which implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`,
+  fails them instead). At normal incidence `phase_rad` is the `"omit"` table's; `amplitude` is too except at a level
+  whose matrix overshoots, which `"include"` tests and scales as a whole (`|N_bb|` above 1 alone is enough).
 
 - **Absorbing cover layers.** `Layer(..., extinction=k)` gives a layer the complex index `n + i k` (an ITO film), in
   the Jones round trip (the field decays by `exp(-2 k0 k t)`) and in the Berreman transfer matrices;
