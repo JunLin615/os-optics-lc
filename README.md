@@ -31,6 +31,24 @@ uv run pytest
 Without os-optics the adapter tests skip, and so do the library vs engine equivalence tests (see *Using with
 os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a skipped test fails instead.
 
+To work with an os-optics source, also one outside the released range of the `engine` extra, build both and test in an
+environment of their own:
+
+```
+uv run scripts/dev_wheel.py --out dist/dev --venv .venv-dev --engine ../os-optics
+OS_OPTICS_LC_REQUIRE_ENGINE=1 .venv-dev/bin/python -m pytest
+```
+
+- `--engine` takes a checkout (as it stands, local edits included) or a full commit id, a branch (`main`) or a tag of
+  the public repository. `--sources FILE` takes a recorded selection instead, for example the record of an earlier run.
+  A source that is missing or changed is an error; no published os-optics is installed instead.
+- Without either, only os-optics-lc is built: the standalone library.
+- `--revision REV` builds that commit of this repository instead of the checkout as it stands.
+- The wheels are named after their commits (`+git.<commit>`; `.d<tree>` with local edits). When the `engine` extra
+  excludes the selected os-optics, only the built wheel requires that exact version. No tracked file changes, and a
+  development wheel is no evidence for the released range.
+- The commits, wheels, SHA-256s and the requirement are in `dist/dev/os-optics-lc.build.json`.
+
 ## Scope
 
 | Part | What it does |
