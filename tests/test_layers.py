@@ -206,7 +206,7 @@ def test_a_cover_that_attenuates_beyond_floating_point_range_is_refused():
 
 # The phase branch of a table (#36). Behind a strongly absorbing cover the front reflection dominates: the modulated
 # element no longer turns about 0 with the liquid-crystal round trip, and each level on its own round-trip estimate's
-# branch jumps by 2 pi between neighbouring voltages. The table carries the argument of the element's circle centre
+# branch jumps by 2 pi between neighbouring voltages. The table carries the argument of the element's front reflection
 # over the voltages instead (LookupTable, *Branch*).
 ABSORBED = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0,
                 cover_layers=(GLASS, Layer(1.9, 0.3, "strong absorber", extinction=1.0)), incident_index=1.0)
@@ -288,24 +288,25 @@ def test_a_coarse_table_finds_the_branch_of_a_fine_one(polar):
 @pytest.mark.parametrize("cover, polar", [("absorber", 0.0), ("absorber", 40.0), ("silver", 0.0), ("silver", 40.0)])
 def test_a_coarse_table_halves_its_voltage_steps_to_the_branch_of_a_fine_one(cover, polar, monkeypatch):
     # Force the halving: the same phases as without it, and a warning, noted in the table, when the halvings run out.
-    # Behind the absorber the decoupled circle's centre does not move with the voltage (in the plane of incidence as at
-    # normal incidence), so nothing is halved; behind silver the round-trip factor's rest does move.
+    # Behind the absorber the decoupled front reflection does not move with the voltage (in the plane of incidence as at
+    # normal incidence), so nothing more is halved; behind silver the round-trip factor's rest does move.
     import os_optics_lc.device as device
 
     cell = ABSORBED if cover == "absorber" else dataclasses.replace(ABSORBED, cover_layers=(SILVER,))
     incident = Incident((1, 0), polar_deg=polar)
     drive = DriveMap.linear(2, 0.0, 5.0)
-    plain = lookup_table(cell, drive, WAVELENGTH, method="berreman", incident=incident)
-    assert plain.sampling["phase_branch"]["modulated"] == ("centre" if cover == "absorber" else "round_trip")
     solved = []
     monkeypatch.setattr(device, "solve_director", lambda *a, **k: solved.append(a[1]) or solve_director(*a, **k))
-    monkeypatch.setattr(device, "BRANCH_STEP_RAD", 0.01)
+    plain = lookup_table(cell, drive, WAVELENGTH, method="berreman", incident=incident)
+    assert plain.sampling["phase_branch"]["modulated"] == ("centre" if cover == "absorber" else "round_trip")
+    unforced, solved[:] = len(solved), []
+    monkeypatch.setattr(device, "BRANCH_STEP_RAD", 0.001)
     halved = lookup_table(cell, drive, WAVELENGTH, method="berreman", incident=incident)
-    assert len(solved) > 2 if cover == "silver" else len(solved) == 2
+    assert len(solved) > unforced if cover == "silver" else len(solved) == unforced
     np.testing.assert_allclose(halved.phase_rad, plain.phase_rad, rtol=0, atol=1e-9)
     assert not halved.sampling["phase_branch"]["halvings_exhausted"]
     monkeypatch.setattr(device, "BRANCH_STEP_RAD", -1.0)
-    monkeypatch.setattr(device, "BRANCH_MAX_HALVINGS", 2)
+    monkeypatch.setattr(device, "BRANCH_MAX_HALVINGS", 6)  # enough to follow the round trip in quarter turns
     with pytest.warns(PhaseBranchWarning, match="BRANCH_MAX_HALVINGS"):
         limited = lookup_table(cell, drive, WAVELENGTH, method="berreman", incident=incident)
     assert limited.sampling["phase_branch"]["halvings_exhausted"]
@@ -474,6 +475,102 @@ def test_a_decoupled_table_near_critical_coupling_keeps_reflects_branch_where_th
                                rtol=0, atol=1e-9)
 
 
+# Near critical coupling the zero's margin oscillates with the voltage by about 1e-4 to 1e-3: two levels can both have
+# the zero inside |w| < 1 while it leaves the disk in between, and where it crosses the positive real axis out there
+# the continuous phase skips the round trip's turn. Every level of these tables is decoupled and in one regime, so a
+# check of the margins at the levels alone labels them resolved, a whole turn off (fourth review); the table solves
+# the voltage of each crossing of the zero's argument through 0 and finds the zero on the wrong side there.
+H_LAYER, L_LAYER = Layer(2.35, 0.633 / 4 / 2.35), Layer(1.46, 0.633 / 4 / 1.46)
+REGIME_DIPS = {
+    # 25 nm silver, ECB, 4 levels: reflect() strokes -19.066 rad, a margin-only check -12.78, the continuous one -6.50
+    "silver-25": (Cell(positive_material(), gap_um=4.0, mode="ECB", pretilt_deg=2.0, mirror_reflectance=0.851693,
+                       cover_layers=(Layer(0.13, 0.025, "silver", extinction=3.9),), incident_index=1.0),
+                  4, "round_trip", -6.500),
+    # (H, L, H) on a VA cell, 3 levels: winding 0 at every level ("centre" by the levels), continuous stroke +5.510
+    "hlh-va": (Cell(negative_material(), gap_um=4.0, mode="VA", pretilt_deg=88.0, mirror_reflectance=0.658238,
+                    cover_layers=(H_LAYER, L_LAYER, H_LAYER), incident_index=1.0), 3, "centre", 5.510),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REGIME_DIPS))
+def test_a_regime_dip_between_levels_leaves_the_table_unresolved(name):
+    from os_optics_lc import device
+    from os_optics_lc.optics import _reflect
+
+    cell, levels, by_levels, stroke = REGIME_DIPS[name]
+    drive = DriveMap.linear(levels, 0.0, 5.0)
+    with pytest.warns(PhaseBranchWarning, match="modulated element's phase branch is not resolved"):
+        table = lookup_table(cell, drive, WAVELENGTH, method="berreman")
+    assert table.sampling["phase_branch"] == {"modulated": "unresolved", "orthogonal": "reflect",
+                                              "halvings_exhausted": False}
+    points = [device._Point.of(v, d, _reflect(cell, WAVELENGTH, director=d, method="berreman"))
+              for v, d in zip(table.voltages_v, table.directors)]
+    assert all(p.holds(by_levels) for p in points)  # the levels alone are all in one regime
+    for row, director in enumerate(table.directors):
+        single = reflect(cell, WAVELENGTH, director=director, method="berreman")
+        assert table.phase_rad[row] == single.phase_rad
+        assert table.orthogonal_phase_rad[row] == single.orthogonal_phase_rad
+    reference = _continuous_phase(cell, Incident((1, 0)), table.voltages_v, 0.02, step=0.3)
+    assert reference[-1] - reference[0] == pytest.approx(stroke, abs=1e-3)
+    assert abs(table.stroke_rad - stroke) > 6  # reflect()'s per-level branches are whole turns off
+
+
+@pytest.mark.parametrize("reflectance, regime, stroke", [(0.85182, "round_trip", -12.783), (0.85002, "centre", -0.217)])
+def test_a_near_critical_table_is_certified_where_the_zero_keeps_its_side(reflectance, regime, stroke, monkeypatch):
+    # The same silver cover on slightly stronger and weaker mirrors: the zero stays inside, resp. outside, |w| = 1
+    # where its argument crosses 0, which the table solves (a margin of about 1e-3 at every level); its
+    # regime is certified, and the phases are the continuous ones.
+    from os_optics_lc import device
+
+    crossings = []
+    solve = device._Branch._crossing
+    monkeypatch.setattr(device._Branch, "_crossing",
+                        lambda self, *args: crossings.append(args[:2]) or solve(self, *args))
+    cell = dataclasses.replace(REGIME_DIPS["silver-25"][0], mirror_reflectance=reflectance)
+    table = lookup_table(cell, DriveMap.linear(4, 0.0, 5.0), WAVELENGTH, method="berreman")
+    assert table.sampling["phase_branch"]["modulated"] == regime
+    assert crossings
+    np.testing.assert_allclose(table.phase_rad, _continuous_phase(cell, Incident((1, 0)), table.voltages_v, 0.02,
+                                                                  step=0.3), rtol=0, atol=1e-9)
+    assert table.stroke_rad == pytest.approx(stroke, abs=1e-3)
+
+
+@pytest.mark.parametrize("dip_at, certified", [(math.pi, False), (math.pi / 2, True), (2.5, True)])
+def test_the_regime_certificate_solves_the_crossing_of_the_zero(dip_at, certified):
+    # A model of a near-critical element: the zero turns once per pi V against an estimate falling by 2 rad/V, its
+    # margin 0.01 except for a narrow dip below 0 (out of the disk). Only where the dip contains a crossing of the
+    # zero's argument through 0 (V = pi) does the phase skip a turn; there the certificate fails, elsewhere it holds,
+    # although no voltage the step resolution samples falls in the dip.
+    from os_optics_lc import device
+
+    def at(voltage):
+        margin = 0.01 - 0.02 * math.exp(-(((voltage - dip_at) / 0.05) ** 2))
+        estimate = -2 * voltage
+        return device._Point(voltage, None, estimate, (1 if margin > 0 else 0, 0), front=0.5 + 0j, front_offset=0.0,
+                             slope=cmath.exp(1j * estimate), slope_offset=0.0,
+                             zero=math.exp(-margin) * cmath.exp(-1j * estimate), estimate=estimate,
+                             margin=(margin, 1.0), coupling=(0.0, 0.0))
+
+    sampled = []
+
+    class Model(device._Branch):
+        def _solve(self, voltage, seed):
+            sampled.append(voltage)
+            point = at(voltage)
+            if not point.holds(self.regime):
+                raise device._Unresolved
+            return point
+
+    branch = Model(None, WAVELENGTH, Incident(), "berreman", 0, 0.0, regime="round_trip")
+    if certified:
+        assert branch.change(at(0.5), at(3.5)) == pytest.approx(-6.0, abs=1e-12)
+    else:
+        with pytest.raises(device._Unresolved):
+            branch.change(at(0.5), at(3.5))
+    steps = sorted(v for v in sampled if abs(math.sin(v)) > 1e-6)  # the step resolution's voltages
+    assert steps and all(abs(v - dip_at) > 0.1 for v in steps)
+
+
 def test_reflects_rounding_is_off_by_whole_turns_behind_silver():
     # the case the table corrects (16 levels at normal incidence: levels 9 to 14 a turn above the continuous phase)
     cell = REFLECTING_THROUGH["silver"]
@@ -610,7 +707,7 @@ def test_a_reflective_cover_on_a_weak_mirror_is_front_dominated_too():
 
 
 # Off the director's plane at oblique incidence a tilted director couples e and o: the extraordinary phase also enters
-# the modulated element through e-o conversion, so its anchors (the round-trip factor, the circle's centre) can wind
+# the modulated element through e-o conversion, so its anchors (the round-trip factor, the front reflection) can wind
 # between levels. Such tables claim no branch: "unresolved", every row reflect()'s per-level value bit for bit (main's
 # table), a warning only where neighbouring rows differ by more than pi.
 COUPLED = {

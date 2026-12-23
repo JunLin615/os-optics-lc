@@ -79,8 +79,8 @@ These are the conventions of the os-optics `MODULATOR` model.
   decoupled (normal incidence, or incidence in the director's plane), a Berreman `lookup_table` carries the phase
   continuously in voltage instead, whole turns from that branch where the per-level rounding is off (behind a thin
   metal front, a strongly absorbing cover or inside a high-finesse resonance; `LookupTable`, *Branch*). Where they
-  couple (off the director's plane), or the cell changes regime between voltages, it keeps the per-level branches,
-  with a `PhaseBranchWarning` where they jump.
+  couple (off the director's plane), or the cell changes regime between voltages or its regime between them cannot be
+  certified (near critical coupling), it keeps the per-level branches, with a `PhaseBranchWarning` where they jump.
 - **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
   mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`.
 - **Temperature.** A `Cell` holds at one temperature. A `Thermal` model states its coefficients about `reference_c`

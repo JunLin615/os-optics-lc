@@ -86,8 +86,8 @@ class ReflectionResult:
       over ``k0``. Each phase is rounded to its estimate on its own, so behind a thin metal front, a strongly absorbing
       cover or a high-finesse stack the phases of neighbouring voltages can be whole turns apart; where the
       extraordinary and the ordinary wave are decoupled (normal incidence, or incidence in the director's plane), a
-      Berreman :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage
-      (:class:`~os_optics_lc.LookupTable`, *Branch*).
+      Berreman :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage where it can
+      certify one (:class:`~os_optics_lc.LookupTable`, *Branch*).
     * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
     * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
     * ``stokes``: ``(S0, S1, S2, S3)`` of ``field`` in the device frame, ``S3 = 2 Im(conj(E_x) E_y)`` (``S1 > 0``:
@@ -208,7 +208,9 @@ class _Branching:
     (:func:`_e_sweep`): ``centre``, the centre of the circle it traces, and ``offset``, its phase about it,
     ``angle(R / centre)``; ``slope``, ``a1 / b0``, and ``slope_offset``, ``angle(R / slope)`` (at ``w = 1``);
     ``margin``, ``(log|a1 / a0|, log|b0 / b1|)``, positive where the zero, resp. no pole, lies in ``|w| < 1``;
-    ``estimate``: the round-trip estimates of the two phases (:func:`reflect` puts each phase on its branch).
+    ``zero``, the zero ``-a0 / a1`` itself; ``front``, ``a0 / b0`` (the element with the mirror's extraordinary
+    reflection removed, ``R(0)``), and ``front_offset``, ``angle(R / front)``; ``estimate``: the round-trip estimates of
+    the two phases (:func:`reflect` puts each phase on its branch).
     ``coupling`` (:func:`_coupling`): how far the stack is from splitting exactly into the two probe channels, ``a``
     with the mirror's extraordinary wave and ``b`` with the ordinary one, in the layers and in that mode; 0 where it
     splits (normal incidence, or the director in the plane of incidence and the probes along and across it), NaN where
@@ -220,6 +222,9 @@ class _Branching:
     slope: tuple[complex, complex] | None = None
     slope_offset: tuple[float, float] | None = None
     margin: tuple[tuple[float, float], tuple[float, float]] | None = None
+    zero: tuple[complex, complex] | None = None
+    front: tuple[complex, complex] | None = None
+    front_offset: tuple[float, float] | None = None
     estimate: tuple[float, float] | None = None
     coupling: tuple[float, float] = (math.nan, math.nan)
 
@@ -285,7 +290,7 @@ def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra
 
     y = np.linalg.solve(system, transfer @ extra_up)
     beta = complex(pec_row @ y[:2])
-    windings, centres, offsets, slopes, slope_offsets, margins = [], [], [], [], [], []
+    windings, centres, offsets, slopes, slope_offsets, margins, zeros, fronts, front_offsets = ([] for _ in range(9))
     for p in probes.T:
         alpha = complex(-p @ (solved[2:] @ p))
         gamma = complex(-p @ y[2:])
@@ -303,8 +308,12 @@ def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra
         slopes.append(slope)
         slope_offsets.append(float(np.angle(alpha / slope)) if slope != 0 and cmath.isfinite(slope) else math.nan)
         margins.append((_log_ratio(a1, a0), _log_ratio(b0, b1)))
+        zeros.append(-a0 / a1 if a1 != 0 else complex("nan"))
+        front = a0 / b0 if b0 != 0 else complex("nan")
+        fronts.append(front)
+        front_offsets.append(float(np.angle(alpha / front)) if front != 0 and cmath.isfinite(front) else math.nan)
     return _Branching(tuple(windings), tuple(centres), tuple(offsets), tuple(slopes), tuple(slope_offsets),
-                      tuple(margins), estimate, coupling)
+                      tuple(margins), tuple(zeros), tuple(fronts), tuple(front_offsets), estimate, coupling)
 
 
 def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident, *,

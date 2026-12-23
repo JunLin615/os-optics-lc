@@ -88,30 +88,42 @@
   the mirror's reflection of the extraordinary wave multiplied by `w`, an element is a Moebius map of `w`, and it turns
   about 0 iff its zero lies in `|w| < 1`. Where it does at every level (every stack that reflects through the liquid
   crystal: bare and ITO-coated cells, lossless covers on a perfect mirror, thin metal fronts) the phase is the
-  argument of the round-trip factor
-  `a1 / b0` plus an offset within `(-pi, pi)`; the table carries that argument continuously up the voltages (the
+  argument of the round-trip factor `a1 / b0` plus an offset within `(-pi, pi)`; the table carries that argument continuously up the voltages (the
   round-trip estimate's change plus a slowly varying rest) and adds each level's offset. That keeps `reflect()`'s phase
   bit for bit wherever `reflect()`'s per-level branches are continuous (a high-finesse Gires-Tournois stack, whose phase
   winds by `2 pi` inside a resonance between levels, keeps its stroke at any level count, -6.4183 rad at normal
   incidence for `(H, L)*4`, -12.2503 at 40 deg in the director's plane), and corrects the levels that `reflect()`'s rounding to the estimate alone puts a whole turn
   off: behind a 30 nm silver front levels 9 to 14 of 16, and strokes of -12.751 instead of -6.467 rad at 25 deg; inside
   the resonances of an `(H, L)*6` stack at 25 deg a stroke of -12.544 instead of -6.261 rad (both checked against a
-  continuous reference). Where it does not, the element stays on a circle that excludes 0, and the table gives it the
-  argument of the circle's centre (which does not depend on the round trip's phase) carried continuously up the
-  voltages, plus its offset about it: a 2-level table finds the branch of a fine one, and so do the sub-pixel rows
-  between levels. Between two levels the table also solves a voltage where the zero's or the pole's margin to
-  `|w| = 1` leaves room for a change of regime, and checks the regime and the decoupling there. Where e and o couple
+  continuous reference). Where it does not, the phase is the argument of the front reflection `a0 / b0` (the element
+  with the mirror's extraordinary reflection removed, which does not depend on the round trip's phase) carried
+  continuously up the voltages, plus an offset within `(-pi, pi)`: a 2-level table finds the branch of a fine one,
+  and so do the sub-pixel rows between levels. Between two levels the regime is certified, not inferred from the
+  levels: the carried phase is the continuous one unless the zero crosses the positive real axis on the wrong side of
+  `|w| = 1` in between, so a step whose zero and pole stay at least a factor `e` from `|w| = 1` at both ends (with
+  the estimate moving by at most a quarter turn) is clear, and in every other step the table follows the zero's
+  argument and solves the voltage of each of its crossings through 0, where the zero must lie on the regime's side by
+  at least `1e-6` in `log` (`LookupTable`, *Branch*: what this assumes). Every voltage solved must also be decoupled
+  and in the regime. Near critical coupling, where the zero's margin oscillates with the voltage by `1e-4` to
+  `1e-3`, a table whose levels are all in one regime but whose zero leaves the disk across a crossing in between (25
+  nm silver on a mirror of reflectance 0.85, 4 levels: a margin check at the levels alone gave a stroke of -12.78
+  rad, the continuous one is -6.50) is unresolved. Where e and o couple
   (oblique incidence off the director's plane: the extraordinary phase then also enters the Moebius coefficients
   through e-o conversion, so the round-trip factor or the centre can wind by about `2 pi` between levels and no
-  carried argument is safe) or no regime holds across a table (near critical coupling), every level keeps `reflect()`'s
-  value bit for bit, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in voltage then differ
+  carried argument is safe) or no regime holds or is certified across a table (near critical coupling), every level
+  keeps `reflect()`'s value bit for bit, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in voltage then differ
   by more than `pi`, and where the halvings of a voltage step run out. `sampling["phase_branch"]` records
   the choice (`"reflect"` for Jones tables, `"round_trip"`, `"centre"` or `"unresolved"`). The orthogonal phase, Jones
   tables, every coupled table and every default payload are unchanged. Adapter users who pass `method="berreman"` with
   an oblique incidence may now see a `PhaseBranchWarning` from `to_phase_response` or `to_modulator_model` on a coupled
   table whose rows jump, and get the levels of a decoupled one on the continuous branch where they were whole turns off
   before. Coupled tables keep the per-level branches, which can still be whole turns off (a bare ECB cell at 30 deg,
-  75 deg off the director's plane, 4 levels: stroke -10.886 instead of -4.603 rad, warned).
+  75 deg off the director's plane, 4 levels: stroke -10.886 instead of -4.603 rad, warned). **Direct `reflect()`
+  users:** the cover-phase estimate's change to `Re q` moves `reflect()`'s own phases (`phase_rad`,
+  `orthogonal_phase_rad`, and so `retardance_rad`) by whole turns for absorbing covers at oblique incidence, wherever
+  `Re q` differs from the old `sqrt(n^2 - xi^2)` by enough to change the rounding: a phase compared with an earlier
+  release modulo `2 pi` is unchanged; one compared as a number can differ by `2 pi` or more. Lossless covers, and every
+  cover at normal incidence, round as before.
 - **Fidelity and fit follow-ups (#50).** `phase_only_fidelity` refuses an `engine_table` that records no cell
   (`sampling["cell"]`, which `lookup_table` records): its alignment azimuth and mirror reflectance, which set the
   engine model's axes and normalization, could not be checked. `fit_stroke` rejects a trial step that makes
