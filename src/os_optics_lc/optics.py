@@ -83,8 +83,9 @@ class ReflectionResult:
       the round-trip optical path, so it is the full round-trip phase, e.g. ``2 k0 n_e d`` for an undeformed ECB
       cell); ``orthogonal_phase_rad``: the same for ``R_bb``; ``retardance_rad = phase_rad - orthogonal_phase_rad``.
       The estimate adds ``2 k0 t Re q`` for each cover layer, ``q = sqrt((n + i k)^2 - xi^2)`` its normal wavenumber
-      over ``k0``. Where the front reflection dominates (behind a strongly absorbing cover) the phase does not follow
-      the estimate: a :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage there
+      over ``k0``. Each phase is rounded to its estimate on its own, so behind a thin metal front, a strongly absorbing
+      cover or a high-finesse stack the phases of neighbouring voltages can be whole turns apart; a Berreman
+      :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage
       (:class:`~os_optics_lc.LookupTable`, *Branch*).
     * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
     * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
@@ -202,26 +203,41 @@ class _Branching:
     ``winding``: per element, how many times it turns about 0 while the extraordinary round trip alone turns once (an
     extra phase factor ``w = exp(i t)`` on the extraordinary wave reflected by the mirror, ``t`` from 0 to ``2 pi``);
     ``None`` where that is not computed (the Jones round trip, whose phases are their estimates, or a mirror sublayer
-    whose two modes are degenerate). ``centre``: the centre of the circle the element traces meanwhile; ``offset``: the
-    element's phase about it, ``angle(R / centre)``."""
+    whose two modes are degenerate). With the element the Moebius map ``R(w) = (a0 + a1 w) / (b0 + b1 w)``
+    (:func:`_e_sweep`): ``centre``, the centre of the circle it traces, and ``offset``, its phase about it,
+    ``angle(R / centre)``; ``slope``, ``a1 / b0``, and ``slope_offset``, ``angle(R / slope)`` (at ``w = 1``);
+    ``margin``, ``(log|a1 / a0|, log|b0 / b1|)``, positive where the zero, resp. no pole, lies in ``|w| < 1``;
+    ``estimate``: the round-trip estimates of the two phases (:func:`reflect` puts each phase on its branch)."""
 
     winding: tuple[int, int] | None = None
     centre: tuple[complex, complex] | None = None
     offset: tuple[float, float] | None = None
+    slope: tuple[complex, complex] | None = None
+    slope_offset: tuple[float, float] | None = None
+    margin: tuple[tuple[float, float], tuple[float, float]] | None = None
+    estimate: tuple[float, float] | None = None
+
+
+def _log_ratio(x: complex, y: complex) -> float:
+    """``log(|x| / |y|)``, infinite where one of them is 0."""
+
+    if x == 0 or y == 0:
+        return math.inf if y == 0 and x != 0 else -math.inf if x == 0 and y != 0 else 0.0
+    return math.log(abs(x)) - math.log(abs(y))
 
 
 def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra_up: np.ndarray, pec_row: np.ndarray,
-             probes: np.ndarray) -> tuple[tuple[int, int], tuple[complex, complex], tuple[float, float]]:
-    """Winding number, circle centre and offset (:class:`_Branching`) of the two elements ``R_jj = -p_j^T X[2:] p_j``
-    (``X = system^-1 down`` = ``solved``, ``p_j`` the columns of ``probes``) under the rank-one change ``system(w) =
-    system + (w - 1) u v^T`` that multiplies the mirror's extraordinary reflection by ``w`` (``u = transfer @
-    extra_up``, ``v`` = ``pec_row`` on the first two entries). By Sherman-Morrison each element is the Moebius map
-    ``(a0 + a1 w) / (b0 + b1 w)``: its winding about 0 over ``|w| = 1`` is its zeros minus its poles in ``|w| < 1``,
-    and it traces the circle of centre ``(a0 conj(b0) - a1 conj(b1)) / (|b0|^2 - |b1|^2)``."""
+             probes: np.ndarray, estimate: tuple[float, float]) -> _Branching:
+    """The :class:`_Branching` of the two elements ``R_jj = -p_j^T X[2:] p_j`` (``X = system^-1 down`` = ``solved``,
+    ``p_j`` the columns of ``probes``) under the rank-one change ``system(w) = system + (w - 1) u v^T`` that multiplies
+    the mirror's extraordinary reflection by ``w`` (``u = transfer @ extra_up``, ``v`` = ``pec_row`` on the first two
+    entries). By Sherman-Morrison each element is the Moebius map ``(a0 + a1 w) / (b0 + b1 w)``: its winding about 0
+    over ``|w| = 1`` is its zeros minus its poles in ``|w| < 1``, and it traces the circle of centre
+    ``(a0 conj(b0) - a1 conj(b1)) / (|b0|^2 - |b1|^2)``."""
 
     y = np.linalg.solve(system, transfer @ extra_up)
     beta = complex(pec_row @ y[:2])
-    windings, centres, offsets = [], [], []
+    windings, centres, offsets, slopes, slope_offsets, margins = [], [], [], [], [], []
     for p in probes.T:
         alpha = complex(-p @ (solved[2:] @ p))
         gamma = complex(-p @ y[2:])
@@ -235,7 +251,12 @@ def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra
         centre = (a0 * b0.conjugate() - a1 * b1.conjugate()) / radius2 if radius2 != 0 else complex("nan")
         centres.append(centre)
         offsets.append(float(np.angle(alpha / centre)) if centre != 0 and cmath.isfinite(centre) else math.nan)
-    return (windings[0], windings[1]), (centres[0], centres[1]), (offsets[0], offsets[1])
+        slope = a1 / b0 if b0 != 0 else complex("nan")
+        slopes.append(slope)
+        slope_offsets.append(float(np.angle(alpha / slope)) if slope != 0 and cmath.isfinite(slope) else math.nan)
+        margins.append((_log_ratio(a1, a0), _log_ratio(b0, b1)))
+    return _Branching(tuple(windings), tuple(centres), tuple(offsets), tuple(slopes), tuple(slope_offsets),
+                      tuple(margins), estimate)
 
 
 def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident, *,
@@ -293,9 +314,9 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
     if abs(q_up[e_col] - q_up[1 - e_col]) <= 1e-9 * q_o:  # degenerate: no extraordinary wave to tell
         return matrix, a_est, b_est, cos_inc, rot, _Branching()
     axis = _rotation(math.radians(cell.alignment_azimuth_deg))
-    winding, centre, offset = _e_sweep(system, np.linalg.solve(system, down), transfer,
-                                       math.sqrt(cell.mirror_reflectance) * v_up[:, e_col], pec[e_col], rot.T @ axis)
-    return matrix, a_est, b_est, cos_inc, rot, _Branching(winding, centre, offset)
+    return matrix, a_est, b_est, cos_inc, rot, _e_sweep(system, np.linalg.solve(system, down), transfer,
+                                                        math.sqrt(cell.mirror_reflectance) * v_up[:, e_col],
+                                                        pec[e_col], rot.T @ axis, (a_est, b_est))
 
 
 def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident):

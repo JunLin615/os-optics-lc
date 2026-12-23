@@ -253,7 +253,7 @@ def test_a_weakly_absorbing_table_keeps_every_level_on_its_own_branch():
             assert table.phase_rad[row] == single.phase_rad
             assert table.orthogonal_phase_rad[row] == single.orthogonal_phase_rad
             assert table.retardance_rad[row] == single.retardance_rad
-        assert table.sampling["phase_branch"]["modulated"] == "reflect"
+        assert table.sampling["phase_branch"]["modulated"] == ("reflect" if method == "jones" else "round_trip")
 
 
 def test_subpixel_rows_between_levels_share_the_table_branch():
@@ -311,19 +311,21 @@ def test_a_coarse_table_halves_its_voltage_steps_to_the_branch_of_a_fine_one(pol
 
 # A lossless high-finesse Gires-Tournois stack: the reflection turns with the liquid-crystal round trip, but inside a
 # resonance much narrower than the level spacing, so its departure from the round-trip estimate winds by 2 pi between
-# levels. Such a table keeps reflect()'s per-level branch: the stroke is reflect()'s and does not depend on the levels.
+# levels. The table carries the round-trip factor a1 / b0, which has no resonance, and takes the resonance from each
+# level's own bounded offset: the stroke does not depend on the levels, and is reflect()'s where reflect()'s per-level
+# branches are right.
 GT_CELL = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=20.0,
                cover_layers=(Layer(2.35, 0.633 / 4 / 2.35), Layer(1.46, 0.633 / 4 / 1.46)) * 4, incident_index=1.0)
 
 
-@pytest.mark.parametrize("polar", [0.0, 25.0, 40.0])
-def test_a_gires_tournois_table_keeps_reflects_branch_at_every_level_count(polar, recwarn):
+@pytest.mark.parametrize("polar, stroke", [(0.0, -6.4183), (25.0, -12.4651), (40.0, -12.3356)])
+def test_a_gires_tournois_table_has_one_stroke_at_every_level_count(polar, stroke, recwarn):
     incident = Incident((1, 0), polar_deg=polar)
     strokes = set()
     for levels in (8, 32, 128):
         table = lookup_table(GT_CELL, DriveMap.linear(levels, 0.0, 5.0), WAVELENGTH, method="berreman",
                              incident=incident)
-        assert table.sampling["phase_branch"]["modulated"] == "reflect"
+        assert table.sampling["phase_branch"]["modulated"] == "round_trip"
         for row in (0, levels // 3, levels - 1):
             single = reflect(GT_CELL, WAVELENGTH, director=table.directors[row], method="berreman", incident=incident)
             assert table.phase_rad[row] == single.phase_rad
@@ -331,9 +333,134 @@ def test_a_gires_tournois_table_keeps_reflects_branch_at_every_level_count(polar
         assert np.min(table.power_ratio) > 1 - 1e-9
         strokes.add(round(table.stroke_rad, 9))
     assert len(strokes) == 1
-    if polar == 0.0:
-        assert strokes.pop() == pytest.approx(-6.4183, abs=1e-3)  # not -0.135 (a wrong branch inside a resonance)
+    assert strokes.pop() == pytest.approx(stroke, abs=1e-4)  # at 0 deg not -0.135 (a wrong branch in a resonance)
     assert not [w for w in recwarn if issubclass(w.category, PhaseBranchWarning)]
+
+
+def _continuous_phase(cell, incident, voltages, est_step, step=0.5, depth=30):
+    """The modulated phase of ``cell`` at increasing ``voltages`` as one continuous function of voltage, independent of
+    the table's branch rule: ``R_aa`` followed from reflect()'s phase at the first voltage, with voltages solved in
+    between until it moves by at most ``step`` rad from one to the next and the round-trip estimate by at most
+    ``est_step`` (finer than a resonance's width, which ``R_aa`` could otherwise cross unseen between two voltages)."""
+
+    from os_optics_lc.optics import _reflect
+
+    a = math.radians(cell.alignment_azimuth_deg)
+    axis = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+
+    def at(voltage, seed):
+        director = solve_director(cell, voltage, initial=seed)
+        result, branching = _reflect(cell, WAVELENGTH, director=director, method="berreman", incident=incident)
+        return voltage, director, (axis.T @ result.jones_matrix @ axis)[0, 0], branching.estimate[0], result.phase_rad
+
+    def follow(lo, hi, level=0):
+        change = float(np.angle(hi[2] / lo[2]))
+        if abs(change) <= step and abs(hi[3] - lo[3]) <= est_step:
+            return change
+        assert level < depth, "the phase does not settle: a zero of R_aa on the path"
+        mid = at(0.5 * (lo[0] + hi[0]), lo[1])
+        return follow(lo, mid, level + 1) + follow(mid, hi, level + 1)
+
+    points = [at(float(voltages[0]), None)]
+    out = [points[0][4]]
+    for voltage in voltages[1:]:
+        points.append(at(float(voltage), points[-1][1]))
+        out.append(out[-1] + follow(points[-2], points[-1]))
+    return np.array(out)
+
+
+def test_a_gires_tournois_table_puts_levels_inside_a_resonance_on_the_continuous_branch():
+    # At 40 deg reflect()'s rounding puts two levels of a 32-level table a turn below the continuous phase (they fall
+    # where the departure from the estimate crosses pi); the table, carrying the round-trip factor, does not.
+    incident = Incident((1, 0), polar_deg=40.0)
+    table = lookup_table(GT_CELL, DriveMap.linear(32, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    np.testing.assert_allclose(table.phase_rad, _continuous_phase(GT_CELL, incident, table.voltages_v, 0.005),
+                               rtol=0, atol=1e-9)
+    single = np.array([reflect(GT_CELL, WAVELENGTH, director=d, method="berreman", incident=incident).phase_rad
+                       for d in table.directors])
+    turns = np.round((table.phase_rad - single) / (2 * math.pi))
+    assert np.flatnonzero(turns).tolist() == [7, 18] and set(turns[[7, 18]]) == {1.0}
+    np.testing.assert_array_equal(table.phase_rad[turns == 0], single[turns == 0])
+
+
+# Covers that reflect through the liquid crystal but whose phase is far from the round-trip estimate: a thin metal
+# front (the estimate takes 2 k0 t Re q, the film's own phase is not small), alone, on glass, and an (H, L)*6
+# Gires-Tournois stack at 25 deg. reflect()'s per-level rounding to the estimate puts some levels a whole turn off; the
+# table, carrying the round-trip factor, matches a continuous reference at every level count.
+SILVER = Layer(0.13, 0.03, "silver", extinction=3.9)
+REFLECTING_THROUGH = {
+    "silver": dataclasses.replace(ABSORBED, cover_layers=(SILVER,)),
+    "silver-on-glass": dataclasses.replace(ABSORBED, cover_layers=(GLASS, SILVER)),
+    "thin-metal": dataclasses.replace(ABSORBED, alignment_azimuth_deg=30.0,
+                                      cover_layers=(Layer(0.05, 0.02, "metal", extinction=4.0),)),
+    "gt-6": dataclasses.replace(GT_CELL, alignment_azimuth_deg=0.0, cover_layers=GT_CELL.cover_layers[:2] * 6),
+}
+
+
+@pytest.mark.parametrize("name, polar, est_step", [
+    ("silver", 0.0, 0.2), ("silver", 25.0, 0.2), ("silver", 40.0, 0.2), ("silver-on-glass", 0.0, 0.2),
+    ("silver-on-glass", 40.0, 0.2), ("thin-metal", 0.0, 0.2), ("thin-metal", 40.0, 0.2), ("gt-6", 25.0, 0.01),
+])
+def test_a_table_through_the_liquid_crystal_matches_a_continuous_reference(name, polar, est_step, recwarn):
+    cell = REFLECTING_THROUGH[name]
+    incident = Incident((1, 0), polar_deg=polar)
+    fine = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    reference = _continuous_phase(cell, incident, fine.voltages_v, est_step)
+    assert fine.sampling["phase_branch"] == {"modulated": "round_trip", "orthogonal": "reflect",
+                                             "halvings_exhausted": False}
+    np.testing.assert_allclose(fine.phase_rad, reference, rtol=0, atol=1e-9)
+    single = np.array([reflect(cell, WAVELENGTH, director=d, method="berreman", incident=incident).phase_rad
+                       for d in fine.directors])
+    turns = np.round((fine.phase_rad - single) / (2 * math.pi))
+    np.testing.assert_allclose(fine.phase_rad - single, 2 * math.pi * turns, rtol=0, atol=1e-9)
+    assert turns.any()  # reflect()'s per-level branches are off somewhere
+    np.testing.assert_array_equal(fine.phase_rad[turns == 0], single[turns == 0])  # and kept bit for bit elsewhere
+    for levels, every in ((2, 15), (4, 5), (6, 3)):
+        coarse = lookup_table(cell, DriveMap.linear(levels, 0.0, 5.0), WAVELENGTH, method="berreman",
+                              incident=incident)
+        np.testing.assert_allclose(coarse.phase_rad, fine.phase_rad[::every], rtol=0, atol=1e-9)
+    assert not [w for w in recwarn if issubclass(w.category, PhaseBranchWarning)]
+
+
+def test_subpixel_rows_between_levels_follow_the_round_trip_behind_silver():
+    from os_optics_lc import subpixel_field
+
+    cell = REFLECTING_THROUGH["silver"]
+    incident = Incident((1, 0), polar_deg=25.0)
+    field = subpixel_field(cell, DriveMap.linear(8, 0.0, 5.0), np.array([[0, 7, 3, 5]]), WAVELENGTH,
+                           pitch_mm=(0.008, 0.008), oversampling=(8, 1), fringing_um=1.5, incident=incident,
+                           method="berreman")
+    table = field.table
+    assert len(table.levels) > 8 and table.sampling["phase_branch"]["modulated"] == "round_trip"
+    order = np.argsort(table.voltages_v, kind="stable")
+    reference = _continuous_phase(cell, incident, table.voltages_v[order], 0.2)
+    np.testing.assert_allclose(table.phase_rad[order], reference, rtol=0, atol=1e-9)
+
+
+def test_a_table_near_critical_coupling_finds_the_change_of_regime_between_levels():
+    # A thin metal front at 25 deg off the director's plane: every level turns with the round trip, but the zero of
+    # the modulated element's Moebius map nears |w| = 1 near 2 V and leaves it between levels; the zero's margin makes
+    # the table solve voltages there, and it finds the change (reflect()'s branches, which jump, and a warning).
+    cell = REFLECTING_THROUGH["thin-metal"]
+    incident = Incident((1, 0), polar_deg=25.0)
+    with pytest.warns(PhaseBranchWarning, match="modulated element's phase branch is not resolved"):
+        table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    assert table.sampling["phase_branch"]["modulated"] == "unresolved"
+    for row, director in enumerate(table.directors):
+        assert table.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman",
+                                               incident=incident).phase_rad
+
+
+def test_reflects_rounding_is_off_by_whole_turns_behind_silver():
+    # the case the table corrects (16 levels at normal incidence: levels 9 to 14 a turn above the continuous phase)
+    cell = REFLECTING_THROUGH["silver"]
+    table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman")
+    single = np.array([reflect(cell, WAVELENGTH, director=d, method="berreman").phase_rad for d in table.directors])
+    assert np.round((single - table.phase_rad) / (2 * math.pi)).astype(int).tolist() == [0] * 9 + [1] * 6 + [0]
+    assert table.stroke_rad == pytest.approx(-12.481, abs=1e-3)
+    oblique = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman",
+                           incident=Incident((1, 0), polar_deg=25.0))
+    assert oblique.stroke_rad == pytest.approx(-6.467, abs=1e-3)  # reflect()'s branches: -12.751
 
 
 def _mirror_sweep(cell, director, incident, ws):

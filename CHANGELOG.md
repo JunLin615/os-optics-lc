@@ -75,18 +75,28 @@
   estimate's branch jumped by `2 pi` between neighbouring voltages (6.2 rad steps at 40 deg for `k = 0.5`, `t = 0.3 um`;
   at every angle for `k = 1`). Each level now tells which case it is in exactly: with the mirror's reflection of the
   extraordinary wave multiplied by `w`, an element is a Moebius map of `w`, and it turns about 0 iff its zero lies in
-  `|w| < 1`. Where it does (every stack that reflects through the liquid crystal, lossless covers on a perfect mirror
-  and ITO films among them) `lookup_table` keeps `reflect()`'s phase bit for bit and solves nothing more, so a
-  high-finesse Gires-Tournois stack, whose phase winds by `2 pi` inside a resonance between levels, keeps `reflect()`'s
-  stroke at any level count. Where it does not, the element stays on a circle that excludes 0, and the table gives it
-  the argument of the circle's centre (which does not depend on the round trip's phase) carried continuously up the
+  `|w| < 1`. Where it does at every level (every stack that reflects through the liquid crystal: bare and ITO-coated
+  cells, lossless covers on a perfect mirror, thin metal fronts) the phase is the argument of the round-trip factor
+  `a1 / b0` plus an offset within `(-pi, pi)`; the table carries that argument continuously up the voltages (the
+  round-trip estimate's change plus a slowly varying rest) and adds each level's offset. That keeps `reflect()`'s phase
+  bit for bit wherever `reflect()`'s per-level branches are continuous (a high-finesse Gires-Tournois stack, whose phase
+  winds by `2 pi` inside a resonance between levels, keeps its stroke at any level count, -6.4183 rad at normal
+  incidence for `(H, L)*4`), and corrects the levels that `reflect()`'s rounding to the estimate alone puts a whole turn
+  off: behind a 30 nm silver front levels 9 to 14 of 16, and strokes of -12.751 instead of -6.467 rad at 25 deg; inside
+  the resonances of an `(H, L)*6` stack at 25 deg a stroke of -12.544 instead of -6.261 rad (both checked against a
+  continuous reference). Where it does not, the element stays on a circle that excludes 0, and the table gives it the
+  argument of the circle's centre (which does not depend on the round trip's phase) carried continuously up the
   voltages, plus its offset about it: a 2-level table finds the branch of a fine one, and so do the sub-pixel rows
   between levels (the same holds where, at oblique incidence off the director's plane, the ordinary path dominates the
-  modulated element at every level). Where neither holds across a table (near critical coupling, or where strong
-  polarization conversion hands the element from one path to the other) `reflect()`'s branches are kept, unverified; a
-  new `PhaseBranchWarning` says so where two rows neighbouring in voltage then differ by more than `pi`, and where the
-  halvings of a voltage step run out. `sampling["phase_branch"]` records the choice. The orthogonal phase, Jones tables
-  and every default payload are unchanged.
+  modulated element at every level). Between two levels the table also solves a voltage where the zero's or the pole's
+  margin to `|w| = 1` leaves room for a change of regime, and checks it. Where no regime holds across a table (near
+  critical coupling, or where strong polarization conversion hands the element from one path to the other)
+  `reflect()`'s branches are kept, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in voltage
+  then differ by more than `pi`, and where the halvings of a voltage step run out. `sampling["phase_branch"]` records
+  the choice (`"reflect"` for Jones tables, `"round_trip"`, `"centre"` or `"unresolved"`). The orthogonal phase, Jones
+  tables and every default payload are unchanged. Adapter users who pass `method="berreman"` with an oblique incidence
+  may now see a `PhaseBranchWarning` from `to_phase_response` or `to_modulator_model` on a strongly coupled table, and
+  get its levels on the continuous branch where they were whole turns off before.
 - **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
   `temperature_sensitivity`) refuses a `thermal` that is not a `Thermal` with a `ValueError` instead of an
   `AttributeError`. `Material.indices` refuses `n_e <= n_o` at the wavelength asked for: a linear thermal model that

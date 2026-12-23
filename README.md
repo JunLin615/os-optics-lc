@@ -74,9 +74,10 @@ These are the conventions of the os-optics `MODULATOR` model.
   incidence this is the tangential projection, equal to the transverse Jones vector to second order in the angle.
 - **Axes.** The modulated axis `a` is the alignment direction. The orthogonal axis `b` is `a` turned +90 deg.
   `phase_rad` is the full round-trip phase of `R_aa`, unwrapped onto the WKB branch: an undeformed ECB cell gives
-  `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`. A `lookup_table` keeps that branch level by level, except
-  where the front reflection dominates `R_aa` (behind a strongly absorbing cover), where it carries the phase
-  continuously in voltage instead (`LookupTable`, *Branch*; a `PhaseBranchWarning` where neither applies and the kept branches jump).
+  `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`. A Berreman `lookup_table` carries the phase continuously
+  in voltage instead, whole turns from that branch where the per-level rounding is off (behind a thin metal front, a
+  strongly absorbing cover or inside a high-finesse resonance; `LookupTable`, *Branch*; a `PhaseBranchWarning` where
+  the cell changes regime between voltages and the kept per-level branches jump).
 - **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
   mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`.
 - **Temperature.** A `Cell` holds at one temperature. A `Thermal` model states its coefficients about `reference_c`

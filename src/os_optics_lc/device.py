@@ -35,42 +35,61 @@ class LookupTable:
     convergence metadata, and ``sampling["cell"]`` the :class:`Cell` the table was computed for.
 
     Branch. :func:`~os_optics_lc.reflect` puts each phase on the branch of its round-trip estimate (the WKB phase
-    through the liquid crystal plus the cover layers'). That is the right branch for an element that turns once about 0
-    while the extraordinary round trip turns once, as the modulated element of a stack that reflects through the liquid
-    crystal does: the table then keeps every level's :func:`~os_optics_lc.reflect` phase bit for bit and solves nothing
-    more, however narrow the stack's resonances (a high-finesse Gires-Tournois stack, whose phase winds by ``2 pi``
-    inside a resonance between two levels, keeps :func:`~os_optics_lc.reflect`'s stroke at any level count).
+    through the liquid crystal plus the cover layers'), level by level. A Berreman table puts its modulated phases on
+    one branch continuous in voltage instead: the lowest voltage keeps :func:`~os_optics_lc.reflect`'s value, and every
+    level differs from its :func:`~os_optics_lc.reflect` value by whole turns, by none (bit for bit) wherever those are
+    continuous already.
 
-    The test, per level: with the mirror's reflection of the extraordinary wave multiplied by ``w``, an element is a
-    Moebius map of ``w`` (exactly: the change is of rank one), and it turns about 0 over ``|w| = 1`` as many times as it
-    has zeros in ``|w| < 1`` (no poles there: the stack is passive). In a scalar stack (cover reflection ``r`` from
-    above, ``r'`` from below, transmissions ``t``, ``t'``, round-trip reflection ``z`` at the foot of the cover) that is
-    one zero when ``|z| |t t' - r r'| > |r|``: the attenuated round trip outweighs the front reflection. A lossless
-    cover has ``|t t' - r r'| = 1``, so on a perfect mirror (``|z| = 1 > |r|``) the modulated element always turns where
-    it is an eigenpolarization (normal incidence, or a plane of incidence along or across the director).
+    The test, per level: with the mirror's reflection of the extraordinary wave multiplied by ``w``, an element is the
+    Moebius map ``R(w) = (a0 + a1 w) / (b0 + b1 w)`` (exactly: the change is of rank one), with no pole in ``|w| < 1``
+    (the stack is passive), so it turns about 0 over ``|w| = 1`` as many times as it has zeros there. In a scalar
+    stack (cover reflection ``r`` from above, ``r'`` from below, transmissions ``t``, ``t'``, round-trip reflection
+    ``z`` at the foot of the cover) ``R = (r + (t t' - r r') z w) / (1 - r' z w)``: one zero when
+    ``|z| |t t' - r r'| > |r|``, the attenuated round trip outweighing the front reflection. A lossless cover has
+    ``|t t' - r r'| = 1``, so on a perfect mirror (``|z| = 1 > |r|``) the modulated element always turns where it is an
+    eigenpolarization (normal incidence, or a plane of incidence along or across the director).
 
-    Where the modulated element has no zero inside, it stays on a circle that excludes 0 whatever the round trip: the
-    front reflection outweighs the attenuated round trip (behind a strongly absorbing cover, or a strong front
-    reflection on a weak mirror), or, at oblique incidence off the director's plane, the ordinary path dominates the
-    element. Its phase then does not follow the estimate, and behind a strong absorber per-level branches jump by
-    ``2 pi`` between neighbouring voltages. The table gives it the argument of that circle's centre plus its offset
-    about it (less than ``pi / 2`` by the geometry of the circle), the centre's argument carried continuously up the
-    voltages from the lowest one (which keeps :func:`~os_optics_lc.reflect`'s value), solving voltages in between where
-    two neighbours' differ by more than ``BRANCH_STEP_RAD`` (at most ``BRANCH_MAX_HALVINGS`` halvings of a step;
-    running out is warned). The circle does not depend on the extraordinary round trip's phase, nor the ordinary round
-    trip on the voltage, so no Fabry-Perot resonance can wind the centre between levels (at normal incidence on a
-    lossless liquid crystal it does not move with the voltage at all), and tables of the same cell agree level by level
-    when they share their lowest voltage. The table's phases differ from :func:`~os_optics_lc.reflect`'s by whole turns
-    there (by none where those are continuous already).
+    Where the modulated element turns once at every level (``"round_trip"``), its zero ``z0`` lies in ``|w| < 1`` and
+    ``|b1| < |b0|``, so ``R(1) = (a1 / b0) (1 - z0) / (1 + b1 / b0)`` and each of the two last factors has a positive
+    real part: the phase is the argument of the round-trip factor ``a1 / b0`` (in the scalar stack ``(t t' - r r') z``)
+    plus an offset within ``(-pi, pi)``, ``angle(R / (a1 / b0))``, which is continuous in voltage while the regime
+    holds. The round-trip factor carries the liquid crystal's round trip but none of the stack's resonances (those are
+    in ``z0`` and ``b1 / b0``: a high-finesse Gires-Tournois stack, whose phase winds by ``2 pi`` inside a resonance
+    between two levels, gets that winding from each level's own offset). The table carries the factor's argument up the
+    voltages, each step the change of the round-trip estimate plus the wrapped rest (what the estimate leaves out: the
+    covers' own phase and that of the interfaces, which vary slowly with voltage), solving voltages in between where
+    that rest exceeds ``BRANCH_STEP_RAD`` (at most ``BRANCH_MAX_HALVINGS`` halvings of a step; running out is warned).
+    :func:`~os_optics_lc.reflect` rounds the phase to the estimate alone, which can sit far from the factor's argument
+    (behind a thin metal front, whose own phase is not the estimate's ``2 k0 t Re q``): its offset about the estimate
+    then crosses ``pi`` at some levels and puts them a whole turn off, which the table corrects.
+
+    Where the modulated element has no zero inside at every level (``"centre"``), it stays on a circle that excludes 0
+    whatever the round trip: the front reflection outweighs the attenuated round trip (behind a strongly absorbing
+    cover, or a strong front reflection on a weak mirror), or, at oblique incidence off the director's plane, the
+    ordinary path dominates the element. Its phase then does not follow the estimate, and behind a strong absorber
+    per-level branches jump by ``2 pi`` between neighbouring voltages. The table gives it the argument of that circle's
+    centre plus its offset about it (less than ``pi / 2`` by the geometry of the circle), the centre's argument carried
+    continuously up the voltages in the same way with no prediction (the circle does not depend on the extraordinary
+    round trip's phase, nor the ordinary round trip on the voltage, so no Fabry-Perot resonance can wind the centre
+    between levels; at normal incidence on a lossless liquid crystal it does not move with the voltage at all).
+
+    Both regimes are exact up to the sampling of the carried argument: a level can be a whole turn off only if that
+    argument's rest moves by nearly a whole turn (at least ``2 pi - BRANCH_STEP_RAD``) between two voltages the table
+    takes as neighbours. The table also solves a voltage between two neighbours where the zero's or the pole's margin
+    (``log`` of its distance ratio to ``|w| = 1``, positive within the regime) is no larger than its change between
+    them, so the regime could change in between, and checks the regime there (within the halvings); finding another
+    regime there leaves the element unresolved. Tables of the same cell agree level by level when they share their
+    lowest voltage.
 
     The orthogonal element, which does not turn with the extraordinary round trip, keeps
-    :func:`~os_optics_lc.reflect`'s branch, as does every Jones table. Where the test gives no branch continuous in
-    voltage, an element keeps :func:`~os_optics_lc.reflect`'s per-level branches, unverified (``"unresolved"``): the
-    modulated element turns at some voltages and not at others (near critical coupling, or where strong polarization
-    conversion at oblique incidence hands it between the extraordinary and the ordinary path), or the orthogonal element
-    turns at some. Those branches are often continuous still; a :class:`PhaseBranchWarning` is issued where two rows
-    neighbouring in voltage then differ by more than ``pi``. ``sampling["phase_branch"]`` records the choice per element
-    (``"reflect"``, ``"centre"`` or ``"unresolved"``) and whether the halvings ran out."""
+    :func:`~os_optics_lc.reflect`'s branch, as does every Jones table (``"reflect"``, as for a Berreman table whose
+    mirror sublayer has degenerate modes at every level). Where the test gives no regime for the whole table, an element
+    keeps :func:`~os_optics_lc.reflect`'s per-level branches, unverified (``"unresolved"``): the modulated element turns
+    at some voltages and not at others (near critical coupling, or where strong polarization conversion at oblique
+    incidence hands it between the extraordinary and the ordinary path), or the orthogonal element turns at some. Those
+    branches are often continuous still; a :class:`PhaseBranchWarning` is issued where two rows neighbouring in voltage
+    then differ by more than ``pi``. ``sampling["phase_branch"]`` records the choice per element (``"reflect"``,
+    ``"round_trip"``, ``"centre"`` or ``"unresolved"``) and whether the halvings ran out."""
 
     wavelength_nm: float
     levels: np.ndarray
@@ -118,15 +137,20 @@ class PhaseBranchWarning(UserWarning):
     ``BRANCH_MAX_HALVINGS`` (:class:`LookupTable`, *Branch*)."""
 
 
-#: Where the modulated element does not turn with the round trip (:class:`LookupTable`, *Branch*): the largest change
-#: (rad) of the argument of its circle centre between two voltages that a table takes as continuous without solving a
-#: voltage between them, and the most halvings of a voltage step it makes to get there.
+#: The largest change (rad) of the argument a table carries continuously in voltage (:class:`LookupTable`, *Branch*:
+#: the modulated element's round-trip factor beyond what its round-trip estimate predicts, or its circle centre) that it
+#: takes between two voltages without solving a voltage between them, and the most halvings of a voltage step it makes
+#: to get there.
 BRANCH_STEP_RAD = math.pi / 4
 BRANCH_MAX_HALVINGS = 8
 
-#: The windings (:class:`~os_optics_lc.optics._Branching`) that the branches of reflect()'s estimates assume: ``R_aa``
-#: turns once with the extraordinary round trip, ``R_bb`` not at all.
-_FOLLOWS_ESTIMATE = (1, 0)
+#: The winding (:class:`~os_optics_lc.optics._Branching`) that the branch of reflect()'s orthogonal estimate assumes:
+#: ``R_bb`` does not turn with the extraordinary round trip.
+_ORTHOGONAL_WINDING = 0
+
+#: The modulated element's regimes (:class:`LookupTable`, *Branch*) by its winding: what is carried in voltage.
+_ROUND_TRIP, _CENTRE = "round_trip", "centre"
+_REGIME_WINDING = {_ROUND_TRIP: 1, _CENTRE: 0}
 
 
 def _wrap(x: float) -> float:
@@ -134,41 +158,70 @@ def _wrap(x: float) -> float:
 
 
 class _Unresolved(Exception):
-    """A voltage solved between two of a table's turns with the extraordinary round trip where they do not."""
+    """A voltage solved between two of a table's points in another regime than theirs."""
+
+
+_NAN = complex("nan")
 
 
 @dataclass(frozen=True)
 class _Point:
-    """One voltage of a table: its director, :func:`reflect`'s modulated phase, the two elements' windings, the
-    modulated element's circle centre and its offset about it (:class:`~os_optics_lc.optics._Branching`), and
-    ``track``, the centre's argument carried continuously in voltage (tables on the centre's branch, once on it)."""
+    """One voltage of a table: its director, :func:`reflect`'s modulated phase and round-trip estimate, the two
+    elements' windings, and the modulated element's circle centre, round-trip factor ``a1 / b0``, its phase about each
+    and its zero and pole margins (:class:`~os_optics_lc.optics._Branching`); ``track``, the argument carried
+    continuously in voltage (the regime's ``anchor``), once on the table's branch."""
 
     voltage: float
     director: DirectorProfile
     phase: float
     winding: tuple[int | None, int | None]
-    centre: complex
-    offset: float
+    centre: complex = _NAN
+    offset: float = math.nan
+    slope: complex = _NAN
+    slope_offset: float = math.nan
+    estimate: float = math.nan
+    margin: tuple[float, float] = (math.nan, math.nan)
     track: float = math.nan
 
     @classmethod
     def of(cls, voltage: float, director: DirectorProfile, reflected) -> _Point:
         result, branching = reflected
         if branching.winding is None:
-            return cls(float(voltage), director, result.phase_rad, (None, None), complex("nan"), math.nan)
+            return cls(float(voltage), director, result.phase_rad, (None, None))
         return cls(float(voltage), director, result.phase_rad, branching.winding, branching.centre[0],
-                   branching.offset[0])
+                   branching.offset[0], branching.slope[0], branching.slope_offset[0], branching.estimate[0],
+                   branching.margin[0])
 
     def tracked(self, track: float) -> _Point:
         return dataclasses.replace(self, track=track)
 
+    def anchor(self, regime: str) -> complex:
+        return self.slope if regime == _ROUND_TRIP else self.centre
+
+    def about(self, regime: str) -> float:
+        """The phase about the regime's anchor: ``angle(R / anchor)``."""
+
+        return self.slope_offset if regime == _ROUND_TRIP else self.offset
+
+    def holds(self, regime: str) -> bool:
+        """Whether the point is in ``regime``: its modulated winding, and an anchor to carry."""
+
+        values = (self.slope_offset, self.estimate) if regime == _ROUND_TRIP else (self.offset,)
+        return self.winding[0] == _REGIME_WINDING[regime] and all(math.isfinite(v) for v in values)
+
+    def spare(self, regime: str) -> float:
+        """How far (in ``log|.|``) the zero and the pole of the modulated element's Moebius map are from crossing
+        ``|w| = 1`` and changing its winding: positive within ``regime``."""
+
+        zero, pole = self.margin
+        return min(zero if regime == _ROUND_TRIP else -zero, pole)
+
 
 @dataclass
 class _Branch:
-    """Chooses the branch of a table's modulated phase (:class:`LookupTable`, *Branch*): :func:`reflect`'s, or, where
-    the element does not turn with the extraordinary round trip (``centred``), the one continuous in voltage: the
-    argument of the element's circle centre carried continuously up the voltages (solving voltages in between where two
-    neighbours' differ by more than ``BRANCH_STEP_RAD``) plus its offset about it."""
+    """Chooses the branch of a table's modulated phase (:class:`LookupTable`, *Branch*): in a regime (``regime``), the
+    argument of the regime's anchor carried continuously up the voltages (solving voltages in between where it moves
+    too far, or where the regime could change) plus the bounded phase about it; otherwise :func:`reflect`'s."""
 
     cell: Cell
     wavelength_nm: float
@@ -176,7 +229,7 @@ class _Branch:
     method: Method
     n_z: int
     tol: float
-    centred: bool = False
+    regime: str | None = None
     modulated: str = "reflect"
     orthogonal: str = "reflect"
     exhausted: bool = False
@@ -196,39 +249,48 @@ class _Branch:
             frame, level = frame.f_back, level + 1
         warnings.warn(message, PhaseBranchWarning, stacklevel=level)
 
-    def plan(self, points: Sequence[_Point]) -> None:
-        """Sets ``centred`` from the windings of the table's points, and which element's branch is left unresolved."""
-
-        modulated = {p.winding[0] for p in points}
-        if {p.winding[1] for p in points} - {_FOLLOWS_ESTIMATE[1], None}:
+    def _check_orthogonal(self, points: Sequence[_Point]) -> None:
+        if {p.winding[1] for p in points} - {_ORTHOGONAL_WINDING, None}:
             self.orthogonal = "unresolved"
-        if modulated <= {_FOLLOWS_ESTIMATE[0], None}:
-            return
-        if modulated == {0} and all(math.isfinite(p.offset) for p in points):
-            self.centred, self.modulated = True, "centre"
-            return
-        self.centred, self.modulated = False, "unresolved"
+
+    def plan(self, points: Sequence[_Point]) -> None:
+        """Sets ``regime`` from the windings of the table's points, and which element's branch is left unresolved."""
+
+        self._check_orthogonal(points)
+        for regime in (_ROUND_TRIP, _CENTRE):
+            if all(p.holds(regime) for p in points):
+                self.regime, self.modulated = regime, regime
+                return
+        if {p.winding[0] for p in points} != {None}:  # windings in more than one regime, or no anchor
+            self.modulated = "unresolved"
 
     def change(self, lo: _Point, hi: _Point, halvings: int = 0) -> float:
-        """The continuous change of the circle centre's argument from ``lo`` to ``hi``: the wrapped difference once it
-        is at most ``BRANCH_STEP_RAD``, else the sum over the two halves of the voltage step (up to
-        ``BRANCH_MAX_HALVINGS``)."""
+        """The continuous change of the anchor's argument from ``lo`` to ``hi``: the change its round-trip estimate
+        predicts (none for the centre) plus the wrapped rest, once that rest is at most ``BRANCH_STEP_RAD`` and the
+        zero and pole margins leave no room for a change of regime in between; else the sum over the two halves of the
+        voltage step (up to ``BRANCH_MAX_HALVINGS``), each midpoint checked to be in the regime."""
 
-        step = _wrap(float(np.angle(hi.centre)) - float(np.angle(lo.centre)))
-        if lo.voltage == hi.voltage or abs(step) <= BRANCH_STEP_RAD:
-            return step
+        regime = self.regime
+        predicted = hi.estimate - lo.estimate if regime == _ROUND_TRIP else 0.0
+        rest = _wrap(float(np.angle(hi.anchor(regime))) - float(np.angle(lo.anchor(regime))) - predicted)
+        if lo.voltage == hi.voltage:
+            return predicted + rest
+        spare = (lo.spare(regime), hi.spare(regime))
+        doubt = all(math.isfinite(m) for m in spare) and min(spare) <= abs(spare[1] - spare[0])
+        if abs(rest) <= BRANCH_STEP_RAD and not doubt:
+            return predicted + rest
         if halvings >= BRANCH_MAX_HALVINGS:
-            self.exhausted = True
-            return step
+            self.exhausted = self.exhausted or abs(rest) > BRANCH_STEP_RAD
+            return predicted + rest
         voltage = 0.5 * (lo.voltage + hi.voltage)
         mid = self.point(voltage, solve_director(self.cell, voltage, n_z=self.n_z, tol=self.tol, initial=lo.director))
-        if mid.winding[0] != 0 or not math.isfinite(mid.offset):
+        if not mid.holds(regime):
             raise _Unresolved
         return self.change(lo, mid, halvings + 1) + self.change(mid, hi, halvings + 1)
 
     def _turns(self, start: _Point, point: _Point) -> tuple[float, float]:
         track = start.track + self.change(start, point)
-        return track, round((track + point.offset - point.phase) / (2 * math.pi))
+        return track, round((track + point.about(self.regime) - point.phase) / (2 * math.pi))
 
     def turns(self, points: Sequence[_Point]) -> tuple[np.ndarray, list[_Point]]:
         """Whole turns of the modulated phase that put ``points`` on the table's branch (the point of lowest voltage
@@ -236,18 +298,18 @@ class _Branch:
 
         self.plan(points)
         turns = np.zeros(len(points))
-        if not self.centred:
+        if self.regime is None:
             return turns, list(points)
         order = np.argsort([p.voltage for p in points], kind="stable")
         out = list(points)
         first = points[order[0]]
-        out[order[0]] = first.tracked(first.phase - first.offset)
+        out[order[0]] = first.tracked(first.phase - first.about(self.regime))
         try:
             for prev, row in zip(order[:-1], order[1:]):
                 track, turns[row] = self._turns(out[prev], points[row])
                 out[row] = points[row].tracked(track)
         except _Unresolved:
-            self.centred, self.modulated = False, "unresolved"
+            self.regime, self.modulated = None, "unresolved"
             return np.zeros(len(points)), list(points)
         return turns, out
 
@@ -257,15 +319,13 @@ class _Branch:
         it, known or added (from the lowest known point when it lies below them all)."""
 
         turns = np.zeros(len(added))
-        windings = {p.winding[0] for p in added}
-        if {p.winding[1] for p in added} - {_FOLLOWS_ESTIMATE[1], None}:
-            self.orthogonal = "unresolved"
-        if not self.centred:
-            if not windings <= {_FOLLOWS_ESTIMATE[0], None}:
-                self.modulated = "unresolved"
+        self._check_orthogonal(added)
+        if self.regime is None:
+            if self.modulated == "reflect" and {p.winding[0] for p in added} != {None}:
+                self.modulated = "unresolved"  # the levels had no windings (Jones), these rows have
             return turns
-        if windings != {0} or not all(math.isfinite(p.offset) for p in added):
-            self.modulated = "unresolved"  # those rows keep reflect()'s branches; the levels keep the centre's
+        if not all(p.holds(self.regime) for p in added):
+            self.modulated = "unresolved"  # those rows keep reflect()'s branches; the levels keep the regime's
             return turns
         known = sorted(known, key=lambda p: p.voltage)
         last, k = None, 0
