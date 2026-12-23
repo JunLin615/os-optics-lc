@@ -442,3 +442,17 @@ def test_a_coupled_lossless_table_that_changes_regime_keeps_reflects_branch_sile
         assert table.phase_rad[row] == single.phase_rad
         assert table.orthogonal_phase_rad[row] == single.orthogonal_phase_rad
     assert not [w for w in recwarn if issubclass(w.category, PhaseBranchWarning)]
+
+
+def test_a_reflective_cover_on_a_weak_mirror_is_front_dominated_too():
+    # Lossless, but the attenuated round trip (mirror_reflectance 0.5) is weaker than a (H, L)*3 cover's front
+    # reflection: per-level branches jump by about 2 pi, the table's phases stay continuous.
+    cell = dataclasses.replace(GT_CELL, cover_layers=GT_CELL.cover_layers[:6], mirror_reflectance=0.5)
+    table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman")
+    single = np.array([reflect(cell, WAVELENGTH, director=d, method="berreman").phase_rad for d in table.directors])
+    assert np.max(np.abs(np.diff(single))) > 6.0
+    assert table.sampling["phase_branch"]["modulated"] == "centre"
+    assert np.max(np.abs(np.diff(table.phase_rad))) < 0.5
+    turns = (table.phase_rad - single) / (2 * math.pi)
+    np.testing.assert_allclose(turns, np.round(turns), atol=1e-9)
+    assert table.phase_rad[0] == single[0]

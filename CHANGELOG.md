@@ -68,25 +68,25 @@
   absorbs and has no total internal reflection) or a lossless low-index layer past its critical angle (frustrated total
   internal reflection), was refused with a misleading message; its transfer matrix is exact for both and they now
   compute (checked against an s / p thin-film recursion at 0, 30 and 60 deg). The phase estimate takes `Re q` of each
-  cover's complex normal wavenumber. A cover that attenuates the field beyond floating-point range is refused with
-  a clear message instead of a NaN error. **Tables behind a front-dominated stack:** behind a strongly absorbing cover
-  the front reflection can outweigh the attenuated liquid-crystal round trip; the modulated element then no longer
-  turns with the round trip, and levels each put on their own round-trip estimate's branch jumped by `2 pi` between
-  neighbouring voltages (6.2 rad steps at 40 deg for `k = 0.5`, `t = 0.3 um`; at every angle for `k = 1`). Each level
-  now tells which case it is in exactly: with the mirror's reflection of the extraordinary wave multiplied by `w`, an
-  element is a Moebius map of `w`, and it turns about 0 iff its zero lies in `|w| < 1`. Where it does (every stack that
-  reflects through the liquid crystal, lossless ones and ITO films among them) `lookup_table` keeps `reflect()`'s
-  phase bit for bit and solves nothing more, so a high-finesse Gires-Tournois stack, whose phase winds by `2 pi` inside
-  a resonance between levels, keeps `reflect()`'s stroke at any level count. Where it does not, the element stays on a
-  circle that excludes 0, and the table gives it the argument of the circle's centre (which does not depend on the
-  round trip's phase) carried continuously up the voltages, plus its offset about it: a 2-level table finds the branch
-  of a fine one, and so do the sub-pixel rows between levels (the same holds where, at oblique incidence off the
-  director's plane, the ordinary path dominates the modulated element at every level). Where neither holds across a
-  table (near critical coupling, or where strong polarization conversion hands the element from one path to the other)
-  `reflect()`'s branches are kept, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in voltage
-  then differ by more than `pi`, and where the halvings of a voltage step run out. `sampling["phase_branch"]` records
-  the choice. The orthogonal phase, Jones tables and every default payload are
-  unchanged.
+  cover's complex normal wavenumber. A cover that attenuates the field beyond floating-point range is refused with a
+  clear message instead of a NaN error. **Tables behind a front-dominated stack:** behind a strongly absorbing cover (or
+  a strongly reflecting cover on a weak mirror) the front reflection can outweigh the attenuated liquid-crystal round
+  trip; the modulated element then no longer turns with the round trip, and levels each put on their own round-trip
+  estimate's branch jumped by `2 pi` between neighbouring voltages (6.2 rad steps at 40 deg for `k = 0.5`, `t = 0.3 um`;
+  at every angle for `k = 1`). Each level now tells which case it is in exactly: with the mirror's reflection of the
+  extraordinary wave multiplied by `w`, an element is a Moebius map of `w`, and it turns about 0 iff its zero lies in
+  `|w| < 1`. Where it does (every stack that reflects through the liquid crystal, lossless covers on a perfect mirror
+  and ITO films among them) `lookup_table` keeps `reflect()`'s phase bit for bit and solves nothing more, so a
+  high-finesse Gires-Tournois stack, whose phase winds by `2 pi` inside a resonance between levels, keeps `reflect()`'s
+  stroke at any level count. Where it does not, the element stays on a circle that excludes 0, and the table gives it
+  the argument of the circle's centre (which does not depend on the round trip's phase) carried continuously up the
+  voltages, plus its offset about it: a 2-level table finds the branch of a fine one, and so do the sub-pixel rows
+  between levels (the same holds where, at oblique incidence off the director's plane, the ordinary path dominates the
+  modulated element at every level). Where neither holds across a table (near critical coupling, or where strong
+  polarization conversion hands the element from one path to the other) `reflect()`'s branches are kept, unverified; a
+  new `PhaseBranchWarning` says so where two rows neighbouring in voltage then differ by more than `pi`, and where the
+  halvings of a voltage step run out. `sampling["phase_branch"]` records the choice. The orthogonal phase, Jones tables
+  and every default payload are unchanged.
 - **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
   `temperature_sensitivity`) refuses a `thermal` that is not a `Thermal` with a `ValueError` instead of an
   `AttributeError`. `Material.indices` refuses `n_e <= n_o` at the wavelength asked for: a linear thermal model that
