@@ -18,6 +18,11 @@ undetermined: a combination is *constrained* when its one-sigma uncertainty, for
 (``stroke_uncertainty_rad``), is at most one step of ``PARAMETER_SCALES``. Along an unconstrained combination the
 returned values are one point of a valley of equally good fits, not a measurement.
 
+Admissible steps. The library models a nematic of positive optical anisotropy (``Material.indices``). A trial step of
+the solver that makes ``n_e <= n_o`` at a data wavelength (noisy strokes near zero can ask for one) is rejected, so the
+trust region shrinks instead of the fit aborting; the statement then counts the rejected steps and states the smallest
+fitted birefringence.
+
 Method. The default optical model is the normal-incidence Jones round trip. With ``method="berreman"`` the declared
 interfaces add a Fabry-Perot ripple to every stroke that oscillates with the gap; a gap fit can then stop in a ripple
 minimum away from the global one.
@@ -41,6 +46,9 @@ from .optics import Method, reflect
 PARAMETER_SCALES = {"gap_um": 0.1, "ne_a": 0.01, "ne_b_um2": 0.001, "ne_c_um4": 0.0001}
 #: Default one-sigma uncertainty of a stroke (rad): a datasheet stroke quoted to 0.01 pi.
 DEFAULT_STROKE_UNCERTAINTY_RAD = 0.02
+#: Residual (rad, per datum) the solver is given for a trial step whose indices the library refuses at a data
+#: wavelength (``n_e <= n_o``): far above any stroke misfit, so the trust region rejects the step and shrinks.
+REJECTED_STEP_RESIDUAL_RAD = 1e6
 
 
 @dataclass(frozen=True)
@@ -79,6 +87,16 @@ def _with_parameters(cell: Cell, values: dict) -> Cell:
     return dataclasses.replace(cell, material=material, gap_um=values.get("gap_um", cell.gap_um))
 
 
+def _admissible(cell: Cell, wavelengths: np.ndarray) -> bool:
+    """Whether ``Material.indices`` accepts every wavelength (both indices positive, ``n_e > n_o``)."""
+
+    for w in wavelengths:
+        n_o, n_e = cell.material.n_o.index(w), cell.material.n_e.index(w)
+        if n_o <= 0 or n_e <= 0 or n_e <= n_o:
+            return False
+    return True
+
+
 def _combination(vector: np.ndarray, names: Sequence[str]) -> str:
     vector = vector / np.max(np.abs(vector))
     terms = [f"{v:+.3f} x ({n} / {PARAMETER_SCALES[n]:g})" for v, n in zip(vector, names) if abs(v) > 1e-3]
@@ -111,6 +129,8 @@ def fit_stroke(
         raise ValueError("data holds (wavelength_nm > 0, stroke_rad > 0) pairs")
     wavelengths = np.array([w for w, _ in pairs])
     strokes = np.array([s for _, s in pairs])
+    for w in wavelengths:
+        cell.material.indices(w)  # the starting point is a valid cell at every data wavelength (ValueError otherwise)
     low = solve_director(cell, drive.voltages_v[0], n_z=n_z, tol=tol)
     high = solve_director(cell, drive.voltages_v[-1], n_z=n_z, tol=tol, initial=None)
     initial = {
@@ -132,9 +152,20 @@ def fit_stroke(
             out.append(abs(b - a))
         return np.array(out)
 
+    rejected = 0
+
+    def residuals(x: np.ndarray) -> np.ndarray:
+        # A trial step that closes the birefringence at a data wavelength (noisy strokes near zero can ask for it) is
+        # outside the model: the solver rejects it rather than the fit aborting.
+        nonlocal rejected
+        if not _admissible(_with_parameters(cell, dict(zip(names, x))), wavelengths):
+            rejected += 1
+            return np.full(len(strokes), REJECTED_STEP_RESIDUAL_RAD)
+        return model(x) - strokes
+
     lower = np.where(np.array(names) == "gap_um", 1e-3, -np.inf)
     result = least_squares(
-        lambda x: model(x) - strokes, x0, x_scale=scales, bounds=(lower, np.inf), xtol=1e-14, ftol=1e-14, gtol=1e-14,
+        residuals, x0, x_scale=scales, bounds=(lower, np.inf), xtol=1e-14, ftol=1e-14, gtol=1e-14,
     )
     fitted = dict(zip(names, (float(v) for v in result.x)))
     final_cell = _with_parameters(cell, fitted)
@@ -165,6 +196,13 @@ def fit_stroke(
             f"Not constrained to one scale step by strokes known to {stroke_uncertainty_rad:g} rad (the returned "
             "values are one point of a valley of equal fits; fix the gap or the birefringence): "
             + "; ".join(unconstrained) + "."
+        )
+    if rejected:
+        margin = min(final_cell.material.birefringence(w) for w in wavelengths)
+        lines.append(
+            f"{rejected} trial step(s) that closed the birefringence (n_e <= n_o at a data wavelength) were rejected; "
+            f"the fitted birefringence is {margin:.3g} at its smallest over the data wavelengths: near 0, the strokes "
+            "ask for less birefringence than a nematic of positive optical anisotropy has there."
         )
     if "gap_um" in names and len(names) > 1:
         lines.append(

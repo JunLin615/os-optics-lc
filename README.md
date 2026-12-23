@@ -63,7 +63,8 @@ These are the conventions of the os-optics `MODULATOR` model.
 - **Frame.** Device frame: the reference plane `z = 0` is the active face (the top of the declared stack), and +Z is
   its outward normal. Light arrives from +Z. The mirror lies below the liquid crystal, and cover layers lie between the
   liquid crystal and the reference plane. The incident medium is above the reference plane. By default its index
-  matches the ordinary index: an ideal anti-reflection cover, through which the orthogonal axis meets no interface.
+  matches the ordinary index: an ideal anti-reflection cover, through which the ordinary wave meets no interface (so
+  the orthogonal axis meets none at normal incidence; at oblique incidence its wave is in general not purely ordinary).
 - **Director.** The director lies in the plane spanned by +Z and the alignment direction (`alignment_azimuth_deg`,
   from +X toward +Y). Its tilt is measured from the substrate plane: ECB rests near 0 deg and VA near 90 deg. The
   pretilt is the same at both boundaries, giving an untwisted, splay-free rest state.

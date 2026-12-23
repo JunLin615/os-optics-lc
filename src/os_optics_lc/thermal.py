@@ -18,7 +18,8 @@ and no self-heating from absorbed light.
 
 The incident medium. A cell with ``incident_index=None`` (the default) is index-matched to the ordinary index: an
 ideal anti-reflection cover. The shifted cell keeps that idealisation, so its incident medium is matched to
-``n_o(T)`` and follows the liquid crystal's ``dn_o_dt``: the orthogonal axis still meets no interface, and an oblique
+``n_o(T)`` and follows the liquid crystal's ``dn_o_dt``: the ordinary wave still meets no interface (so, at normal
+incidence, the orthogonal axis; at oblique incidence its wave is in general not purely ordinary), and an oblique
 ``polar_deg`` is the angle in a medium whose index has moved by ``dn_o_dt (T - T0)``, so the tangential wavenumber
 moves by ``dn_o_dt (T - T0) / n_o`` (below ``1e-3`` over 10 K for ``|dn_o_dt|`` up to ``1e-4`` per K). A cell that
 declares ``incident_index`` keeps that index at every temperature. Declare it to hold the incident medium fixed, as
