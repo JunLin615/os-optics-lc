@@ -56,9 +56,9 @@ is written from its real and imaginary parts rounded to the grid (then modulus a
 so a tiny element's ill-conditioned phase does not make the text depend on roundoff. The engine requires each level's
 matrix to be passive (largest singular value at most 1, ``JONES_PASSIVITY_TOL`` = ``1e-8`` for rounding); a level above
 1 by more than :data:`AMPLITUDE_SLACK` is an overshoot, refused or (``amplitude_overshoot="clip"``) scaled to 1 as a
-whole matrix and stated in the ``source``. Only an engine contract that has these fields accepts them: they are on
-os-optics PR #237, not on engine ``main``. ``"include"`` checks the installed contract's fields and raises
-:class:`EngineSupportError` naming the missing ones otherwise.
+whole matrix and stated in the ``source``. Only an engine contract that has these fields accepts them: os-optics PR
+#237 added them to engine ``main``, and no released os-optics has them yet. ``"include"`` checks the installed
+contract's fields and raises :class:`EngineSupportError` naming the missing ones otherwise.
 
 Sub-pixel field (issue #10). :func:`subpixel_samples` computes the field of a level pattern ``s_x x s_y`` times per
 pixel (1 to 16 per axis) with the declared inter-pixel transition of :mod:`os_optics_lc.subpixel`: the pixel RMS
@@ -72,11 +72,11 @@ tolerance ``1e-8``), so the ``.npy`` bytes (:meth:`SubpixelSamples.npy_bytes`, l
 format 1.0 header written by :func:`npy_v1_bytes` rather than NumPy) and their SHA-256 reproduce across environments and
 NumPy versions as the tables' texts do. :func:`to_subpixel_field` writes the ``SubpixelFieldV1`` entry (wavelength,
 oversampling, file name, SHA-256, ``data_kind``, ``source``) and :func:`with_subpixel_fields` adds entries to a
-``modulator_pattern`` payload. Only an engine contract with sub-pixel fields accepts either: both check
-the installed contract (:func:`missing_subpixel_support`) and raise :class:`EngineSupportError` otherwise. A pattern
-given neither, and every model and table, is exactly as before. :func:`device_plane_field` takes ``subpixel=`` and then
-evaluates the field at the sample centres as the engine's ``MODULATOR_FIELD`` ``DEVICE_PLANE`` output does with such a
-field.
+``modulator_pattern`` payload. Only an engine contract with sub-pixel fields accepts either (engine ``main``; no
+released os-optics has them yet): both check the installed contract (:func:`missing_subpixel_support`) and raise
+:class:`EngineSupportError` otherwise. A pattern given neither, and every model and table, is exactly as before.
+:func:`device_plane_field` takes ``subpixel=`` and then evaluates the field at the sample centres as the engine's
+``MODULATOR_FIELD`` ``DEVICE_PLANE`` output does with such a field.
 """
 
 from __future__ import annotations
@@ -158,8 +158,9 @@ def _require_jones_support() -> None:
             version = "?"
         raise EngineSupportError(
             f"coupling='include' needs an os-optics engine whose TabulatedPhaseResponseV1 states the reflection matrix; "
-            f"the installed os-optics {version} has no {', '.join(missing)} (os-optics PR #237, not on its main yet): "
-            "use coupling='omit' or install an engine with that support"
+            f"the installed os-optics {version} has no {', '.join(missing)} (os-optics PR #237, on "
+            "os-optics main but in no released os-optics yet): use coupling='omit' or install os-optics from its main "
+            "branch"
         )
 
 
@@ -187,8 +188,9 @@ def _require_subpixel_support() -> None:
     if missing:
         raise EngineSupportError(
             f"a sub-pixel field needs an os-optics engine whose pattern contract states subpixel_fields; the installed "
-            f"os-optics {_engine_version()} has no {', '.join(missing)} (os-optics PR #237, not on its main yet): leave "
-            "the pattern without subpixel_fields (the per-pixel model) or install an engine with that support"
+            f"os-optics {_engine_version()} has no {', '.join(missing)} (os-optics PR #237, on "
+            "os-optics main but in no released os-optics yet): leave the pattern without subpixel_fields (the per-pixel "
+            "model) or install os-optics from its main branch"
         )
 
 
@@ -284,8 +286,8 @@ def to_phase_response(
     Coupling. ``coupling="omit"`` (default) writes the modulated axis only, as before. ``"include"`` also writes each
     level's orthogonal element and the two coupling elements in the engine's ``(a_t, b_t)`` frame (module docstring,
     *Polarization coupling*); it needs ``reference="ORTHOGONAL"`` and an installed engine contract with those fields
-    (os-optics PR #237, not on engine ``main``), and raises :class:`EngineSupportError` otherwise, also with
-    ``validate=False``. Its overshoot test is the level's largest singular value."""
+    (os-optics PR #237: engine ``main``, no released os-optics yet), and raises :class:`EngineSupportError` otherwise,
+    also with ``validate=False``. Its overshoot test is the level's largest singular value."""
 
     if reference not in ("ORTHOGONAL", "LEVEL_0"):
         raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
@@ -674,8 +676,9 @@ def to_subpixel_field(
 ) -> dict:
     """The ``SubpixelFieldV1`` entry of ``samples`` written as ``file_name`` beside the Project
     (:meth:`SubpixelSamples.write`): wavelength, ``oversampling`` ``[s_x, s_y]``, the file and its SHA-256,
-    ``data_kind`` and ``source``. Only an engine contract with sub-pixel fields accepts it (os-optics PR #237, not on
-    engine ``main``): it raises :class:`EngineSupportError` otherwise, also with ``validate=False``."""
+    ``data_kind`` and ``source``. Only an engine contract with sub-pixel fields accepts it (os-optics PR #237: engine
+    ``main``, no released os-optics yet): it raises :class:`EngineSupportError` otherwise, also with
+    ``validate=False``."""
 
     _require_subpixel_support()
     payload = {
@@ -695,7 +698,8 @@ def with_subpixel_fields(pattern: dict, fields: Sequence[dict], *, validate: boo
     """The ``modulator_pattern`` payload ``pattern`` (``UNIFORM`` or ``FILE``) stating ``fields``
     (:func:`to_subpixel_field` entries, one per wavelength) as its ``subpixel_fields``. Without this call a pattern
     states none, and its payload and every hash stay as before. Raises :class:`EngineSupportError` on an engine
-    contract without sub-pixel fields (os-optics PR #237, not on engine ``main``), also with ``validate=False``."""
+    contract without sub-pixel fields (os-optics PR #237: engine ``main``, no released os-optics yet), also with
+    ``validate=False``."""
 
     _require_subpixel_support()
     if not fields:
