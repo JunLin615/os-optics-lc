@@ -65,7 +65,7 @@ def engine(test):
 
 def has_jones_contract() -> bool:
     """Whether the installed engine contract's ``TabulatedPhaseResponseV1`` carries each level's whole reflection matrix
-    (``coupling="include"``: os-optics PR #237's fields, not on engine ``main``)."""
+    (``coupling="include"``: os-optics PR #237's fields, on engine ``main``; the 0.18.0 release has none)."""
 
     if not has_contract():
         return False
@@ -75,15 +75,15 @@ def has_jones_contract() -> bool:
 
 
 #: Why an ``engine_jones`` test skips.
-JONES_SKIP_REASON = ("the installed os-optics contract has no reflection-matrix fields (os-optics PR #237, not on its "
-                     "main): coupling='include' tests skip")
+JONES_SKIP_REASON = ("the installed os-optics contract has no reflection-matrix fields (os-optics PR #237, on its "
+                     "main, in no release yet): coupling='include' tests skip")
 
 
 def engine_jones(test):
     """Mark ``test`` as an engine test that needs the reflection-matrix fields of the engine contract (``-m
-    engine_jones``). It skips without them, also with ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (engine ``main`` does not have
-    them yet); ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`` makes that skip fail too (a run against such an engine; it
-    implies ``OS_OPTICS_LC_REQUIRE_ENGINE=1``)."""
+    engine_jones``). It skips without them, also with ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (the pinned 0.18.0 release
+    commit has none); ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`` makes that skip fail too (a run against engine ``main``,
+    as CI's os-optics main entry; it implies ``OS_OPTICS_LC_REQUIRE_ENGINE=1``)."""
 
     skip = pytest.mark.skipif(not has_jones_contract(), reason=JONES_SKIP_REASON)
     return pytest.mark.engine(pytest.mark.engine_jones(skip(test)))
@@ -91,7 +91,7 @@ def engine_jones(test):
 
 def has_subpixel_contract() -> bool:
     """Whether the installed engine contract's patterns carry a sub-pixel field (``subpixel_fields``: os-optics PR
-    #237, not on engine ``main``)."""
+    #237, on engine ``main``; the 0.18.0 release has none)."""
 
     if not has_contract():
         return False
@@ -101,15 +101,15 @@ def has_subpixel_contract() -> bool:
 
 
 #: Why an ``engine_subpixel`` test skips.
-SUBPIXEL_SKIP_REASON = ("the installed os-optics contract has no sub-pixel fields (os-optics PR #237, not on its main): "
-                        "sub-pixel engine tests skip")
+SUBPIXEL_SKIP_REASON = ("the installed os-optics contract has no sub-pixel fields (os-optics PR #237, on its main, in "
+                        "no release yet): sub-pixel engine tests skip")
 
 
 def engine_subpixel(test):
     """Mark ``test`` as an engine test that needs the engine contract's sub-pixel fields (``-m engine_subpixel``). It
-    skips without them, also with ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (engine ``main`` does not have them yet);
-    ``OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`` makes that skip fail too (a run against such an engine; it implies
-    ``OS_OPTICS_LC_REQUIRE_ENGINE=1``)."""
+    skips without them, also with ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (the pinned 0.18.0 release commit has none);
+    ``OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`` makes that skip fail too (a run against engine ``main``, as CI's
+    os-optics main entry; it implies ``OS_OPTICS_LC_REQUIRE_ENGINE=1``)."""
 
     skip = pytest.mark.skipif(not has_subpixel_contract(), reason=SUBPIXEL_SKIP_REASON)
     return pytest.mark.engine(pytest.mark.engine_subpixel(skip(test)))

@@ -307,7 +307,7 @@ def test_the_samples_carry_the_per_pixel_tables_response(cell, drive):
 
 
 def test_subpixel_entries_are_refused_by_a_contract_without_them(cell, drive, monkeypatch):
-    # A contract like engine main's: no SubpixelFieldV1 and patterns without subpixel_fields (no os-optics needed).
+    # A contract like 0.18.0's: no SubpixelFieldV1 and patterns without subpixel_fields (no os-optics needed).
     pattern_fields = {name: None for name in ("kind", "content", "file_name", "sha256")}
     fake = types.SimpleNamespace(UniformPatternV1=types.SimpleNamespace(model_fields=pattern_fields),
                                  FilePatternV1=types.SimpleNamespace(model_fields=pattern_fields))
@@ -325,7 +325,7 @@ def test_subpixel_entries_are_refused_by_a_contract_without_them(cell, drive, mo
 
 @engine
 def test_subpixel_entries_follow_the_installed_contract(cell, drive):
-    # Engine main: refused, naming what is missing, validated or not. An engine with sub-pixel fields: the entry and the
+    # Without them: refused, naming what is missing, validated or not. An engine with sub-pixel fields: the entry and the
     # pattern validate, and the pattern without them is unchanged.
     samples = subpixel_samples(cell, drive, _grating(), WAVELENGTH, pitch_mm=PITCH, fill_factor=1.0, oversampling=(2, 2),
                                fringing_um=1.0)
@@ -343,7 +343,7 @@ def test_subpixel_entries_follow_the_installed_contract(cell, drive):
 
 @engine
 def test_device_plane_field_takes_the_samples_in_place_of_the_pixels(cell, drive):
-    # Engine main or not: the adapter's own evaluation. No transition at one sample per pixel is the per-pixel field
+    # Any engine: the adapter's own evaluation. No transition at one sample per pixel is the per-pixel field
     # (the tables' and the samples' 1e-9 grids); with a transition the field sits at the sample centres, and a
     # uniform pattern's field is its pixels' on every sample.
     pattern = _grating()

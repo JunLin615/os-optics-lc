@@ -165,10 +165,14 @@ jobs:
     # own build entry point and pinned build tools, installed into this repository's locked environment. The packages
     # only os-optics needs take the versions and hashes of its own uv.lock; the packages this lock pins keep their
     # locked versions (checked). The full suite then runs with OS_OPTICS_LC_REQUIRE_ENGINE=1: the engine adapter and
-    # library vs engine equivalence tests must be collected and a skipped test fails the job (except an engine_jones test on
-    # an engine contract without the reflection-matrix fields, which os-optics main does not have yet: tests/conftest.py).
+    # library vs engine equivalence tests must be collected and a skipped test fails the job, except, on the pinned entries,
+    # an engine_jones or engine_subpixel test on an engine contract without the reflection-matrix or sub-pixel fields
+    # (tests/conftest.py): the pinned 0.18.0 commit has neither, and the pin moves only at a joint release.
     # One more entry (os-optics main) builds the head of os-optics main at the time of the run instead of the pinned
     # commit: main of this repository accumulates changes against the engine's main, which a joint release later pins.
+    # os-optics main has both sets of fields (os-optics PR #237), so that entry also sets
+    # OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1 and OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1: those tests must run there, and a
+    # skip of theirs fails the job too.
     # That entry states the commit and build id it resolved; the pinned entries check theirs. A manual or scheduled run
     # keeps only that entry (the exclude below drops the pinned ones; include adds its entry after exclude).
     name: engine (Python ${{ matrix.python }}${{ matrix.engine_ref && ', os-optics main' || '' }})
@@ -278,4 +282,8 @@ jobs:
       - name: Tests (full suite with the engine; a skipped test fails)
         env:
           OS_OPTICS_LC_REQUIRE_ENGINE: "1"
+          # os-optics main only (empty, so not required, on the pinned entries): the engine_jones and engine_subpixel
+          # tests must run too
+          OS_OPTICS_LC_REQUIRE_ENGINE_JONES: ${{ matrix.engine_ref == 'main' && '1' || '' }}
+          OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL: ${{ matrix.engine_ref == 'main' && '1' || '' }}
         run: uv run --no-sync pytest

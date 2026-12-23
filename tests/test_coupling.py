@@ -2,8 +2,9 @@
 (``engine_reflection_matrix``) and its opt-in export (``coupling="include"``).
 
 The physics checks need no engine. The export tests are engine tests: ``coupling="omit"`` (default) writes exactly what
-it wrote before and ``"include"`` is refused by an engine contract without the reflection-matrix fields (engine
-``main``); the ``engine_jones`` tests run only on a contract that has them (os-optics PR #237) and skip otherwise.
+it wrote before and ``"include"`` is refused by an engine contract without the reflection-matrix fields (the 0.18.0
+release); the ``engine_jones`` tests run only on a contract that has them (os-optics PR #237, on engine ``main``) and
+skip otherwise.
 """
 
 from __future__ import annotations
@@ -195,7 +196,7 @@ def test_coupling_arguments_are_checked(cell, drive):
 
 
 def test_include_is_refused_by_a_contract_without_the_fields(cell, drive, monkeypatch):
-    # A contract like engine main's: TabulatedPhaseResponseV1 with no reflection-matrix field (no os-optics needed).
+    # A contract like 0.18.0's: TabulatedPhaseResponseV1 with no reflection-matrix field (no os-optics needed).
     fields = {name: None for name in ("kind", "wavelength_nm", "phase_rad", "amplitude", "data_kind", "source")}
     fake = types.SimpleNamespace(TabulatedPhaseResponseV1=types.SimpleNamespace(model_fields=fields))
     monkeypatch.setattr(adapter, "_contract", lambda: fake)
@@ -210,7 +211,7 @@ def test_include_is_refused_by_a_contract_without_the_fields(cell, drive, monkey
 
 @engine
 def test_include_follows_the_installed_contract(cell, drive):
-    # Engine main: refused, naming the missing fields, whether or not the payload is validated. An engine with the
+    # Without the fields: refused, naming them, whether or not the payload is validated. An engine with the
     # fields: the payload validates and states them.
     kwargs = dict(pixel_count=(4, 2), pitch_mm=(0.008, 0.008), fill_factor=1.0, coupling="include")
     if not has_jones_contract():
