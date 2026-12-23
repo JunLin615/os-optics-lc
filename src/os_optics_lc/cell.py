@@ -147,7 +147,9 @@ class Cell:
       plane, listed from the
       reference plane downward.
     * ``incident_index``: index of the incident medium above the reference plane; ``None`` (default) is index-matched to
-      the ordinary index at each wavelength (an ideal anti-reflection cover: the orthogonal axis meets no interface).
+      the ordinary index at each wavelength (an ideal anti-reflection cover: the ordinary wave meets no interface, so
+      at normal incidence the orthogonal axis meets none; at oblique incidence its wave is in general not purely
+      ordinary).
     """
 
     material: Material

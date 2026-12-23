@@ -63,7 +63,8 @@ These are the conventions of the os-optics `MODULATOR` model.
 - **Frame.** Device frame: the reference plane `z = 0` is the active face (the top of the declared stack), and +Z is
   its outward normal. Light arrives from +Z. The mirror lies below the liquid crystal, and cover layers lie between the
   liquid crystal and the reference plane. The incident medium is above the reference plane. By default its index
-  matches the ordinary index: an ideal anti-reflection cover, through which the orthogonal axis meets no interface.
+  matches the ordinary index: an ideal anti-reflection cover, through which the ordinary wave meets no interface (so
+  the orthogonal axis meets none at normal incidence; at oblique incidence its wave is in general not purely ordinary).
 - **Director.** The director lies in the plane spanned by +Z and the alignment direction (`alignment_azimuth_deg`,
   from +X toward +Y). Its tilt is measured from the substrate plane: ECB rests near 0 deg and VA near 90 deg. The
   pretilt is the same at both boundaries, giving an untwisted, splay-free rest state.
@@ -267,6 +268,9 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     its end levels. The fit uses their declared values.
   - **Ripple.** With `method="berreman"`, interface reflections add a ripple to every stroke that oscillates with the
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`.
+  - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
+    has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
+    are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals.
 
 ## Limits
 
