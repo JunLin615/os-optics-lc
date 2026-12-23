@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 from conftest import positive_material
 
-from os_optics_lc import Cell, DriveMap, Incident, Layer, lookup_table, phase_only_fidelity, reflect
+from os_optics_lc import (Cell, DriveMap, Incident, Layer, PhaseBranchWarning, lookup_table, phase_only_fidelity,
+                         reflect, solve_director)
 
 WAVELENGTH = 633.0
 K0 = 2 * math.pi / (WAVELENGTH * 1e-3)
@@ -203,9 +204,10 @@ def test_a_cover_that_attenuates_beyond_floating_point_range_is_refused():
         reflect(cell, WAVELENGTH, voltage_v=1.0, method="berreman")
 
 
-# The phase branch of a table (#36). Behind a strongly absorbing cover the front reflection dominates and the reflected
-# phase stops following the round-trip estimate: each level on its own estimate's branch jumps by 2 pi between
-# neighbouring voltages. The table unwraps the departure from the estimate over the voltages instead.
+# The phase branch of a table (#36). Behind a strongly absorbing cover the front reflection dominates: the modulated
+# element no longer turns about 0 with the liquid-crystal round trip, and each level on its own round-trip estimate's
+# branch jumps by 2 pi between neighbouring voltages. The table carries the argument of the element's circle centre
+# over the voltages instead (LookupTable, *Branch*).
 ABSORBED = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0,
                 cover_layers=(GLASS, Layer(1.9, 0.3, "strong absorber", extinction=1.0)), incident_index=1.0)
 OBLIQUE = Incident((1, 0), polar_deg=40.0)
@@ -219,10 +221,12 @@ def test_table_phase_is_continuous_behind_a_strong_absorber():
     assert np.max(np.abs(np.diff(single))) > 6.0  # per-level branches jump by about 2 pi
     assert np.max(np.abs(np.diff(table.phase_rad))) < 0.1
     assert np.max(np.abs(np.diff(table.orthogonal_phase_rad))) < 0.1
-    # whole turns away from reflect, the level of largest amplitude on its own branch
+    # whole turns away from reflect, the lowest voltage on its own branch
     turns = (table.phase_rad - single) / (2 * math.pi)
     np.testing.assert_allclose(turns, np.round(turns), atol=1e-9)
-    assert table.phase_rad[np.argmax(table.amplitude)] == single[np.argmax(table.amplitude)]
+    assert np.argmin(table.voltages_v) == 0 and table.phase_rad[0] == single[0]
+    assert table.sampling["phase_branch"] == {"modulated": "centre", "orthogonal": "reflect",
+                                              "halvings_exhausted": False}
     np.testing.assert_array_equal(table.retardance_rad, table.phase_rad - table.orthogonal_phase_rad)
     # the stroke does not depend on the sampling (the front reflection leaves almost none)
     fine = lookup_table(ABSORBED, DriveMap.linear(128, 0.0, 5.0), WAVELENGTH, method="berreman", incident=OBLIQUE)
@@ -249,6 +253,7 @@ def test_a_weakly_absorbing_table_keeps_every_level_on_its_own_branch():
             assert table.phase_rad[row] == single.phase_rad
             assert table.orthogonal_phase_rad[row] == single.orthogonal_phase_rad
             assert table.retardance_rad[row] == single.retardance_rad
+        assert table.sampling["phase_branch"]["modulated"] == "reflect"
 
 
 def test_subpixel_rows_between_levels_share_the_table_branch():
@@ -277,3 +282,163 @@ def test_a_coarse_table_finds_the_branch_of_a_fine_one(polar):
                               incident=incident)
         np.testing.assert_allclose(coarse.phase_rad, fine.phase_rad[::every], rtol=0, atol=1e-9)
         np.testing.assert_allclose(coarse.orthogonal_phase_rad, fine.orthogonal_phase_rad[::every], rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("polar", [0.0, 40.0])
+def test_a_coarse_table_halves_its_voltage_steps_to_the_branch_of_a_fine_one(polar, monkeypatch):
+    # Force the halving (the centre's argument moves little behind this absorber; off the alignment plane at all, as
+    # the orthogonal wave then shares the round trip): the same phases as without it, and a warning, noted in the table,
+    # when the halvings run out.
+    import os_optics_lc.device as device
+
+    incident = Incident((1, 0), polar_deg=polar, azimuth_deg=25.0)
+    drive = DriveMap.linear(2, 0.0, 5.0)
+    plain = lookup_table(ABSORBED, drive, WAVELENGTH, method="berreman", incident=incident)
+    solved = []
+    monkeypatch.setattr(device, "solve_director", lambda *a, **k: solved.append(a[1]) or solve_director(*a, **k))
+    monkeypatch.setattr(device, "BRANCH_STEP_RAD", 1e-4)
+    halved = lookup_table(ABSORBED, drive, WAVELENGTH, method="berreman", incident=incident)
+    assert len(solved) > 2 if polar else len(solved) == 2  # at normal incidence the centre does not move at all
+    np.testing.assert_allclose(halved.phase_rad, plain.phase_rad, rtol=0, atol=1e-9)
+    assert not halved.sampling["phase_branch"]["halvings_exhausted"]
+    monkeypatch.setattr(device, "BRANCH_STEP_RAD", -1.0)
+    monkeypatch.setattr(device, "BRANCH_MAX_HALVINGS", 2)
+    with pytest.warns(PhaseBranchWarning, match="BRANCH_MAX_HALVINGS"):
+        limited = lookup_table(ABSORBED, drive, WAVELENGTH, method="berreman", incident=incident)
+    assert limited.sampling["phase_branch"]["halvings_exhausted"]
+    np.testing.assert_allclose(limited.phase_rad, plain.phase_rad, rtol=0, atol=1e-9)
+
+
+# A lossless high-finesse Gires-Tournois stack: the reflection turns with the liquid-crystal round trip, but inside a
+# resonance much narrower than the level spacing, so its departure from the round-trip estimate winds by 2 pi between
+# levels. Such a table keeps reflect()'s per-level branch: the stroke is reflect()'s and does not depend on the levels.
+GT_CELL = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=20.0,
+               cover_layers=(Layer(2.35, 0.633 / 4 / 2.35), Layer(1.46, 0.633 / 4 / 1.46)) * 4, incident_index=1.0)
+
+
+@pytest.mark.parametrize("polar", [0.0, 25.0, 40.0])
+def test_a_gires_tournois_table_keeps_reflects_branch_at_every_level_count(polar, recwarn):
+    incident = Incident((1, 0), polar_deg=polar)
+    strokes = set()
+    for levels in (8, 32, 128):
+        table = lookup_table(GT_CELL, DriveMap.linear(levels, 0.0, 5.0), WAVELENGTH, method="berreman",
+                             incident=incident)
+        assert table.sampling["phase_branch"]["modulated"] == "reflect"
+        for row in (0, levels // 3, levels - 1):
+            single = reflect(GT_CELL, WAVELENGTH, director=table.directors[row], method="berreman", incident=incident)
+            assert table.phase_rad[row] == single.phase_rad
+            assert table.orthogonal_phase_rad[row] == single.orthogonal_phase_rad
+        assert np.min(table.power_ratio) > 1 - 1e-9
+        strokes.add(round(table.stroke_rad, 9))
+    assert len(strokes) == 1
+    if polar == 0.0:
+        assert strokes.pop() == pytest.approx(-6.4183, abs=1e-3)  # not -0.135 (a wrong branch inside a resonance)
+    assert not [w for w in recwarn if issubclass(w.category, PhaseBranchWarning)]
+
+
+def _mirror_sweep(cell, director, incident, ws):
+    """``(R_aa, R_bb)`` with the mirror's reflection of the extraordinary wave multiplied by each ``w``: the Berreman
+    round trip written out again (``optics._berreman``) with that one change."""
+
+    from scipy.linalg import expm
+
+    from os_optics_lc import optics
+
+    n_o, n_e = cell.material.indices(WAVELENGTH)
+    xi = cell.incident_index * math.sin(math.radians(incident.polar_deg))
+    psi = math.radians(incident.azimuth_deg)
+    h = director.gap_um / director.n_z
+    eps = optics._dielectric(n_o, n_e, director.tilt_mid_rad, math.radians(director.azimuth_deg) - psi)
+    delta = optics._berreman_matrix(eps, xi)
+    q0, vec = np.linalg.eig(delta[0])
+    order = np.argsort(q0.real)
+    v_down, v_up = vec[:, order[:2]], vec[:, order[2:]]
+    pec = -np.linalg.solve(v_up[:2], v_down[:2])
+    e = int(np.argmax(np.abs(q0[order[2:]] - math.sqrt(n_o * n_o - xi * xi))))
+    transfer = np.eye(4, dtype=complex)
+    for step in expm(1j * K0 * h * delta):
+        transfer = step @ transfer
+    for layer in reversed(cell.cover_layers):
+        eps_c = np.eye(3)[None] * layer.complex_index**2
+        transfer = expm(1j * K0 * layer.thickness_um * optics._berreman_matrix(eps_c, xi)[0]) @ transfer
+    down, up = optics._isotropic_modes(cell.incident_index, xi)
+    rot, axis = optics._rotation(psi), optics._rotation(math.radians(cell.alignment_azimuth_deg))
+    out = []
+    for w in ws:
+        sweep = np.eye(2, dtype=complex)
+        sweep[e, e] = w
+        bottom = v_down + math.sqrt(cell.mirror_reflectance) * v_up @ sweep @ pec
+        reflected = np.linalg.solve(np.concatenate([transfer @ bottom, -up], axis=1), down)[2:]
+        in_axes = axis.T @ rot @ (-reflected) @ rot.T @ axis
+        out.append((in_axes[0, 0], in_axes[1, 1]))
+    return np.array(out)
+
+
+@pytest.mark.parametrize("cell, polar, winding", [
+    (GT_CELL, 0.0, 1), (GT_CELL, 40.0, 1), (ABSORBED, 0.0, 0), (ABSORBED, 40.0, 0),
+    (Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0,
+          cover_layers=(GLASS, ITO), incident_index=1.0), 40.0, 1),
+], ids=["gt-0", "gt-40", "absorbed-0", "absorbed-40", "ito-40"])
+def test_branch_winding_and_circle_match_a_sweep_of_the_mirror(cell, polar, winding):
+    # The Moebius form (optics._e_sweep) against the round trip recomputed on a fine sweep of the extraordinary
+    # mirror reflection: each element's winding about 0 and the circle it traces.
+    from os_optics_lc.director import solve_director
+    from os_optics_lc.optics import _reflect
+
+    incident = Incident((1, 0), polar_deg=polar, azimuth_deg=15.0)
+    turn = np.linspace(0.0, 2 * math.pi, 4001)
+    for voltage in (0.0, 2.0, 5.0):
+        director = solve_director(cell, voltage)
+        result, branching = _reflect(cell, WAVELENGTH, director=director, method="berreman", incident=incident)
+        swept = _mirror_sweep(cell, director, incident, np.exp(1j * turn))
+        a = math.radians(cell.alignment_azimuth_deg)
+        axis = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+        in_axes = axis.T @ result.jones_matrix @ axis
+        assert abs(swept[0, 0] - in_axes[0, 0]) < 1e-12 and abs(swept[0, 1] - in_axes[1, 1]) < 1e-12  # w = 1
+        assert branching.winding[0] == winding and branching.winding[1] == 0
+        for j in (0, 1):
+            phase = np.unwrap(np.angle(swept[:, j]))
+            assert round((phase[-1] - phase[0]) / (2 * math.pi)) == branching.winding[j]
+            radius = np.abs(swept[:, j] - branching.centre[j])
+            assert np.ptp(radius) < 1e-10
+        assert branching.offset[0] == pytest.approx(np.angle(swept[0, 0] / branching.centre[0]), abs=1e-10)
+        if winding == 0:
+            assert np.max(np.abs(np.angle(swept[:, 0] / branching.centre[0]))) < math.pi / 2
+
+
+def test_a_table_that_changes_regime_between_voltages_keeps_reflects_branch_and_warns(monkeypatch):
+    # Where the modulated element turns with the round trip at some voltages and not at others (near critical
+    # coupling), no branch continuous in voltage is told: reflect()'s branches, a note in the table, and a warning when
+    # two neighbouring rows then differ by more than pi.
+    import os_optics_lc.device as device
+
+    of = device._Point.of
+
+    def forced(voltage, director, reflected):  # as if 2 V turned with the round trip
+        point = of(voltage, director, reflected)
+        return dataclasses.replace(point, winding=(1, 0)) if voltage == 2.0 else point
+
+    monkeypatch.setattr(device._Point, "of", staticmethod(forced))
+    incident = Incident((1, 0), polar_deg=40.0)
+    with pytest.warns(PhaseBranchWarning, match="modulated element's phase branch is not resolved"):
+        table = lookup_table(ABSORBED, DriveMap.linear(3, 0.0, 4.0), WAVELENGTH, method="berreman", incident=incident)
+    assert table.sampling["phase_branch"] == {"modulated": "unresolved", "orthogonal": "reflect",
+                                              "halvings_exhausted": False}
+    for row, director in enumerate(table.directors):
+        assert table.phase_rad[row] == reflect(ABSORBED, WAVELENGTH, director=director, method="berreman",
+                                               incident=incident).phase_rad
+
+
+def test_a_coupled_lossless_table_that_changes_regime_keeps_reflects_branch_silently(recwarn):
+    # Off the director's plane at 40 deg the modulated element of a bare cell is handed between the extraordinary and
+    # the ordinary path: unresolved, but reflect()'s branches move by less than pi between levels here, so no warning.
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0)
+    incident = Incident((0.6, 0.8j), polar_deg=40.0)
+    table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    assert table.sampling["phase_branch"]["modulated"] == "unresolved"
+    assert np.max(np.abs(np.diff(table.phase_rad))) < math.pi
+    for row, director in enumerate(table.directors):
+        single = reflect(cell, WAVELENGTH, director=director, method="berreman", incident=incident)
+        assert table.phase_rad[row] == single.phase_rad
+        assert table.orthogonal_phase_rad[row] == single.orthogonal_phase_rad
+    assert not [w for w in recwarn if issubclass(w.category, PhaseBranchWarning)]

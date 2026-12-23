@@ -83,8 +83,8 @@ class ReflectionResult:
       the round-trip optical path, so it is the full round-trip phase, e.g. ``2 k0 n_e d`` for an undeformed ECB
       cell); ``orthogonal_phase_rad``: the same for ``R_bb``; ``retardance_rad = phase_rad - orthogonal_phase_rad``.
       The estimate adds ``2 k0 t Re q`` for each cover layer, ``q = sqrt((n + i k)^2 - xi^2)`` its normal wavenumber
-      over ``k0``. Behind a strongly absorbing cover the front reflection can dominate and the phase stop following
-      the estimate: a :func:`~os_optics_lc.lookup_table` keeps its levels on one branch continuous in voltage instead
+      over ``k0``. Where the front reflection dominates (behind a strongly absorbing cover) the phase does not follow
+      the estimate: a :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage there
       (:class:`~os_optics_lc.LookupTable`, *Branch*).
     * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
     * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
@@ -194,7 +194,52 @@ def _wkb_phases(eigs: np.ndarray, n_o: float, xi: float, k0: float, h: float) ->
     return float(k0 * h * np.sum(e_round)), float(k0 * h * np.sum(o_round))
 
 
-def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident):
+@dataclass(frozen=True)
+class _Branching:
+    """What a :func:`~os_optics_lc.lookup_table` needs to choose the branch of a level's two phases (``R_aa``,
+    ``R_bb``; :class:`~os_optics_lc.LookupTable`, *Branch*).
+
+    ``winding``: per element, how many times it turns about 0 while the extraordinary round trip alone turns once (an
+    extra phase factor ``w = exp(i t)`` on the extraordinary wave reflected by the mirror, ``t`` from 0 to ``2 pi``);
+    ``None`` where that is not computed (the Jones round trip, whose phases are their estimates, or a mirror sublayer
+    whose two modes are degenerate). ``centre``: the centre of the circle the element traces meanwhile; ``offset``: the
+    element's phase about it, ``angle(R / centre)``."""
+
+    winding: tuple[int, int] | None = None
+    centre: tuple[complex, complex] | None = None
+    offset: tuple[float, float] | None = None
+
+
+def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra_up: np.ndarray, pec_row: np.ndarray,
+             probes: np.ndarray) -> tuple[tuple[int, int], tuple[complex, complex], tuple[float, float]]:
+    """Winding number, circle centre and offset (:class:`_Branching`) of the two elements ``R_jj = -p_j^T X[2:] p_j``
+    (``X = system^-1 down`` = ``solved``, ``p_j`` the columns of ``probes``) under the rank-one change ``system(w) =
+    system + (w - 1) u v^T`` that multiplies the mirror's extraordinary reflection by ``w`` (``u = transfer @
+    extra_up``, ``v`` = ``pec_row`` on the first two entries). By Sherman-Morrison each element is the Moebius map
+    ``(a0 + a1 w) / (b0 + b1 w)``: its winding about 0 over ``|w| = 1`` is its zeros minus its poles in ``|w| < 1``,
+    and it traces the circle of centre ``(a0 conj(b0) - a1 conj(b1)) / (|b0|^2 - |b1|^2)``."""
+
+    y = np.linalg.solve(system, transfer @ extra_up)
+    beta = complex(pec_row @ y[:2])
+    windings, centres, offsets = [], [], []
+    for p in probes.T:
+        alpha = complex(-p @ (solved[2:] @ p))
+        gamma = complex(-p @ y[2:])
+        delta = complex(pec_row @ (solved[:2] @ p))
+        a1 = alpha * beta - gamma * delta
+        a0, b0, b1 = alpha - a1, 1 - beta, beta
+        zero_in = a1 != 0 and abs(a0) < abs(a1)
+        pole_in = b1 != 0 and abs(b0) < abs(b1)
+        windings.append(int(zero_in) - int(pole_in))
+        radius2 = abs(b0) ** 2 - abs(b1) ** 2
+        centre = (a0 * b0.conjugate() - a1 * b1.conjugate()) / radius2 if radius2 != 0 else complex("nan")
+        centres.append(centre)
+        offsets.append(float(np.angle(alpha / centre)) if centre != 0 and cmath.isfinite(centre) else math.nan)
+    return (windings[0], windings[1]), (centres[0], centres[1]), (offsets[0], offsets[1])
+
+
+def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident, *,
+              branching: bool = False):
     n_o, n_e = cell.material.indices(wavelength_nm)
     n_i = cell.incident_index_at(wavelength_nm)
     k0 = 2 * math.pi / (wavelength_nm * 1e-3)  # 1/um
@@ -238,7 +283,19 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
 
     e_phase, o_phase = _wkb_phases(np.linalg.eigvals(delta), n_o, xi, k0, h)
     cos_inc = math.sqrt(1 - (xi / n_i) ** 2)
-    return matrix, e_phase + cover_phase, o_phase + cover_phase, cos_inc, rot
+    a_est, b_est = e_phase + cover_phase, o_phase + cover_phase
+    if not branching:
+        return matrix, a_est, b_est, cos_inc, rot
+    # the extraordinary one of the two modes the mirror reflects into (the bottom sublayer's)
+    q_up = q0[order[2:]]
+    q_o = math.sqrt(n_o * n_o - xi * xi)
+    e_col = int(np.argmax(np.abs(q_up - q_o)))
+    if abs(q_up[e_col] - q_up[1 - e_col]) <= 1e-9 * q_o:  # degenerate: no extraordinary wave to tell
+        return matrix, a_est, b_est, cos_inc, rot, _Branching()
+    axis = _rotation(math.radians(cell.alignment_azimuth_deg))
+    winding, centre, offset = _e_sweep(system, np.linalg.solve(system, down), transfer,
+                                       math.sqrt(cell.mirror_reflectance) * v_up[:, e_col], pec[e_col], rot.T @ axis)
+    return matrix, a_est, b_est, cos_inc, rot, _Branching(winding, centre, offset)
 
 
 def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident):
@@ -295,9 +352,8 @@ def _reflect(
     method: Method = "jones",
     n_z: int = DEFAULT_N_Z,
     tol: float = DEFAULT_TOL,
-) -> tuple[ReflectionResult, float, float]:
-    """:func:`reflect`, and the round-trip phase estimates of the two axes whose branches its phases take (the WKB
-    phases plus the cover layers'): a table puts its levels on one continuous branch from them."""
+) -> tuple[ReflectionResult, _Branching]:
+    """:func:`reflect`, and what a table needs to choose its phases' branch (:class:`_Branching`)."""
 
     wavelength_nm = float(wavelength_nm)
     if not math.isfinite(wavelength_nm) or wavelength_nm <= 0:
@@ -311,9 +367,11 @@ def _reflect(
     if not isinstance(incident, Incident):
         incident = Incident(tuple(incident))
     if method == "berreman":
-        matrix, a_est, b_est, cos_inc, rot = _berreman(cell, director, wavelength_nm, incident)
+        matrix, a_est, b_est, cos_inc, rot, branching = _berreman(cell, director, wavelength_nm, incident,
+                                                                  branching=True)
     elif method == "jones":
         matrix, a_est, b_est, cos_inc, rot = _jones(cell, director, wavelength_nm, incident)
+        branching = _Branching()
     else:
         raise ValueError("method is 'berreman' or 'jones'")
 
@@ -363,4 +421,4 @@ def _reflect(
             "phase_convention": "exp(-i omega t); field multiplied by exp(+i phase)",
         },
     )
-    return result, a_est, b_est
+    return result, branching

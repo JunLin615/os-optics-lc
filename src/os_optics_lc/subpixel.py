@@ -275,22 +275,24 @@ def subpixel_field(
         profiles = _solve_voltages(cell, extra.tolist(), n_z, tol)
         rows = [_reflect(cell, wavelength_nm, director=profiles[float(v)], incident=incident, method=method)
                 for v in extra]
-        results = [r for r, _, _ in rows]
-        # the extra voltages' phases on the levels' branch, continuous in voltage (LookupTable, *Branch*)
+        results = [r for r, _ in rows]
+        # the extra voltages' phases on the levels' branch (LookupTable, *Branch*)
         turns = branch.added_turns(level_points, [_Point.of(v, profiles[float(v)], row) for v, row in zip(extra, rows)])
-        phase = np.array([r.phase_rad for r in results]) + 2 * math.pi * turns[:, 0]
-        ortho = np.array([r.orthogonal_phase_rad for r in results]) + 2 * math.pi * turns[:, 1]
+        phase = np.array([r.phase_rad for r in results]) + 2 * math.pi * turns
+        ortho = np.array([r.orthogonal_phase_rad for r in results])
         index[off] = drive.levels + np.searchsorted(extra, voltages[off])
-        table = _extend(levels_table, extra, results, tuple(profiles[float(v)] for v in extra), phase, ortho)
+        table = _extend(levels_table, extra, results, tuple(profiles[float(v)] for v in extra), phase, ortho,
+                        branch.note())
+        branch.finish(table.voltages_v, table.phase_rad, table.orthogonal_phase_rad)
     x_mm, y_mm = sample_centres_mm((pattern.shape[1], pattern.shape[0]), (px, py), fill, (sx, sy))
     return SubpixelField(table=table, drive_levels=drive.levels, index=index, voltages_v=voltages, levels=pattern,
                          oversampling=(sx, sy), pitch_mm=(px, py), fill_factor=fill, fringing_um=sigma, x_mm=x_mm, y_mm=y_mm)
 
 
 def _extend(table: LookupTable, voltages: np.ndarray, results, directors, phase: np.ndarray,
-            ortho: np.ndarray) -> LookupTable:
+            ortho: np.ndarray, branch: dict) -> LookupTable:
     """``table`` with the responses at ``voltages`` appended as rows ``len(table.levels) ..``, their two phases
-    ``phase`` and ``ortho`` (on the table's branch)."""
+    ``phase`` and ``ortho`` (on the table's branch), and ``branch`` as its ``sampling["phase_branch"]``."""
 
     def stack(name: str, extra) -> np.ndarray:
         return np.concatenate([getattr(table, name), np.array(extra)])
@@ -298,6 +300,7 @@ def _extend(table: LookupTable, voltages: np.ndarray, results, directors, phase:
     sampling = dict(table.sampling)
     sampling["director_max_residual"] = max(sampling.get("director_max_residual", 0.0), max(d.residual for d in directors))
     sampling["director_max_step_rad"] = max(sampling.get("director_max_step_rad", 0.0), max(d.step_rad for d in directors))
+    sampling["phase_branch"] = branch
     return LookupTable(
         wavelength_nm=table.wavelength_nm,
         levels=np.arange(len(table.levels) + len(voltages)),

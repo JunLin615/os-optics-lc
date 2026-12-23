@@ -21,7 +21,7 @@ device frame, fields normalized to an ideal mirror at the reference plane.
 
 from ._version import __version__
 from .cell import EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, freedericksz_threshold_v
-from .device import LookupTable, PatternField, lookup_table, pattern_field
+from .device import LookupTable, PatternField, PhaseBranchWarning, lookup_table, pattern_field
 from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .fit import StrokeFit, fit_stroke
@@ -40,6 +40,7 @@ __all__ = [
     "LookupTable",
     "Material",
     "PatternField",
+    "PhaseBranchWarning",
     "PhaseOnlyFidelity",
     "ReflectionResult",
     "StrokeFit",
