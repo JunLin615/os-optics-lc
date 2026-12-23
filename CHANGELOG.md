@@ -63,6 +63,19 @@
 
 ### Fixed
 
+- **Absorbing cover layers at oblique incidence (#36).** The Berreman path refuses only incidence beyond total internal
+  reflection in the liquid crystal. A cover layer of index below the tangential index, such as a thin metal (which
+  absorbs and has no total internal reflection) or a lossless low-index layer past its critical angle (frustrated total
+  internal reflection), was refused with a misleading message; its transfer matrix is exact for both and they now
+  compute (checked against an s / p thin-film recursion at 0, 30 and 60 deg). The phase estimate takes `Re q` of each
+  cover's complex normal wavenumber. A cover that attenuates the field beyond floating-point range is refused with
+  a clear message instead of a NaN error. **Tables keep their phases continuous in voltage:** behind a strongly
+  absorbing cover the front reflection can dominate, and levels each put on their own round-trip estimate's branch
+  jumped by `2 pi` between neighbouring voltages (6.2 rad steps at 40 deg for `k = 0.5`, `t = 0.3 um`). `lookup_table`
+  (and the sub-pixel rows between levels) now carries each phase's departure from its estimate up the voltages from
+  the lowest one, solving voltages in between where neighbours are too far apart, so a 2-level table finds the branch
+  of a fine one. Lossless and weakly absorbing stacks (an ITO film) keep every level's phase bit for bit, and every
+  default payload is unchanged.
 - **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
   `temperature_sensitivity`) refuses a `thermal` that is not a `Thermal` with a `ValueError` instead of an
   `AttributeError`. `Material.indices` refuses `n_e <= n_o` at the wavelength asked for: a linear thermal model that

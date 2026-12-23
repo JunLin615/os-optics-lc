@@ -50,9 +50,9 @@ import numpy as np
 from scipy.special import erf
 
 from .cell import Cell, DriveMap
-from .device import LookupTable, PhaseReference, _solve_voltages, lookup_table
+from .device import LookupTable, PhaseReference, _lookup_table, _Point, _solve_voltages
 from .director import DEFAULT_N_Z, DEFAULT_TOL
-from .optics import Incident, Method, reflect
+from .optics import Incident, Method, _reflect
 
 #: The most samples per pixel along either axis (the os-optics contract's ``MAX_SUBPIXEL_OVERSAMPLING``).
 MAX_OVERSAMPLING = 16
@@ -266,22 +266,31 @@ def subpixel_field(
     if incident is None:
         a = math.radians(cell.alignment_azimuth_deg)
         incident = Incident((math.cos(a), math.sin(a)))
-    levels_table = lookup_table(cell, drive, wavelength_nm, incident=incident, method=method, n_z=n_z, tol=tol)
+    levels_table, branch, level_points = _lookup_table(cell, drive, wavelength_nm, levels=None, incident=incident,
+                                                     method=method, n_z=n_z, tol=tol)
     extra = np.unique(voltages[off])
     index = own_level.copy()
     table = levels_table
     if extra.size:
         profiles = _solve_voltages(cell, extra.tolist(), n_z, tol)
-        results = [reflect(cell, wavelength_nm, director=profiles[float(v)], incident=incident, method=method) for v in extra]
+        rows = [_reflect(cell, wavelength_nm, director=profiles[float(v)], incident=incident, method=method)
+                for v in extra]
+        results = [r for r, _, _ in rows]
+        # the extra voltages' phases on the levels' branch, continuous in voltage (LookupTable, *Branch*)
+        turns = branch.added_turns(level_points, [_Point.of(v, profiles[float(v)], row) for v, row in zip(extra, rows)])
+        phase = np.array([r.phase_rad for r in results]) + 2 * math.pi * turns[:, 0]
+        ortho = np.array([r.orthogonal_phase_rad for r in results]) + 2 * math.pi * turns[:, 1]
         index[off] = drive.levels + np.searchsorted(extra, voltages[off])
-        table = _extend(levels_table, extra, results, tuple(profiles[float(v)] for v in extra))
+        table = _extend(levels_table, extra, results, tuple(profiles[float(v)] for v in extra), phase, ortho)
     x_mm, y_mm = sample_centres_mm((pattern.shape[1], pattern.shape[0]), (px, py), fill, (sx, sy))
     return SubpixelField(table=table, drive_levels=drive.levels, index=index, voltages_v=voltages, levels=pattern,
                          oversampling=(sx, sy), pitch_mm=(px, py), fill_factor=fill, fringing_um=sigma, x_mm=x_mm, y_mm=y_mm)
 
 
-def _extend(table: LookupTable, voltages: np.ndarray, results, directors) -> LookupTable:
-    """``table`` with the responses at ``voltages`` appended as rows ``len(table.levels) ..``."""
+def _extend(table: LookupTable, voltages: np.ndarray, results, directors, phase: np.ndarray,
+            ortho: np.ndarray) -> LookupTable:
+    """``table`` with the responses at ``voltages`` appended as rows ``len(table.levels) ..``, their two phases
+    ``phase`` and ``ortho`` (on the table's branch)."""
 
     def stack(name: str, extra) -> np.ndarray:
         return np.concatenate([getattr(table, name), np.array(extra)])
@@ -294,9 +303,9 @@ def _extend(table: LookupTable, voltages: np.ndarray, results, directors) -> Loo
         levels=np.arange(len(table.levels) + len(voltages)),
         voltages_v=stack("voltages_v", voltages),
         jones=stack("jones", [r.jones_matrix for r in results]),
-        phase_rad=stack("phase_rad", [r.phase_rad for r in results]),
-        orthogonal_phase_rad=stack("orthogonal_phase_rad", [r.orthogonal_phase_rad for r in results]),
-        retardance_rad=stack("retardance_rad", [r.retardance_rad for r in results]),
+        phase_rad=stack("phase_rad", phase),
+        orthogonal_phase_rad=stack("orthogonal_phase_rad", ortho),
+        retardance_rad=stack("retardance_rad", phase - ortho),
         amplitude=stack("amplitude", [r.amplitude for r in results]),
         orthogonal_amplitude=stack("orthogonal_amplitude", [r.orthogonal_amplitude for r in results]),
         cross_amplitude=stack("cross_amplitude", [r.cross_amplitude for r in results]),

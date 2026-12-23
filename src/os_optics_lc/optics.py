@@ -23,14 +23,17 @@ Methods:
 * ``"berreman"``: an own implementation of the Berreman 4x4 transfer-matrix method (Berreman, J. Opt. Soc.
   Am. 62, 502 (1972)) on the director's midpoint sublayers plus the plain cover layers, with the mirror as a perfect
   electric conductor scaled by ``sqrt(mirror_reflectance)`` in the eigenmode basis of the bottom sublayer. Rigorous
-  for a stratified medium at polar angles up to ``MAX_POLAR_DEG`` (80 deg), short of total internal reflection:
-  includes interface and gradient reflections (Fabry-Perot effects) and the coupling of the eigenmodes at oblique
-  incidence. Interface reflections make the phase ripple with gap and voltage
+  for a stratified medium at polar angles up to ``MAX_POLAR_DEG`` (80 deg), short of total internal reflection in the
+  liquid crystal: includes interface and gradient reflections (Fabry-Perot effects) and the coupling of the eigenmodes
+  at oblique incidence. A cover layer may carry an evanescent or absorbed wave (a low-index layer past its critical
+  angle: frustrated total internal reflection; an absorbing one at any angle): its transfer matrix is exact for
+  those too. Interface reflections make the phase ripple with gap and voltage
   (an extraordinary wave meets an index step wherever the declared stack is not matched to it).
 """
 
 from __future__ import annotations
 
+import cmath
 import math
 from dataclasses import dataclass, field
 from typing import Literal
@@ -79,6 +82,10 @@ class ReflectionResult:
     * ``phase_rad``: phase of the modulated-axis element ``R_aa`` (unwrapped onto the branch of the WKB estimate of
       the round-trip optical path, so it is the full round-trip phase, e.g. ``2 k0 n_e d`` for an undeformed ECB
       cell); ``orthogonal_phase_rad``: the same for ``R_bb``; ``retardance_rad = phase_rad - orthogonal_phase_rad``.
+      The estimate adds ``2 k0 t Re q`` for each cover layer, ``q = sqrt((n + i k)^2 - xi^2)`` its normal wavenumber
+      over ``k0``. Behind a strongly absorbing cover the front reflection can dominate and the phase stop following
+      the estimate: a :func:`~os_optics_lc.lookup_table` keeps its levels on one branch continuous in voltage instead
+      (:class:`~os_optics_lc.LookupTable`, *Branch*).
     * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
     * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
     * ``stokes``: ``(S0, S1, S2, S3)`` of ``field`` in the device frame, ``S3 = 2 Im(conj(E_x) E_y)`` (``S1 > 0``:
@@ -162,6 +169,16 @@ def _isotropic_modes(n: float, xi: float) -> tuple[np.ndarray, np.ndarray]:
     return down, up
 
 
+def _propagation_index(n: float, k: float, xi: float) -> float:
+    """``Re q``, ``q = sqrt((n + i k)^2 - xi^2)`` the principal root (``Im q > 0`` for an absorbing layer): the phase a
+    plane wave gains per ``k0`` of depth in an isotropic layer, 0 for an evanescent wave in a lossless layer past its
+    critical angle. The lossless propagating case is the real square root itself."""
+
+    if k == 0:
+        return math.sqrt(n * n - xi * xi) if xi < n else 0.0
+    return cmath.sqrt(complex(n, k) ** 2 - xi * xi).real
+
+
 def _wkb_phases(eigs: np.ndarray, n_o: float, xi: float, k0: float, h: float) -> tuple[float, float]:
     """Round-trip extraordinary and ordinary phases summed over the sublayers (no reflections): ``k0 h (q_up -
     q_down)`` per mode family. The ordinary pair is the one nearest ``+-sqrt(n_o^2 - xi^2)``."""
@@ -183,9 +200,11 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
     k0 = 2 * math.pi / (wavelength_nm * 1e-3)  # 1/um
     psi = math.radians(incident.azimuth_deg)
     xi = n_i * math.sin(math.radians(incident.polar_deg))
-    for n in [n_o, n_e, *(layer.index for layer in cell.cover_layers)]:
-        if xi >= n:
-            raise ValueError("the incidence is beyond total internal reflection in the stack: not modelled")
+    # The liquid crystal's modes must propagate (their order and the phase estimate need it); a cover layer's
+    # transfer matrix is exact for an evanescent or absorbed wave as well.
+    if xi >= n_o:
+        raise ValueError(f"the incidence is beyond total internal reflection in the liquid crystal (n_i sin(polar) "
+                         f"{xi:.9g} >= n_o {n_o:.9g}): not modelled")
     h = director.gap_um / director.n_z
     eps = _dielectric(n_o, n_e, director.tilt_mid_rad, math.radians(director.azimuth_deg) - psi)
     delta = _berreman_matrix(eps, xi)
@@ -206,7 +225,10 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
         n_c = layer.complex_index
         eps_c = np.eye(3)[None] * (n_c * n_c)
         transfer = expm(1j * k0 * layer.thickness_um * _berreman_matrix(eps_c, xi)[0]) @ transfer
-        cover_phase += 2 * k0 * layer.thickness_um * math.sqrt(layer.index * layer.index - xi * xi)
+        cover_phase += 2 * k0 * layer.thickness_um * _propagation_index(layer.index, layer.extinction, xi)
+    if not np.all(np.isfinite(transfer)):
+        raise ValueError("the cover layers attenuate the field beyond floating-point range (a thick absorbing or "
+                         "evanescent layer): no light reaches the liquid crystal")
 
     down, up = _isotropic_modes(n_i, xi)
     system = np.concatenate([transfer @ bottom, -up], axis=1)
@@ -259,6 +281,24 @@ def reflect(
     """Reflect ``incident`` off ``cell`` at ``wavelength_nm`` with the liquid crystal at ``voltage_v`` (solved here) or in
     a given ``director`` state. See the module docstring for conventions and methods."""
 
+    return _reflect(cell, wavelength_nm, voltage_v=voltage_v, director=director, incident=incident, method=method,
+                    n_z=n_z, tol=tol)[0]
+
+
+def _reflect(
+    cell: Cell,
+    wavelength_nm: float,
+    *,
+    voltage_v: float | None = None,
+    director: DirectorProfile | None = None,
+    incident: Incident | tuple[complex, complex] = Incident(),
+    method: Method = "jones",
+    n_z: int = DEFAULT_N_Z,
+    tol: float = DEFAULT_TOL,
+) -> tuple[ReflectionResult, float, float]:
+    """:func:`reflect`, and the round-trip phase estimates of the two axes whose branches its phases take (the WKB
+    phases plus the cover layers'): a table puts its levels on one continuous branch from them."""
+
     wavelength_nm = float(wavelength_nm)
     if not math.isfinite(wavelength_nm) or wavelength_nm <= 0:
         raise ValueError("wavelength_nm must be positive")
@@ -292,7 +332,7 @@ def reflect(
     stokes = np.array([s0, abs(ex) ** 2 - abs(ey) ** 2, 2 * (np.conj(ex) * ey).real, 2 * (np.conj(ex) * ey).imag])
     azimuth = 0.5 * math.degrees(math.atan2(stokes[2], stokes[1])) if s0 > 0 else 0.0
     ellipticity = 0.5 * math.degrees(math.asin(max(-1.0, min(1.0, stokes[3] / s0)))) if s0 > 0 else 0.0
-    return ReflectionResult(
+    result = ReflectionResult(
         wavelength_nm=wavelength_nm,
         voltage_v=director.voltage_v,
         incident=incident,
@@ -323,3 +363,4 @@ def reflect(
             "phase_convention": "exp(-i omega t); field multiplied by exp(+i phase)",
         },
     )
+    return result, a_est, b_est
