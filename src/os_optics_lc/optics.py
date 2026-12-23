@@ -84,8 +84,9 @@ class ReflectionResult:
       cell); ``orthogonal_phase_rad``: the same for ``R_bb``; ``retardance_rad = phase_rad - orthogonal_phase_rad``.
       The estimate adds ``2 k0 t Re q`` for each cover layer, ``q = sqrt((n + i k)^2 - xi^2)`` its normal wavenumber
       over ``k0``. Each phase is rounded to its estimate on its own, so behind a thin metal front, a strongly absorbing
-      cover or a high-finesse stack the phases of neighbouring voltages can be whole turns apart; a Berreman
-      :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage
+      cover or a high-finesse stack the phases of neighbouring voltages can be whole turns apart; where the
+      extraordinary and the ordinary wave are decoupled (normal incidence, or incidence in the director's plane), a
+      Berreman :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage
       (:class:`~os_optics_lc.LookupTable`, *Branch*).
     * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
     * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
@@ -207,7 +208,11 @@ class _Branching:
     (:func:`_e_sweep`): ``centre``, the centre of the circle it traces, and ``offset``, its phase about it,
     ``angle(R / centre)``; ``slope``, ``a1 / b0``, and ``slope_offset``, ``angle(R / slope)`` (at ``w = 1``);
     ``margin``, ``(log|a1 / a0|, log|b0 / b1|)``, positive where the zero, resp. no pole, lies in ``|w| < 1``;
-    ``estimate``: the round-trip estimates of the two phases (:func:`reflect` puts each phase on its branch)."""
+    ``estimate``: the round-trip estimates of the two phases (:func:`reflect` puts each phase on its branch).
+    ``coupling`` (:func:`_coupling`): how far the stack is from splitting exactly into the two probe channels, ``a``
+    with the mirror's extraordinary wave and ``b`` with the ordinary one, in the layers and in that mode; 0 where it
+    splits (normal incidence, or the director in the plane of incidence and the probes along and across it), NaN where
+    not computed."""
 
     winding: tuple[int, int] | None = None
     centre: tuple[complex, complex] | None = None
@@ -216,6 +221,49 @@ class _Branching:
     slope_offset: tuple[float, float] | None = None
     margin: tuple[tuple[float, float], tuple[float, float]] | None = None
     estimate: tuple[float, float] | None = None
+    coupling: tuple[float, float] = (math.nan, math.nan)
+
+
+#: The largest coupling (:func:`_coupling`) between the two probe channels with which a table takes the extraordinary
+#: and the ordinary wave as decoupled (:class:`~os_optics_lc.LookupTable`, *Branch*), in the layers' Berreman matrices
+#: and in the mirror's extraordinary mode. The layers: geometries that decouple exactly give rounding only
+#: (``cos(pi/2)`` and the turn into the probe frame: below ``1e-14``), while a director or a probe turned out of the
+#: plane of incidence by an angle ``x`` gives about ``x`` times the anisotropy (``x xi^2`` for an isotropic layer), so
+#: ``1e-12`` admits misalignments of that order only. The mode: an eigenvector of the bottom sublayer is pure to
+#: rounding over the gap between its two eigenvalues, which can be as small as ``1e-9 q_o`` before the mirror sublayer
+#: counts as degenerate (and the table claims no regime), so ``1e-6`` is far above that rounding; with the layers
+#: decoupled, an impure mode moves ``R_aa`` only through the layers' coupling, so by rounding. A coupling within these
+#: converts about ``k0 L |Delta| 1e-12`` of the field per pass (``L`` the stack's thickness: of order ``1e-7`` at most
+#: for a stack thinner than a millimetre, metal included), and ``R_aa`` changes only by what converts there and back,
+#: its square: even a resonance of finesse ``1e6`` keeps that far below the ``2 pi - BRANCH_STEP_RAD`` an anchor would
+#: have to move to alias a turn.
+DECOUPLED_TOL = (1e-12, 1e-6)
+
+
+def _coupling(deltas: np.ndarray, probe_angle_rad: float, e_mode: np.ndarray) -> tuple[float, float]:
+    """How far the stack is from splitting into the two probe channels (exactly 0 where it does): the largest, over
+    the media's Berreman matrices ``deltas`` (incidence frame, shape (M, 4, 4)), of the entries that couple
+    ``(E_a, eta_b)`` with ``(E_b, eta_a)`` once the matrix is written in the probe frame (turned by
+    ``probe_angle_rad``), each relative to its matrix's largest entry; and the fraction of the mirror's extraordinary
+    mode ``e_mode`` (incidence frame) that lies on the ``b`` channel. Where both vanish every layer, the incident
+    medium and the mirror keep ``a`` and ``b`` apart, ``a`` carries the extraordinary wave alone, and the modulated
+    element ``R_aa`` is exactly the scalar round trip of :class:`~os_optics_lc.LookupTable`, *Branch*."""
+
+    c, s = math.cos(probe_angle_rad), math.sin(probe_angle_rad)
+    turn = np.zeros((4, 4))
+    turn[:2, :2] = turn[2:, 2:] = [[c, -s], [s, c]]
+    probed = turn.T @ deltas @ turn  # Psi = turn @ (E_a, E_b, eta_a, eta_b)
+    a, b = [0, 3], [1, 2]
+    cross = np.maximum(np.abs(probed[:, a][:, :, b]).max(axis=(1, 2)), np.abs(probed[:, b][:, :, a]).max(axis=(1, 2)))
+    mode = turn.T @ e_mode
+    return (float(np.max(cross / np.abs(probed).max(axis=(1, 2)))),
+            float(np.linalg.norm(mode[b]) / np.linalg.norm(mode)))
+
+
+def _decoupled(coupling: tuple[float, float]) -> bool:
+    """Whether a :func:`_coupling` is within ``DECOUPLED_TOL`` (False for NaN)."""
+
+    return all(c <= tol for c, tol in zip(coupling, DECOUPLED_TOL))
 
 
 def _log_ratio(x: complex, y: complex) -> float:
@@ -227,7 +275,7 @@ def _log_ratio(x: complex, y: complex) -> float:
 
 
 def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra_up: np.ndarray, pec_row: np.ndarray,
-             probes: np.ndarray, estimate: tuple[float, float]) -> _Branching:
+             probes: np.ndarray, estimate: tuple[float, float], coupling: tuple[float, float]) -> _Branching:
     """The :class:`_Branching` of the two elements ``R_jj = -p_j^T X[2:] p_j`` (``X = system^-1 down`` = ``solved``,
     ``p_j`` the columns of ``probes``) under the rank-one change ``system(w) = system + (w - 1) u v^T`` that multiplies
     the mirror's extraordinary reflection by ``w`` (``u = transfer @ extra_up``, ``v`` = ``pec_row`` on the first two
@@ -256,7 +304,7 @@ def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra
         slope_offsets.append(float(np.angle(alpha / slope)) if slope != 0 and cmath.isfinite(slope) else math.nan)
         margins.append((_log_ratio(a1, a0), _log_ratio(b0, b1)))
     return _Branching(tuple(windings), tuple(centres), tuple(offsets), tuple(slopes), tuple(slope_offsets),
-                      tuple(margins), estimate)
+                      tuple(margins), estimate, coupling)
 
 
 def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident, *,
@@ -287,10 +335,12 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
     for step in steps:
         transfer = step @ transfer
     cover_phase = 0.0
+    cover_deltas = []
     for layer in reversed(cell.cover_layers):
         n_c = layer.complex_index
         eps_c = np.eye(3)[None] * (n_c * n_c)
-        transfer = expm(1j * k0 * layer.thickness_um * _berreman_matrix(eps_c, xi)[0]) @ transfer
+        cover_deltas.append(_berreman_matrix(eps_c, xi)[0])
+        transfer = expm(1j * k0 * layer.thickness_um * cover_deltas[-1]) @ transfer
         cover_phase += 2 * k0 * layer.thickness_um * _propagation_index(layer.index, layer.extinction, xi)
     if not np.all(np.isfinite(transfer)):
         raise ValueError("the cover layers attenuate the field beyond floating-point range (a thick absorbing or "
@@ -313,10 +363,14 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
     e_col = int(np.argmax(np.abs(q_up - q_o)))
     if abs(q_up[e_col] - q_up[1 - e_col]) <= 1e-9 * q_o:  # degenerate: no extraordinary wave to tell
         return matrix, a_est, b_est, cos_inc, rot, _Branching()
+    probe_angle = math.radians(cell.alignment_azimuth_deg) - psi
+    media = np.concatenate([delta, np.array(cover_deltas).reshape(-1, 4, 4),
+                            _berreman_matrix(np.eye(3)[None] * (n_i * n_i), xi)])
+    coupling = _coupling(media, probe_angle, v_up[:, e_col])
     axis = _rotation(math.radians(cell.alignment_azimuth_deg))
     return matrix, a_est, b_est, cos_inc, rot, _e_sweep(system, np.linalg.solve(system, down), transfer,
                                                         math.sqrt(cell.mirror_reflectance) * v_up[:, e_col],
-                                                        pec[e_col], rot.T @ axis, (a_est, b_est))
+                                                        pec[e_col], rot.T @ axis, (a_est, b_est), coupling)
 
 
 def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident):

@@ -22,7 +22,7 @@ import numpy as np
 
 from .cell import Cell, DriveMap
 from .director import DEFAULT_N_Z, DEFAULT_TOL, DirectorProfile, solve_director
-from .optics import Incident, Method, _reflect
+from .optics import Incident, Method, _decoupled, _reflect
 
 PhaseReference = Literal["MIRROR", "ORTHOGONAL"]
 
@@ -35,10 +35,25 @@ class LookupTable:
     convergence metadata, and ``sampling["cell"]`` the :class:`Cell` the table was computed for.
 
     Branch. :func:`~os_optics_lc.reflect` puts each phase on the branch of its round-trip estimate (the WKB phase
-    through the liquid crystal plus the cover layers'), level by level. A Berreman table puts its modulated phases on
-    one branch continuous in voltage instead: the lowest voltage keeps :func:`~os_optics_lc.reflect`'s value, and every
-    level differs from its :func:`~os_optics_lc.reflect` value by whole turns, by none (bit for bit) wherever those are
-    continuous already.
+    through the liquid crystal plus the cover layers'), level by level. Where the extraordinary and the ordinary wave
+    are decoupled, a Berreman table puts its modulated phases on one branch continuous in voltage instead: the lowest
+    voltage keeps :func:`~os_optics_lc.reflect`'s value, and every level differs from its
+    :func:`~os_optics_lc.reflect` value by whole turns, by none (bit for bit) wherever those are continuous already.
+    Where they couple, every level keeps :func:`~os_optics_lc.reflect`'s value bit for bit (``"unresolved"``, below).
+
+    Decoupling, per level (and per voltage the table solves in between): the stack splits into the two probe channels,
+    ``a`` (the alignment axis) carrying the extraordinary wave alone and ``b`` the ordinary one, when every layer's
+    Berreman matrix, written in the probe frame, has no entry coupling ``(E_a, eta_b)`` with ``(E_b, eta_a)``, and the
+    mirror's extraordinary mode lies on ``a``. That holds exactly at normal incidence (the director has no twist), and
+    at oblique incidence in the director's plane; across it only for an untilted director, which a voltage tilts;
+    anywhere else a tilted director couples e and o, and so do the isotropic layers when ``a`` is neither s nor p. The
+    table measures both couplings directly and takes the waves as decoupled within ``optics.DECOUPLED_TOL`` (``1e-12``
+    for the layers, rounding being below ``1e-14`` where they decouple; ``1e-6`` for the mode's impurity, which the
+    eigenvector of a nearly degenerate mirror sublayer carries by rounding; the tolerance's note gives the bound on what
+    such a coupling could do). Under coupling the extraordinary phase also enters ``a0``, ``a1``, ``b0`` and ``b1``
+    through e-o conversion, so the anchors below (the round-trip factor and the circle's centre) can themselves wind by
+    about ``2 pi`` between neighbouring levels, and the wrapped rest the table carries would alias that winding: no
+    regime is claimed there.
 
     The test, per level: with the mirror's reflection of the extraordinary wave multiplied by ``w``, an element is the
     Moebius map ``R(w) = (a0 + a1 w) / (b0 + b1 w)`` (exactly: the change is of rank one), with no pole in ``|w| < 1``
@@ -46,49 +61,51 @@ class LookupTable:
     stack (cover reflection ``r`` from above, ``r'`` from below, transmissions ``t``, ``t'``, round-trip reflection
     ``z`` at the foot of the cover) ``R = (r + (t t' - r r') z w) / (1 - r' z w)``: one zero when
     ``|z| |t t' - r r'| > |r|``, the attenuated round trip outweighing the front reflection. A lossless cover has
-    ``|t t' - r r'| = 1``, so on a perfect mirror (``|z| = 1 > |r|``) the modulated element always turns where it is an
-    eigenpolarization (normal incidence, or a plane of incidence along or across the director).
+    ``|t t' - r r'| = 1``, so on a perfect mirror (``|z| = 1 > |r|``) the decoupled modulated element always turns.
 
-    Where the modulated element turns once at every level (``"round_trip"``), its zero ``z0`` lies in ``|w| < 1`` and
-    ``|b1| < |b0|``, so ``R(1) = (a1 / b0) (1 - z0) / (1 + b1 / b0)`` and each of the two last factors has a positive
-    real part: the phase is the argument of the round-trip factor ``a1 / b0`` (in the scalar stack ``(t t' - r r') z``)
-    plus an offset within ``(-pi, pi)``, ``angle(R / (a1 / b0))``, which is continuous in voltage while the regime
-    holds. The round-trip factor carries the liquid crystal's round trip but none of the stack's resonances (those are
-    in ``z0`` and ``b1 / b0``: a high-finesse Gires-Tournois stack, whose phase winds by ``2 pi`` inside a resonance
-    between two levels, gets that winding from each level's own offset). The table carries the factor's argument up the
-    voltages, each step the change of the round-trip estimate plus the wrapped rest (what the estimate leaves out: the
-    covers' own phase and that of the interfaces, which vary slowly with voltage), solving voltages in between where
-    that rest exceeds ``BRANCH_STEP_RAD`` (at most ``BRANCH_MAX_HALVINGS`` halvings of a step; running out is warned).
-    :func:`~os_optics_lc.reflect` rounds the phase to the estimate alone, which can sit far from the factor's argument
-    (behind a thin metal front, whose own phase is not the estimate's ``2 k0 t Re q``): its offset about the estimate
-    then crosses ``pi`` at some levels and puts them a whole turn off, which the table corrects.
+    Where the waves are decoupled and the modulated element turns once at every level (``"round_trip"``), its zero
+    ``z0`` lies in ``|w| < 1`` and ``|b1| < |b0|``, so ``R(1) = (a1 / b0) (1 - z0) / (1 + b1 / b0)`` and each of the two
+    last factors has a positive real part: the phase is the argument of the round-trip factor ``a1 / b0`` (in the scalar
+    stack ``(t t' - r r') z``) plus an offset within ``(-pi, pi)``, ``angle(R / (a1 / b0))``, which is continuous in
+    voltage while the regime holds. The round-trip factor carries the liquid crystal's round trip but none of the
+    stack's resonances (those are in ``z0`` and ``b1 / b0``: a high-finesse Gires-Tournois stack, whose phase winds by
+    ``2 pi`` inside a resonance between two levels, gets that winding from each level's own offset). The table carries
+    the factor's argument up the voltages, each step the change of the round-trip estimate plus the wrapped rest (what
+    the estimate leaves out: the covers' own phase and that of the interfaces, which vary slowly with voltage), solving
+    voltages in between where that rest exceeds ``BRANCH_STEP_RAD`` (at most ``BRANCH_MAX_HALVINGS`` halvings of a step;
+    running out is warned). :func:`~os_optics_lc.reflect` rounds the phase to the estimate alone, which can sit far from
+    the factor's argument (behind a thin metal front, whose own phase is not the estimate's ``2 k0 t Re q``): its offset
+    about the estimate then crosses ``pi`` at some levels and puts them a whole turn off, which the table corrects.
 
-    Where the modulated element has no zero inside at every level (``"centre"``), it stays on a circle that excludes 0
-    whatever the round trip: the front reflection outweighs the attenuated round trip (behind a strongly absorbing
-    cover, or a strong front reflection on a weak mirror), or, at oblique incidence off the director's plane, the
-    ordinary path dominates the element. Its phase then does not follow the estimate, and behind a strong absorber
-    per-level branches jump by ``2 pi`` between neighbouring voltages. The table gives it the argument of that circle's
-    centre plus its offset about it (less than ``pi / 2`` by the geometry of the circle), the centre's argument carried
-    continuously up the voltages in the same way with no prediction (the circle does not depend on the extraordinary
-    round trip's phase, nor the ordinary round trip on the voltage, so no Fabry-Perot resonance can wind the centre
-    between levels; at normal incidence on a lossless liquid crystal it does not move with the voltage at all).
+    Where the waves are decoupled and the modulated element has no zero inside at every level (``"centre"``), it stays
+    on a circle that excludes 0 whatever the round trip: the front reflection outweighs the attenuated round trip
+    (behind a strongly absorbing cover, or a strong front reflection on a weak mirror). Its phase then does not follow
+    the estimate, and behind a strong absorber per-level branches jump by ``2 pi`` between neighbouring voltages. The
+    table gives it the argument of that circle's centre plus its offset about it (less than ``pi / 2`` by the geometry
+    of the circle), the centre's argument carried continuously up the voltages in the same way with no prediction
+    (decoupled, the circle does not depend on the extraordinary round trip's phase, and the ordinary wave does not enter
+    the element, so no Fabry-Perot resonance can wind the centre between levels; on a lossless liquid crystal it hardly
+    moves with the voltage, not at all at normal incidence). Coupled, the centre takes the extraordinary phase through
+    e-o conversion and can wind.
 
-    Both regimes are exact up to the sampling of the carried argument: a level can be a whole turn off only if that
-    argument's rest moves by nearly a whole turn (at least ``2 pi - BRANCH_STEP_RAD``) between two voltages the table
-    takes as neighbours. The table also solves a voltage between two neighbours where the zero's or the pole's margin
-    (``log`` of its distance ratio to ``|w| = 1``, positive within the regime) is no larger than its change between
-    them, so the regime could change in between, and checks the regime there (within the halvings); finding another
-    regime there leaves the element unresolved. Tables of the same cell agree level by level when they share their
-    lowest voltage.
+    Both regimes are exact, in the decoupled stack, up to the sampling of the carried argument: a level can be a whole
+    turn off only if that argument's rest moves by nearly a whole turn (at least ``2 pi - BRANCH_STEP_RAD``) between two
+    voltages the table takes as neighbours. The table also solves a voltage between two neighbours where the zero's or
+    the pole's margin (``log`` of its distance ratio to ``|w| = 1``, positive within the regime) is no larger than its
+    change between them, so the regime could change in between, and checks the regime and the decoupling there (within
+    the halvings); finding another regime, or a coupling, there leaves the element unresolved. Tables of the same cell
+    agree level by level when they share their lowest voltage.
 
-    The orthogonal element, which does not turn with the extraordinary round trip, keeps
-    :func:`~os_optics_lc.reflect`'s branch, as does every Jones table (``"reflect"``, as for a Berreman table whose
-    mirror sublayer has degenerate modes at every level). Where the test gives no regime for the whole table, an element
-    keeps :func:`~os_optics_lc.reflect`'s per-level branches, unverified (``"unresolved"``): the modulated element turns
-    at some voltages and not at others (near critical coupling, or where strong polarization conversion at oblique
-    incidence hands it between the extraordinary and the ordinary path), or the orthogonal element turns at some. Those
-    branches are often continuous still; a :class:`PhaseBranchWarning` is issued where two rows neighbouring in voltage
-    then differ by more than ``pi``. ``sampling["phase_branch"]`` records the choice per element (``"reflect"``,
+    The orthogonal element, which does not turn with the extraordinary round trip, keeps :func:`~os_optics_lc.reflect`'s
+    branch, as does every Jones table (``"reflect"``, as for a Berreman table whose mirror sublayer has degenerate modes
+    at every level). Where the test gives no regime for the whole table, an element keeps
+    :func:`~os_optics_lc.reflect`'s per-level branches bit for bit, unverified (``"unresolved"``): e and o couple at
+    some level (oblique incidence off the director's plane), the modulated element turns at some voltages and not at
+    others (near critical coupling), or the orthogonal element turns at some. Each such row is the value a table had
+    before this branch rule (but where the cover-phase estimate of an absorbing layer at oblique incidence, now
+    ``Re q``, rounds differently), and those branches are often continuous still; a :class:`PhaseBranchWarning` is
+    issued where two rows neighbouring in voltage then differ by more than ``pi`` (a whole turn's jump, or a phase
+    sampled too coarsely to tell). ``sampling["phase_branch"]`` records the choice per element (``"reflect"``,
     ``"round_trip"``, ``"centre"`` or ``"unresolved"``) and whether the halvings ran out."""
 
     wavelength_nm: float
@@ -181,6 +198,7 @@ class _Point:
     slope_offset: float = math.nan
     estimate: float = math.nan
     margin: tuple[float, float] = (math.nan, math.nan)
+    coupling: tuple[float, float] = (math.nan, math.nan)
     track: float = math.nan
 
     @classmethod
@@ -190,7 +208,7 @@ class _Point:
             return cls(float(voltage), director, result.phase_rad, (None, None))
         return cls(float(voltage), director, result.phase_rad, branching.winding, branching.centre[0],
                    branching.offset[0], branching.slope[0], branching.slope_offset[0], branching.estimate[0],
-                   branching.margin[0])
+                   branching.margin[0], branching.coupling)
 
     def tracked(self, track: float) -> _Point:
         return dataclasses.replace(self, track=track)
@@ -204,10 +222,18 @@ class _Point:
         return self.slope_offset if regime == _ROUND_TRIP else self.offset
 
     def holds(self, regime: str) -> bool:
-        """Whether the point is in ``regime``: its modulated winding, and an anchor to carry."""
+        """Whether the point is in ``regime``: the extraordinary and the ordinary wave decoupled (``coupling`` within
+        ``optics.DECOUPLED_TOL``, so that the modulated element is the extraordinary wave's own), its modulated
+        winding, and an anchor to carry."""
 
         values = (self.slope_offset, self.estimate) if regime == _ROUND_TRIP else (self.offset,)
-        return self.winding[0] == _REGIME_WINDING[regime] and all(math.isfinite(v) for v in values)
+        return (_decoupled(self.coupling) and self.winding[0] == _REGIME_WINDING[regime]
+                and all(math.isfinite(v) for v in values))
+
+    def coupled(self) -> bool:
+        """Whether e and o couple at this point beyond ``optics.DECOUPLED_TOL`` (a point with windings only)."""
+
+        return self.winding[0] is not None and not _decoupled(self.coupling)
 
     def spare(self, regime: str) -> float:
         """How far (in ``log|.|``) the zero and the pole of the modulated element's Moebius map are from crossing
@@ -233,6 +259,7 @@ class _Branch:
     modulated: str = "reflect"
     orthogonal: str = "reflect"
     exhausted: bool = False
+    coupled: bool = False  # whether some point left unresolved has e and o coupled (for the warning's reason)
     _warned: set = field(default_factory=set)
 
     def point(self, voltage: float, director: DirectorProfile) -> _Point:
@@ -257,6 +284,7 @@ class _Branch:
         """Sets ``regime`` from the windings of the table's points, and which element's branch is left unresolved."""
 
         self._check_orthogonal(points)
+        self.coupled = any(p.coupled() for p in points)
         for regime in (_ROUND_TRIP, _CENTRE):
             if all(p.holds(regime) for p in points):
                 self.regime, self.modulated = regime, regime
@@ -285,6 +313,7 @@ class _Branch:
         voltage = 0.5 * (lo.voltage + hi.voltage)
         mid = self.point(voltage, solve_director(self.cell, voltage, n_z=self.n_z, tol=self.tol, initial=lo.director))
         if not mid.holds(regime):
+            self.coupled = self.coupled or mid.coupled()
             raise _Unresolved
         return self.change(lo, mid, halvings + 1) + self.change(mid, hi, halvings + 1)
 
@@ -325,6 +354,7 @@ class _Branch:
                 self.modulated = "unresolved"  # the levels had no windings (Jones), these rows have
             return turns
         if not all(p.holds(self.regime) for p in added):
+            self.coupled = self.coupled or any(p.coupled() for p in added)
             self.modulated = "unresolved"  # those rows keep reflect()'s branches; the levels keep the regime's
             return turns
         known = sorted(known, key=lambda p: p.voltage)
@@ -354,8 +384,10 @@ class _Branch:
             self._warn_once("halvings", f"a voltage step was halved BRANCH_MAX_HALVINGS ({BRANCH_MAX_HALVINGS}) times "
                             "and the phase branch between its ends is taken from a step larger than BRANCH_STEP_RAD")
         for name, element, values, why in (
-                ("modulated", self.modulated, phase, "it turns with the extraordinary round trip at some voltages and "
-                 "not at others (the front reflection or, off the director's plane, the ordinary path takes it over)"),
+                ("modulated", self.modulated, phase, "e and o couple (oblique incidence off the director's plane), so "
+                 "the extraordinary phase also enters through their conversion" if self.coupled else "it turns with "
+                 "the extraordinary round trip at some voltages and not at others (the front reflection takes it "
+                 "over)"),
                 ("orthogonal", self.orthogonal, ortho, "it turns with the extraordinary round trip at some voltages "
                  "(strong polarization conversion)")):
             if element == "unresolved" and len(order) > 1 and np.max(np.abs(np.diff(values[order]))) > math.pi:
