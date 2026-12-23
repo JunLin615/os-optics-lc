@@ -23,7 +23,13 @@ plane-wave power metric, which weighs the p tangential component by ``1 / cos^2`
 not the tangential, field along the modulated axis, so at oblique incidence its comparison here holds to second
 order in the angle.
 
-Per level (arrays indexed like ``table.levels``):
+Per level (arrays indexed like ``table.levels``). The formulas are those at normal incidence; at oblique incidence
+``matrix_error``, ``field_error`` and the two conversions are taken in the power metric ``W`` (above; the plane-wave
+flux of a tangential field ``v`` is ``v^H W v``): the norms are ``|v|_W = sqrt(v^H W v)``, ``matrix_error`` is the
+largest ``|E_g v|_W / |v|_W`` over every incident ``v`` (the square root of the largest generalized eigenvalue of
+``(E_g^H W E_g, W)``, over ``sqrt(R_m)``), and "orthogonal to ``J``" means ``W``-orthogonal. ``cross_ab``, ``cross_ba``,
+``orthogonal_amplitude_error`` and ``amplitude_ripple`` stay plain magnitudes of the tangential matrix elements at every
+incidence.
 
 * ``matrix_error``: ``||E_g||_2 / sqrt(R_m)``, the largest relative field error over every incident polarization.
 * ``field_error``: ``|E_g J| / |T_g J|`` for the declared incident Jones vector ``J`` (default: the table's).
@@ -36,7 +42,8 @@ Per level (arrays indexed like ``table.levels``):
   represents that; the difference of the two is the conversion the engine gets wrong.
 
 By default ``M_g`` is built from ``table`` itself: the error of the phase-only form at the table's own incidence.
-``engine_table`` builds it from another table, such as the normal-incidence one the engine is usually given.
+``engine_table`` builds it from another table, such as the normal-incidence one the engine is usually given, or one of
+the cell at another temperature (:func:`~os_optics_lc.at_temperature`, its gap expansion included).
 
 The report is a standalone function so :class:`~os_optics_lc.device.LookupTable` stays one-directional. It needs no
 os-optics; ``tests/test_fidelity.py`` checks ``M_g`` against the tables the engine contract accepts.
@@ -204,15 +211,21 @@ def phase_only_fidelity(
     error of using the normal-incidence table there; without it, the error of the phase-only table computed at that
     angle (``polar_deg`` of :func:`~os_optics_lc.engine.to_phase_response`). For light along the modulated axis the
     second is the smaller ``field_error``; off the planes of the two axes, where the phase-only form is already far off,
-    either can be. ``engine_table`` must hold the same levels at the same wavelength, of a cell with the same
-    alignment azimuth and mirror reflectance (it may differ otherwise, e.g. in temperature, to measure that)."""
+    either can be.
+
+    ``engine_table`` must hold the same levels at the same wavelength, of a cell with the same alignment azimuth and
+    mirror reflectance: those set the engine model's axes and its normalization (checked when the table records its
+    cell in ``sampling["cell"]``). Its cell may differ otherwise, in material and in gap: ``M_g`` takes only the
+    table's amplitude and retardance. So an ``engine_table`` of the cell at another temperature
+    (:func:`~os_optics_lc.at_temperature`, also with a nonzero ``gap_expansion_dt``) gives the error of the table the
+    engine holds when the device runs at the temperature of ``cell``. ``table`` itself must be of ``cell``: a table
+    that records no cell is checked by its gap."""
 
     own = table.sampling.get("cell")
     if own is not None and own != cell:
         raise ValueError("the table belongs to another cell (lookup_table records its cell in sampling['cell'])")
-    for t in (table, engine_table):
-        if t is not None and t.directors and abs(t.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
-            raise ValueError("the table belongs to a cell of another gap")
+    if table.directors and abs(table.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
+        raise ValueError("the table belongs to a cell of another gap")
     given = None if engine_table is None else engine_table.sampling.get("cell")
     if given is not None and (given.alignment_azimuth_deg != cell.alignment_azimuth_deg
                               or given.mirror_reflectance != cell.mirror_reflectance):

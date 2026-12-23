@@ -68,6 +68,11 @@
   plain tangential one. Normal-incidence reports are unchanged (#24).
 - **`phase_only_fidelity` cell checks.** `lookup_table` records its cell in `sampling["cell"]`; the report refuses a
   `table` of another cell, and an `engine_table` of a cell with another alignment azimuth or mirror reflectance (#28).
+- **`phase_only_fidelity(..., engine_table=...)` of another temperature.** An `engine_table` of the cell at another
+  temperature is accepted also when the thermal model expands the gap (`at_temperature` with a nonzero
+  `gap_expansion_dt`): the engine model takes only its amplitude and retardance, and its alignment azimuth and mirror
+  reflectance are still checked. `table` itself is still checked against the cell by its gap when it records no cell
+  (#39).
 - **LF checkouts.** A `.gitattributes` (`* text=auto eol=lf`) keeps LF line endings in every checkout, so a wheel built
   locally from a Windows checkout (`core.autocrlf=true`) has the same bytes as the release workflow's build of that
   commit (#9).
