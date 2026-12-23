@@ -287,7 +287,8 @@ def test_a_coarse_table_finds_the_branch_of_a_fine_one(polar):
 
 @pytest.mark.parametrize("cover, polar", [("absorber", 0.0), ("absorber", 40.0), ("silver", 0.0), ("silver", 40.0)])
 def test_a_coarse_table_halves_its_voltage_steps_to_the_branch_of_a_fine_one(cover, polar, monkeypatch):
-    # Force the halving: the same phases as without it, and a warning, noted in the table, when the halvings run out.
+    # Force the halving: the same phases as without it; where the halvings run out, the element is unresolved
+    # (reflect()'s rows), warned and noted in the table.
     # Behind the absorber the decoupled front reflection does not move with the voltage (in the plane of incidence as at
     # normal incidence), so nothing more is halved; behind silver the round-trip factor's rest does move.
     import os_optics_lc.device as device
@@ -309,8 +310,12 @@ def test_a_coarse_table_halves_its_voltage_steps_to_the_branch_of_a_fine_one(cov
     monkeypatch.setattr(device, "BRANCH_MAX_HALVINGS", 6)  # enough to follow the round trip in quarter turns
     with pytest.warns(PhaseBranchWarning, match="BRANCH_MAX_HALVINGS"):
         limited = lookup_table(cell, drive, WAVELENGTH, method="berreman", incident=incident)
+    # the halvings ran out: no branch is claimed, every row keeps reflect()'s
     assert limited.sampling["phase_branch"]["halvings_exhausted"]
-    np.testing.assert_allclose(limited.phase_rad, plain.phase_rad, rtol=0, atol=1e-9)
+    assert limited.sampling["phase_branch"]["modulated"] == "unresolved"
+    for row, director in enumerate(limited.directors):
+        assert limited.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman",
+                                                 incident=incident).phase_rad
 
 
 # A lossless high-finesse Gires-Tournois stack: the reflection turns with the liquid-crystal round trip, but inside a
@@ -550,10 +555,10 @@ def test_an_index_matched_front_leaves_the_regime_between_two_levels_far_from_it
 
 
 @pytest.mark.parametrize("reflectance, regime, stroke", [(0.85182, "round_trip", -12.783), (0.85002, "centre", -0.217)])
-def test_a_near_critical_table_is_certified_where_the_zero_keeps_its_side(reflectance, regime, stroke, monkeypatch):
+def test_a_near_critical_table_is_labelled_where_the_zero_keeps_its_side(reflectance, regime, stroke, monkeypatch):
     # The same silver cover on slightly stronger and weaker mirrors: the zero stays inside, resp. outside, |w| = 1
     # where its argument crosses 0, which the table solves (a margin of about 1e-3 at every level); its
-    # regime is certified, and the phases are the continuous ones.
+    # regime is labelled, and the phases are the continuous ones.
     from os_optics_lc import device
 
     crossings = []
@@ -569,11 +574,11 @@ def test_a_near_critical_table_is_certified_where_the_zero_keeps_its_side(reflec
     assert table.stroke_rad == pytest.approx(stroke, abs=1e-3)
 
 
-@pytest.mark.parametrize("dip_at, certified", [(math.pi, False), (math.pi / 2, True), (2.5, True)])
-def test_the_regime_certificate_solves_the_crossing_of_the_zero(dip_at, certified):
+@pytest.mark.parametrize("dip_at, labelled", [(math.pi, False), (math.pi / 2, True), (2.5, True)])
+def test_the_regime_check_solves_the_crossing_of_the_zero(dip_at, labelled):
     # A model of a near-critical element: the zero turns once per pi V against an estimate falling by 2 rad/V, its
     # margin 0.01 except for a narrow dip below 0 (out of the disk). Only where the dip contains a crossing of the
-    # zero's argument through 0 (V = pi) does the phase skip a turn; there the certificate fails, elsewhere it holds,
+    # zero's argument through 0 (V = pi) does the phase skip a turn; there the check fails, elsewhere it holds,
     # although no voltage the step resolution samples falls in the dip.
     from os_optics_lc import device
 
@@ -585,24 +590,70 @@ def test_the_regime_certificate_solves_the_crossing_of_the_zero(dip_at, certifie
                              zero=math.exp(-margin) * cmath.exp(-1j * estimate), estimate=estimate,
                              margin=(margin, 1.0), coupling=(0.0, 0.0))
 
-    sampled = []
+    sampled, crossing = [], []
 
     class Model(device._Branch):
         def _solve(self, voltage, seed):
-            sampled.append(voltage)
+            sampled.append((voltage, bool(crossing)))
             point = at(voltage)
             if not point.holds(self.regime):
                 raise device._Unresolved
             return point
 
+        def _crossing(self, *args):
+            crossing.append(True)
+            try:
+                return super()._crossing(*args)
+            finally:
+                crossing.pop()
+
     branch = Model(None, WAVELENGTH, Incident(), "berreman", 0, 0.0, regime="round_trip")
-    if certified:
-        assert branch.change(at(0.5), at(3.5)) == pytest.approx(-6.0, abs=1e-12)
+    if labelled:
+        assert branch.change(at(0.5), at(3.3)) == pytest.approx(-5.6, abs=1e-12)
     else:
         with pytest.raises(device._Unresolved):
-            branch.change(at(0.5), at(3.5))
-    steps = sorted(v for v in sampled if abs(math.sin(v)) > 1e-6)  # the step resolution's voltages
-    assert steps and all(abs(v - dip_at) > 0.1 for v in steps)
+            branch.change(at(0.5), at(3.3))
+    steps = [v for v, solving in sampled if not solving]  # the voltages of the steps and their midpoint checks
+    assert steps and all(at(v).margin[0] > 0 for v in steps)
+    assert any(solving for _, solving in sampled)  # the crossing at pi V solved
+
+
+# Sixth review: incidence from glass at 50 deg in the director's plane (decoupled), near critical coupling, 2 levels.
+# The round-trip estimate has a turning point, so the zero's argument has a smooth extremum, here just past 0: the zero
+# crosses the positive real axis twice, once outside |w| = 1 and once inside, and the continuous phase is a whole turn
+# from a "round_trip" table (strokes from a 12001-point continuation of R_aa). The estimate moves by less than pi / 2
+# over the whole range, so the previous revision took it as one step and labelled the table "round_trip".
+TURNING_POINTS = {
+    "silver-25": ((Layer(0.13, 0.025, "silver", extinction=3.9),), 3.06825, 0.66945, 4.0, -5.1881),
+    "ito": ((ITO,), 2.99290, 0.004357, 5.933, 6.8073),
+    "glass": ((GLASS,), 2.98816, 0.005953, 6.467, 6.6540),
+}
+
+
+@pytest.mark.parametrize("name", sorted(TURNING_POINTS))
+@pytest.mark.parametrize("min_steps", [None, 1])
+def test_a_turning_point_of_the_zeros_argument_past_the_axis_is_not_labelled(name, min_steps, monkeypatch):
+    # Never labelled a turn off: unresolved here (a sample inside the turn-back is out of the regime), reflect()'s rows.
+    # Also with the table's range taken as one step (min_steps 1): the midpoint check finds the turn-back.
+    from os_optics_lc import device
+
+    if min_steps is not None:
+        monkeypatch.setattr(device, "BRANCH_MIN_STEPS", min_steps)
+    covers, gap, reflectance, high, continuous = TURNING_POINTS[name]
+    cell = Cell(positive_material(), gap_um=gap, mode="ECB", pretilt_deg=2.0, cover_layers=covers, incident_index=1.52,
+                mirror_reflectance=reflectance)
+    incident = Incident((1, 0), polar_deg=50.0)
+    table = lookup_table(cell, DriveMap.linear(2, 0.0, high), WAVELENGTH, method="berreman", incident=incident)
+    branch = table.sampling["phase_branch"]
+    if branch["modulated"] == "round_trip":  # labelled: then on the continuous branch
+        assert table.stroke_rad == pytest.approx(continuous, abs=1e-3)
+    else:
+        assert branch["modulated"] == "unresolved"
+        for row, director in enumerate(table.directors):
+            assert table.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman",
+                                                   incident=incident).phase_rad
+        assert abs(table.stroke_rad - continuous) == pytest.approx(2 * math.pi, abs=1e-3)  # reflect()'s: a turn off
+    assert branch["modulated"] == "unresolved"  # as it is now
 
 
 def test_reflects_rounding_is_off_by_whole_turns_behind_silver():

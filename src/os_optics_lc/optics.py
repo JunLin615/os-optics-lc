@@ -86,8 +86,8 @@ class ReflectionResult:
       over ``k0``. Each phase is rounded to its estimate on its own, so behind a thin metal front, a strongly absorbing
       cover or a high-finesse stack the phases of neighbouring voltages can be whole turns apart; where the
       extraordinary and the ordinary wave are decoupled (normal incidence, or incidence in the director's plane), a
-      Berreman :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage where it can
-      certify one (:class:`~os_optics_lc.LookupTable`, *Branch*).
+      Berreman :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage where its
+      sampled check of the regime holds (:class:`~os_optics_lc.LookupTable`, *Branch*).
     * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
     * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
     * ``stokes``: ``(S0, S1, S2, S3)`` of ``field`` in the device frame, ``S3 = 2 Im(conj(E_x) E_y)`` (``S1 > 0``:

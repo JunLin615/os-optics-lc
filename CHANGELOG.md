@@ -99,24 +99,33 @@
   with the mirror's extraordinary reflection removed: the covers' reflection plus the liquid crystal's own, which move
   with the voltage and can wind it, by 11 to 39 rad over 0 to 5 V behind a front matched to the liquid crystal's
   surface index) carried continuously up the voltages, plus an offset within `(-pi, pi)`: a 2-level table finds the branch of a fine one,
-  and so do the sub-pixel rows between levels. Between two levels the regime is certified, not inferred from the
+  and so do the sub-pixel rows between levels. Between two levels the regime is checked, not inferred from the
   levels: the carried phase is the continuous one unless the zero crosses the positive real axis on the wrong side of
-  `|w| = 1` in between, so in every step, in both regimes, the table follows the zero's argument (halving the step
-  until it and the round-trip estimate each move by at most a quarter turn) and solves the voltage of each of its
-  crossings through a multiple of `2 pi`, where the zero must lie on the regime's side by at least `1e-6` in `log`.
-  No step is taken as clear from its ends: the zero's distance to `|w| = 1` can change by any amount between two
-  levels (behind a front matched to the liquid crystal's surface index it is inside `|w| < 1` over 3.15 to 3.65 V
-  between two levels at 2.0 and 4.2 V both a factor `e` outside). The one assumption is that the arguments the table
-  samples make no hidden excursion between the voltages it takes as neighbours (`LookupTable`, *Branch*). Every voltage solved must also be decoupled
-  and in the regime. Near critical coupling, where the zero's margin oscillates with the voltage by `1e-4` to
+  `|w| = 1` in between, so in every step, in both regimes, the table follows the zero's argument (at least 8 steps per
+  table range, halving a step until it and the round-trip estimate each move by at most a quarter turn, and, where
+  the zero's argument comes near a multiple of `2 pi`, until a midpoint shows it moving monotonically, so that a
+  turning point just past the axis shows both its crossings) and solves the voltage of each of its crossings through
+  a multiple of `2 pi`, where the zero must lie on the regime's side by at least `1e-6` in `log`. No step is taken as
+  clear from its ends: the zero's distance to `|w| = 1` can change by any amount between two levels (behind a front
+  matched to the liquid crystal's surface index it is inside `|w| < 1` over 3.15 to 3.65 V between two levels at 2.0
+  and 4.2 V both a factor `e` outside). **The labels rest on sampling:** each level's regime is tested exactly, but
+  a `"round_trip"` or `"centre"` table can still be a whole turn off where the zero's argument or the carried argument
+  turns back and forth across a multiple of `2 pi` between samples, finer than the refinement resolves; its phases
+  never differ from `reflect()`'s except by whole turns, and the label is a strong but not absolute indication. Near
+  critical coupling, check a coarse table against a finer one (`LookupTable`, *Branch*). Every voltage solved must
+  also be decoupled and in the regime; a step that `BRANCH_MAX_HALVINGS` halvings do not resolve leaves the element
+  unresolved (warned). Near critical coupling, where the zero's margin oscillates with the voltage by `1e-4` to
   `1e-3`, a table whose levels are all in one regime but whose zero leaves the disk across a crossing in between (25
   nm silver on a mirror of reflectance 0.85, 4 levels: a margin check at the levels alone gave a stroke of -12.78
-  rad, the continuous one is -6.50) is unresolved. Where e and o couple
+  rad, the continuous one is -6.50) is unresolved, and so is a 2-level table in the director's plane whose zero's
+  argument has a turning point just past the positive real axis, crossing it once outside and once inside `|w| = 1`
+  (incidence from glass at 50 deg on 25 nm silver, ITO or glass near critical coupling: labelled `"round_trip"` a
+  whole turn off by the previous revision, which took the whole range as one step). Where e and o couple
   (oblique incidence off the director's plane: the extraordinary phase then also enters the Moebius coefficients
   through e-o conversion, so the round-trip factor or the centre can wind by about `2 pi` between levels and no
-  carried argument is safe) or no regime holds or is certified across a table (near critical coupling), every level
-  keeps `reflect()`'s value bit for bit, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in voltage then differ
-  by more than `pi`, and where the halvings of a voltage step run out. `sampling["phase_branch"]` records
+  carried argument is safe) or no regime holds or can be checked across a table (near critical coupling), every level
+  keeps `reflect()`'s value bit for bit, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in
+  voltage then differ by more than `pi`, and where the halvings of a voltage step run out. `sampling["phase_branch"]` records
   the choice (`"reflect"` for Jones tables, `"round_trip"`, `"centre"` or `"unresolved"`). The orthogonal phase, Jones
   tables, every coupled table and every default payload are unchanged. Adapter users who pass `method="berreman"` with
   an oblique incidence may now see a `PhaseBranchWarning` from `to_phase_response` or `to_modulator_model` on a coupled

@@ -80,8 +80,14 @@ These are the conventions of the os-optics `MODULATOR` model.
   continuously in voltage instead, whole turns from that branch where the per-level rounding is off (behind a thin
   metal front, a strongly absorbing cover or inside a high-finesse resonance; `LookupTable`, *Branch*). Where they
   couple (off the director's plane), or the cell changes regime between voltages or its regime between them cannot be
-  certified (near critical coupling, or a front matched to the liquid crystal), it keeps the per-level branches, with
-  a `PhaseBranchWarning` where they jump.
+  checked (near critical coupling, or a front matched to the liquid crystal), it keeps the per-level branches
+  (`"unresolved"`), with a `PhaseBranchWarning` where they jump. The `"round_trip"` / `"centre"` labels rest on
+  sampling: each level's regime is tested exactly, but between levels the table checks the regime only at the voltages
+  it solves (refined where the zero of the modulated element's Moebius map nears the positive real axis), so a table
+  can still be a whole turn off where that zero or the carried argument turns back and forth across a multiple of
+  `2 pi` between samples, finer than the refinement resolves. A table's phase never differs from `reflect()`'s except
+  by whole turns, and its label is a strong but not absolute indication: near critical coupling, check a coarse table
+  against a finer one.
 - **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
   mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`.
 - **Temperature.** A `Cell` holds at one temperature. A `Thermal` model states its coefficients about `reference_c`
