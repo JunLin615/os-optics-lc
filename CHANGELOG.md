@@ -58,6 +58,12 @@
 
 ### Changed
 
+- **Sub-pixel field follow-ups (#47).** `SubpixelSamples.npy_bytes` writes the `.npy` format 1.0 header itself
+  (`engine.npy_v1_bytes`, the same bytes NumPy 1.26 to 2.5 write), so a field file and its SHA-256 no longer depend on
+  NumPy's header writer. `SubpixelSamples.levels` states the pattern the samples were computed for, and
+  `device_plane_field(..., subpixel=...)` refuses another `LEVELS` pattern; it compares the samples' pitch and fill
+  factor with the model's as numbers. `docs/MODEL_BOUNDARIES.md` adds PWM or bit-plane drive and level-dependent
+  electrostatic weights to what the transition model leaves out.
 - **CI engine job** also runs on Python 3.13 against the head of os-optics `main` (`engine (Python 3.13, os-optics
   main)`), beside the pinned release commit, and states the commit and Engine build id it built in its step summary.
 
