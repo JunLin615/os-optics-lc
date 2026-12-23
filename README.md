@@ -286,9 +286,9 @@ The full list of what is and is not modelled, with the issue that would change e
 - **Tables the engine cannot carry.** os-optics reflects the orthogonal axis unmodulated with amplitude
   `sqrt(reflectance)`. A stack whose orthogonal axis meets reflecting interfaces cannot be represented exactly, nor can
   one whose modulated-axis amplitude exceeds `sqrt(mirror_reflectance)` (a lossy mirror under a reflecting top
-  interface, or oblique incidence off the planes of the two axes). `to_phase_response` refuses the second case, or with `amplitude_overshoot="clip"` writes those amplitudes as 1 and
-  states it in the table's `source`. `phase_only_fidelity` measures what the first case, and
-  the cross-coupling of oblique incidence, cost.
+  interface, or oblique incidence off the planes of the two axes). `to_phase_response` refuses the second case, or
+  with `amplitude_overshoot="clip"` writes those amplitudes as 1 and states it in the table's `source`.
+  `phase_only_fidelity` measures what the first case, and the cross-coupling of oblique incidence, cost.
 - No temporal response, no drive electronics (gamma tables, bit depth) and no measured device data. The tests and
   examples use synthetic numbers only.
 

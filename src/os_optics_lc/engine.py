@@ -262,9 +262,9 @@ def to_phase_response(
     Amplitude overshoot. The engine's amplitudes are at most 1 (of ``sqrt(reflectance)``). Over a lossy mirror the
     interface reflections of a Berreman stack can raise ``|R_aa|`` above ``sqrt(mirror_reflectance)``. For generic
     cells at ``mirror_reflectance`` 0.9 it ranges from about ``1e-4`` (a VA cell) to several ``1e-3`` (an ECB cell),
-    and it grows as the mirror loses more (several percent for an ECB cell at 0.5). At oblique
-    incidence off the planes of the two axes a lossless mirror can overshoot too, since the tangential reflection
-    matrix is not unitary there.
+    and it grows as the mirror loses more (at 0.5 up to about ``1e-3`` for a VA cell, several percent for an ECB
+    cell). At oblique incidence off the planes of the two axes a lossless mirror can overshoot too, since the
+    tangential reflection matrix is not unitary there. The refusal names the causes that apply to the table.
     ``amplitude_overshoot="refuse"`` (default) raises ``ValueError`` then; ``"clip"`` writes those entries as 1, so the
     engine's field of such a level is low by the overshoot, and the table's ``source`` states how many levels were
     clipped and the largest amplitude. A table that needs no clip is the same either way. Amplitudes within ``1e-9``
@@ -347,7 +347,7 @@ def _scalar_values(cell: Cell, table, reference: TableReference, amplitude_overs
     if np.any(over) and amplitude_overshoot == "refuse":
         raise ValueError(
             f"the modulated-axis amplitude reaches {float(np.max(amplitude)):.10g} of sqrt(mirror_reflectance): "
-            "interface resonances of the declared stack, not a passive table the engine can carry "
+            f"{_overshoot_causes(cell, table)}, not a table the engine can carry "
             "(amplitude_overshoot='clip' writes them as 1)"
         )
     clipped = "" if not np.any(over) else (
@@ -355,6 +355,20 @@ def _scalar_values(cell: Cell, table, reference: TableReference, amplitude_overs
         f" (largest {float(np.max(amplitude)):.10g})"
     )
     return phase, np.clip(amplitude, 0.0, 1.0), clipped
+
+
+def _overshoot_causes(cell: Cell, table) -> str:
+    """What can lift a modulated-axis amplitude of ``table`` above ``sqrt(mirror_reflectance)``: interface resonances
+    over a lossy mirror, and at oblique incidence the tangential reflection matrix, not unitary off the planes of the
+    two axes (also over a lossless mirror)."""
+
+    causes = []
+    if cell.mirror_reflectance < 1:
+        causes.append("interface resonances of the declared stack over a lossy mirror")
+    if table.incident.polar_deg != 0:
+        causes.append("oblique incidence, where the tangential reflection matrix is not unitary off the planes of the "
+                      "two axes")
+    return " or ".join(causes) or "interface resonances of the declared stack"
 
 
 def _on_branch(values: np.ndarray, estimate: np.ndarray) -> np.ndarray:
