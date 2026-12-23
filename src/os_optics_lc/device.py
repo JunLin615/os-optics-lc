@@ -81,62 +81,57 @@ class LookupTable:
     front reflection outweighs the attenuated round trip (behind a strongly absorbing cover, or a strong front
     reflection on a weak mirror): ``R(1) = (a0 / b0) (1 + a1 / a0) / (1 + b1 / b0)`` with ``|a1 / a0| < 1``, and the
     phase is the argument of ``a0 / b0`` plus an offset within ``(-pi, pi)``. ``a0 / b0 = R(0)`` is the element with
-    the mirror's extraordinary reflection removed: decoupled, it does not depend on the round trip's phase, and the
-    ordinary wave does not enter it, so no Fabry-Perot resonance can wind it between levels (on a lossless liquid
-    crystal it hardly moves with the voltage). Its phase then does not follow the estimate, and behind a strong
-    absorber per-level branches jump by ``2 pi`` between neighbouring voltages. The table carries the argument of
-    ``a0 / b0`` up the voltages in the same way, with no prediction. Coupled, it takes the extraordinary phase through
-    e-o conversion and can wind.
+    the mirror's extraordinary reflection removed: decoupled, the ordinary wave does not enter it, but besides the
+    covers' reflection it carries the liquid crystal's own (its surfaces' and its director gradient's), which move with
+    the voltage and can wind it: behind a front matched to the liquid crystal's surface index, where those are nearly
+    all of it, it winds by 11 to 39 rad over 0 to 5 V (gaps of 3 to 10 um). Its phase does not follow the estimate,
+    and behind a strong absorber per-level branches jump by ``2 pi`` between neighbouring voltages. The table carries
+    the argument of ``a0 / b0`` up the voltages in the same way, with no prediction (so it solves voltages in between
+    wherever it winds). Coupled, it also takes the extraordinary phase through e-o conversion.
 
     The regime between levels. Along a voltage path the carried argument plus each end's offset is the continuous
     phase unless the zero crosses the positive real axis on the wrong side of ``|w| = 1`` in between (outside it for
     ``"round_trip"``, where ``1 - z0`` then turns about 0; inside it for ``"centre"``, where ``1 + a1 / a0`` does): the
     phase then differs by ``2 pi`` per net crossing. The pole term never turns (``|b1 / b0| < 1`` at every voltage of
     a passive stack, and checked at every voltage the table solves). So the zero's modulus matters only where its
-    argument is a multiple of ``2 pi``, and the table certifies each step between two voltages it takes as neighbours:
+    argument is a multiple of ``2 pi``, and the table certifies each step between two voltages it takes as neighbours
+    by following the zero, in both regimes and in every step:
 
-    * the anchor's rest is at most ``BRANCH_STEP_RAD`` (above), with voltages solved in between where not; every
-      solved voltage must be decoupled and in the regime;
-    * a step is clear where the round-trip estimate moves by at most ``BRANCH_EST_STEP_RAD`` (half a turn; the zero
-      turns with the round trip) and the zero's and the pole's margin (``log`` of their distance ratio to ``|w| = 1``)
-      is at least ``BRANCH_CLEAR_SPARE`` (1) at both ends, their modulus ratio ``u = exp(-margin)`` changing between
-      them by at most an eighth of ``1 - u``: the zero's modulus would have to change by a factor ``e`` within half a
-      turn of the round trip. The margins move with the interface and gradient reflections, which are slow: over the 475
-      decoupled geometries of the reviews' hunts (401 voltages each, near the liquid crystal's critical angle included;
-      about 5.7 million such steps between their voltages), the zero or the pole inside a clear step is nowhere more
-      than 16 % closer to ``|w| = 1`` (in ``1 - u``) than at the step's nearer end, where a change of regime would need
-      it 100 % closer (that bound is measured, not proven; within a quarter turn it is 5 %, and over any span 31 %);
-    * every other step follows the zero itself: its argument turns against the round trip, ``-`` the estimate's change
-      plus a rest at most ``BRANCH_ZERO_STEP_RAD`` (the covers' and interfaces' phase again; about 0.01 rad over the
-      whole voltage range in the near-critical cases), and moves by at most ``BRANCH_ZERO_TURN_RAD``. Wherever that
-      argument passes a multiple of ``2 pi`` the table solves the voltage of the crossing (regula falsi to
-      ``BRANCH_CROSSING_TOL_RAD``) and requires the zero there on the regime's side of ``|w| = 1`` by at least
-      ``BRANCH_CROSSING_SPARE``. The modulus that decides a turn is thus evaluated where it decides it, never
-      interpolated: a dip of the margin between two levels (near critical coupling the margin oscillates with the
-      voltage by about ``1e-4`` to ``1e-3``) is caught wherever the zero crosses the positive real axis inside it, the
-      only place where it changes the phase.
+    * the anchor's rest is at most ``BRANCH_STEP_RAD`` (above), and the round-trip estimate and the zero's argument
+      each change by at most a quarter turn (``BRANCH_EST_TURN_RAD``, ``BRANCH_ZERO_TURN_RAD``), with voltages solved
+      in between (halving the step) where any of these fails; every solved voltage must be decoupled and in the regime
+      (its zero on the regime's side of ``|w| = 1``, its pole outside);
+    * wherever the zero's argument passes a multiple of ``2 pi`` within a step, the table solves the voltage of the
+      crossing (regula falsi to ``BRANCH_CROSSING_TOL_RAD``) and requires the zero there on the regime's side of
+      ``|w| = 1`` by at least ``BRANCH_CROSSING_SPARE``. The modulus that decides a turn is thus evaluated where it
+      decides it, never interpolated or bounded from the step's ends: the zero's distance to ``|w| = 1`` can change
+      by any amount between two levels (an index-matched front puts it inside ``|w| < 1`` between two levels both well
+      outside, and near critical coupling the margin oscillates with the voltage by about ``1e-4`` to ``1e-3``), and
+      that matters only where the zero crosses the positive real axis.
 
     Where any of this fails (a crossing on the wrong side or within ``BRANCH_CROSSING_SPARE``, a solved voltage coupled
-    or out of the regime, the zero not followed within the halvings), the element is ``"unresolved"`` (below). What the
-    certificate assumes is only that the arguments it samples (the anchor's and the zero's rest beyond the estimate's
-    prediction, both slowly varying) make no hidden excursion between neighbours: a level can be a whole turn off only
-    if one of them moves by nearly a whole turn between two voltages the table takes as neighbours, or the zero crosses
-    the positive real axis twice unseen within a step whose argument moves by at most ``pi / 2``; and that a clear
-    step's margins dip by no more than their bound above. Tables of the same cell agree level by level when they share
-    their lowest voltage.
+    or out of the regime, the zero not followed within the halvings), the element is ``"unresolved"`` (below). The
+    certificate's one assumption is about sampling: the arguments it samples (the anchor's rest, the round-trip
+    estimate, the zero's argument) make no hidden excursion between two voltages the table takes as neighbours, each
+    going from one end's value to the other's by the change it measures (at most a quarter turn for the estimate and
+    the zero) and the zero crossing the positive real axis between them no more often than that change requires. A
+    level can thus be a whole turn off only where one of these arguments moves by most of a turn between two such
+    neighbours unseen, or the zero's argument passes the positive real axis and back within one step. Nothing is
+    assumed of the zero's modulus between the voltages the table solves (nor of the pole's, beyond the stack being
+    passive). Tables of the same cell agree level by level when they share their lowest voltage.
 
     The orthogonal element, which does not turn with the extraordinary round trip, keeps :func:`~os_optics_lc.reflect`'s
     branch, as does every Jones table (``"reflect"``, as for a Berreman table whose mirror sublayer has degenerate modes
     at every level). Where the test gives no regime for the whole table, an element keeps
     :func:`~os_optics_lc.reflect`'s per-level branches bit for bit, unverified (``"unresolved"``): e and o couple at
     some level (oblique incidence off the director's plane), the modulated element turns at some voltages and not at
-    others or its regime between levels cannot be certified (near critical coupling), or the orthogonal element turns at
-    some. Each such row is the value a table had before this branch rule (but where the cover-phase estimate of an
-    absorbing layer at oblique incidence, now ``Re q``, rounds differently), and those branches are often continuous
-    still; a :class:`PhaseBranchWarning` is issued where two rows neighbouring in voltage then differ by more than
-    ``pi`` (a whole turn's jump, or a phase sampled too coarsely to tell). ``sampling["phase_branch"]`` records the
-    choice per element (``"reflect"``, ``"round_trip"``, ``"centre"`` or ``"unresolved"``) and whether the halvings ran
-    out."""
+    others or its regime between levels cannot be certified (near critical coupling, or a front matched to the liquid
+    crystal), or the orthogonal element turns at some. Each such row is the value a table had before this branch rule
+    (but where the cover-phase estimate of an absorbing layer at oblique incidence, now ``Re q``, rounds differently),
+    and those branches are often continuous still; a :class:`PhaseBranchWarning` is issued where two rows neighbouring
+    in voltage then differ by more than ``pi`` (a whole turn's jump, or a phase sampled too coarsely to tell).
+    ``sampling["phase_branch"]`` records the choice per element (``"reflect"``, ``"round_trip"``, ``"centre"`` or
+    ``"unresolved"``) and whether the halvings ran out."""
 
     wavelength_nm: float
     levels: np.ndarray
@@ -191,19 +186,14 @@ class PhaseBranchWarning(UserWarning):
 BRANCH_STEP_RAD = math.pi / 4
 BRANCH_MAX_HALVINGS = 8
 
-#: The certificate of a table's regime (:class:`LookupTable`, *Branch*). ``BRANCH_EST_STEP_RAD``: the largest change of
-#: the round-trip estimate (half a turn: the zero of the modulated element's Moebius map turns with it) within a step
-#: taken as clear of a change of regime, which also needs the zero's and the pole's distance to ``|w| = 1`` at both ends
-#: to be at least ``BRANCH_CLEAR_SPARE`` in ``log`` (their moduli changing by at most an eighth of their distance to 1
-#: between the ends): the zero's modulus would have to change by a factor ``e`` within half a turn of the round trip.
-#: Any other step follows the zero: its argument's change beyond the estimate's prediction at most
-#: ``BRANCH_ZERO_STEP_RAD``, its whole change at most ``BRANCH_ZERO_TURN_RAD``. ``BRANCH_CROSSING_TOL_RAD``: how closely
-#: the voltage where the zero's argument crosses a multiple of ``2 pi`` is solved, in at most
-#: ``BRANCH_CROSSING_MAX_STEPS`` steps; ``BRANCH_CROSSING_SPARE``: the distance to ``|w| = 1`` the zero must keep there
-#: (in ``log``), the regime being certified only beyond the director's convergence.
-BRANCH_EST_STEP_RAD = math.pi
-BRANCH_CLEAR_SPARE = 1.0
-BRANCH_ZERO_STEP_RAD = math.pi / 8
+#: The certificate of a table's regime (:class:`LookupTable`, *Branch*): every step between two voltages the table
+#: takes as neighbours follows the zero of the modulated element's Moebius map. ``BRANCH_EST_TURN_RAD`` and
+#: ``BRANCH_ZERO_TURN_RAD``: the most the round-trip estimate and the zero's argument may each change within such a step
+#: (a quarter turn; steps are halved until both hold). ``BRANCH_CROSSING_TOL_RAD``: how closely the voltage where the
+#: zero's argument crosses a multiple of ``2 pi`` is solved, in at most ``BRANCH_CROSSING_MAX_STEPS`` steps;
+#: ``BRANCH_CROSSING_SPARE``: the distance to ``|w| = 1`` the zero must keep there (in ``log``), the regime being
+#: certified only beyond the director's convergence.
+BRANCH_EST_TURN_RAD = math.pi / 2
 BRANCH_ZERO_TURN_RAD = math.pi / 2
 BRANCH_CROSSING_TOL_RAD = 1e-9
 BRANCH_CROSSING_MAX_STEPS = 100
@@ -343,10 +333,11 @@ class _Branch:
     def change(self, lo: _Point, hi: _Point, halvings: int = 0) -> float:
         """The continuous change of the anchor's argument from ``lo`` to ``hi`` (:class:`LookupTable`, *Branch*): the
         change its round-trip estimate predicts (none for the front reflection) plus the wrapped rest, once the step is
-        resolved (that rest at most ``BRANCH_STEP_RAD``) and its regime certified (clear, or the zero followed and every
-        crossing of its argument through a multiple of ``2 pi`` solved and found in the regime); else the sum over the
-        two halves of the voltage step (up to ``BRANCH_MAX_HALVINGS``), each midpoint checked to be in the regime.
-        Raises :class:`_Unresolved` where the regime cannot be certified."""
+        resolved (that rest at most ``BRANCH_STEP_RAD``) and its regime certified (the zero followed, the estimate and
+        the zero's argument each moving by at most a quarter turn, and every crossing of that argument through a
+        multiple of ``2 pi`` solved and found in the regime); else the sum over the two halves of the voltage step (up
+        to ``BRANCH_MAX_HALVINGS``), each midpoint checked to be in the regime. Raises :class:`_Unresolved` where the
+        regime cannot be certified."""
 
         regime = self.regime
         moved = hi.estimate - lo.estimate
@@ -355,26 +346,15 @@ class _Branch:
         if lo.voltage == hi.voltage:
             return predicted + rest
         resolved = abs(rest) <= BRANCH_STEP_RAD
-        # the larger of the zero's and the pole's modulus ratio to |w| = 1 at each end (|z0| or 1 / |z0|, |b1 / b0|)
-        near = (math.exp(-lo.spare(regime)), math.exp(-hi.spare(regime)))
-        clear = (abs(moved) <= BRANCH_EST_STEP_RAD and max(near) <= math.exp(-BRANCH_CLEAR_SPARE)
-                 and abs(near[1] - near[0]) <= (1 - max(near)) / 8)
-        followed = False
-        if not clear:
-            # the zero turns against the round trip: its argument moves by -moved plus a rest (covers, interfaces)
-            zero_rest = _wrap(float(np.angle(hi.zero / lo.zero)) + moved)
-            followed = abs(zero_rest) <= BRANCH_ZERO_STEP_RAD and abs(zero_rest - moved) <= BRANCH_ZERO_TURN_RAD
-        if resolved and (clear or followed):
-            if not clear:
-                self._crossings(lo, hi, zero_rest - moved)
+        # the zero followed: the round trip and the zero's argument each move by at most a quarter turn
+        turned = _wrap(float(np.angle(hi.zero / lo.zero)))
+        followed = abs(moved) <= BRANCH_EST_TURN_RAD and abs(turned) <= BRANCH_ZERO_TURN_RAD
+        if followed and (resolved or halvings >= BRANCH_MAX_HALVINGS):
+            self._crossings(lo, hi, turned)
+            self.exhausted = self.exhausted or not resolved
             return predicted + rest
         if halvings >= BRANCH_MAX_HALVINGS:
-            if not (clear or followed):
-                raise _Unresolved  # the zero is not followed finely enough to certify the regime
-            if not clear:
-                self._crossings(lo, hi, zero_rest - moved)
-            self.exhausted = True
-            return predicted + rest
+            raise _Unresolved  # the zero is not followed finely enough to certify the regime
         voltage = 0.5 * (lo.voltage + hi.voltage)
         mid = self._solve(voltage, lo)
         return self.change(lo, mid, halvings + 1) + self.change(mid, hi, halvings + 1)
@@ -409,8 +389,7 @@ class _Branch:
                 raise _Unresolved
 
         def offset(point: _Point) -> float:  # the zero's argument from lo's, continuous, less target
-            moved = point.estimate - lo.estimate
-            return -moved + _wrap(float(np.angle(point.zero / lo.zero)) + moved) - target
+            return _wrap(float(np.angle(point.zero / lo.zero))) - target
 
         (a, fa), (b, fb) = (lo, -target), (hi, turned - target)
         if fa == 0 or fb == 0:

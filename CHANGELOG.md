@@ -96,14 +96,18 @@
   off: behind a 30 nm silver front levels 9 to 14 of 16, and strokes of -12.751 instead of -6.467 rad at 25 deg; inside
   the resonances of an `(H, L)*6` stack at 25 deg a stroke of -12.544 instead of -6.261 rad (both checked against a
   continuous reference). Where it does not, the phase is the argument of the front reflection `a0 / b0` (the element
-  with the mirror's extraordinary reflection removed, which does not depend on the round trip's phase) carried
-  continuously up the voltages, plus an offset within `(-pi, pi)`: a 2-level table finds the branch of a fine one,
+  with the mirror's extraordinary reflection removed: the covers' reflection plus the liquid crystal's own, which move
+  with the voltage and can wind it, by 11 to 39 rad over 0 to 5 V behind a front matched to the liquid crystal's
+  surface index) carried continuously up the voltages, plus an offset within `(-pi, pi)`: a 2-level table finds the branch of a fine one,
   and so do the sub-pixel rows between levels. Between two levels the regime is certified, not inferred from the
   levels: the carried phase is the continuous one unless the zero crosses the positive real axis on the wrong side of
-  `|w| = 1` in between, so a step whose zero and pole stay at least a factor `e` from `|w| = 1` at both ends (with
-  the estimate moving by at most a quarter turn) is clear, and in every other step the table follows the zero's
-  argument and solves the voltage of each of its crossings through 0, where the zero must lie on the regime's side by
-  at least `1e-6` in `log` (`LookupTable`, *Branch*: what this assumes). Every voltage solved must also be decoupled
+  `|w| = 1` in between, so in every step, in both regimes, the table follows the zero's argument (halving the step
+  until it and the round-trip estimate each move by at most a quarter turn) and solves the voltage of each of its
+  crossings through a multiple of `2 pi`, where the zero must lie on the regime's side by at least `1e-6` in `log`.
+  No step is taken as clear from its ends: the zero's distance to `|w| = 1` can change by any amount between two
+  levels (behind a front matched to the liquid crystal's surface index it is inside `|w| < 1` over 3.15 to 3.65 V
+  between two levels at 2.0 and 4.2 V both a factor `e` outside). The one assumption is that the arguments the table
+  samples make no hidden excursion between the voltages it takes as neighbours (`LookupTable`, *Branch*). Every voltage solved must also be decoupled
   and in the regime. Near critical coupling, where the zero's margin oscillates with the voltage by `1e-4` to
   `1e-3`, a table whose levels are all in one regime but whose zero leaves the disk across a crossing in between (25
   nm silver on a mirror of reflectance 0.85, 4 levels: a margin check at the levels alone gave a stroke of -12.78

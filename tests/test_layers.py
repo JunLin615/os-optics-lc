@@ -515,6 +515,40 @@ def test_a_regime_dip_between_levels_leaves_the_table_unresolved(name):
     assert abs(table.stroke_rad - stroke) > 6  # reflect()'s per-level branches are whole turns off
 
 
+@pytest.mark.parametrize("step_rad", [None, math.pi])
+def test_an_index_matched_front_leaves_the_regime_between_two_levels_far_from_it(step_rad, monkeypatch):
+    # Fifth review: a bare ECB cell lit from a medium matched to the liquid crystal's surface index, on a weak mirror.
+    # Both levels are "centre" with the zero a factor e (1.14 and 1.00 in log) outside |w| = 1, and the round-trip
+    # estimate moves by less than a turn between them, yet the zero is inside |w| < 1 over about 3.15 to 3.65 V: no
+    # bound from a step's ends holds the zero's modulus between them. The table follows the zero and finds it out of
+    # the regime in between, also where the anchor's rest would not have it solve a voltage there (step_rad = pi).
+    from os_optics_lc import device
+    from os_optics_lc.optics import _reflect
+
+    if step_rad is not None:
+        monkeypatch.setattr(device, "BRANCH_STEP_RAD", step_rad)
+    material = positive_material()
+    n_o, n_e = material.indices(WAVELENGTH)
+    tilt = math.radians(10.0)
+    surface = 1 / math.sqrt(math.cos(tilt) ** 2 / n_e ** 2 + math.sin(tilt) ** 2 / n_o ** 2)
+    cell = Cell(material, gap_um=3.0, mode="ECB", pretilt_deg=10.0, mirror_reflectance=1e-6, incident_index=surface)
+
+    def point(voltage):
+        director = solve_director(cell, voltage)
+        return device._Point.of(voltage, director, _reflect(cell, WAVELENGTH, director=director, method="berreman"))
+
+    table = lookup_table(cell, DriveMap.linear(2, 2.0, 4.2), WAVELENGTH, method="berreman")
+    assert table.sampling["phase_branch"] == {"modulated": "unresolved", "orthogonal": "reflect",
+                                              "halvings_exhausted": False}
+    ends = [point(v) for v in table.voltages_v]
+    assert all(p.holds("centre") and p.spare("centre") > 1 for p in ends)
+    assert abs(ends[1].estimate - ends[0].estimate) < math.pi
+    inside = point(3.4)
+    assert inside.winding[0] == 1 and inside.margin[0] > 0.3  # the zero well inside |w| < 1
+    for row, director in enumerate(table.directors):
+        assert table.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman").phase_rad
+
+
 @pytest.mark.parametrize("reflectance, regime, stroke", [(0.85182, "round_trip", -12.783), (0.85002, "centre", -0.217)])
 def test_a_near_critical_table_is_certified_where_the_zero_keeps_its_side(reflectance, regime, stroke, monkeypatch):
     # The same silver cover on slightly stronger and weaker mirrors: the zero stays inside, resp. outside, |w| = 1
