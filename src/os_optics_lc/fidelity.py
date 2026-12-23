@@ -50,8 +50,7 @@ os-optics; ``tests/test_fidelity.py`` checks ``M_g`` against the tables the engi
 
 The full reflection matrix in the engine's frame (:func:`engine_reflection_matrix`, issue #27). An os-optics engine
 whose ``TabulatedPhaseResponseV1`` states each level's whole reflection matrix (``orthogonal_amplitude``,
-``orthogonal_phase_rad``, ``coupling_ab_*``, ``coupling_ba_*``: os-optics PR #237, on engine ``main`` and not yet in a
-released os-optics) takes it in
+``orthogonal_phase_rad``, ``coupling_ab_*``, ``coupling_ba_*``: os-optics 0.19 and later) takes it in
 its own frame: across the incident direction ``d``, ``a_t`` is the unit field direction nearest the modulated axis
 (``a - (a . d) d``, normalized) and ``b_t = d x a_t``; the reflected components are along the directions an ideal metal
 mirror reflects ``a_t`` and ``b_t`` into, relative to that mirror scaled by ``sqrt(R_m)``. With ``Q`` the 2x2 matrix

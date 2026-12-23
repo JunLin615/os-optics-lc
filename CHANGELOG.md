@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Whole reflection matrices and sub-pixel fields for os-optics 0.19, tables at the setup's angle and temperature, absorbing
+cover layers and a report of what the engine's phase-only model leaves out. Part of the OS Optics 1.2 joint release. A
+call that uses none of the new options writes the same table values as 0.2.0; only the version in a table's `source`
+changes. The fixes below to `phase_only_fidelity`, the thermal model and the sub-pixel field concern parts that this
+release introduces.
+
+`coupling="include"`, `to_subpixel_field` and `with_subpixel_fields` need os-optics 0.19 or newer and raise
+`EngineSupportError` on an older engine. Everything else works with os-optics 0.15 and newer.
+
+Known limit: behind a strongly absorbing cover layer (seen with `extinction` 0.5 and 1 at 0.3 um thickness) the phase of
+neighbouring levels in a Berreman `lookup_table` can jump by about `2 pi`, which also makes `stroke_rad` wrong by whole
+turns; the complex reflection of each level is not affected. Thin films such as ITO are smooth. Check the level phases of
+such a stack before using its stroke (#36).
 
 ### Added
 
@@ -12,9 +26,8 @@
   pattern and `fringing_um=0` give the per-pixel field exactly. `engine.subpixel_samples` writes it in the layout of
   the engine's `SubpixelFieldV1` (a-a elements, or whole matrices with `coupling="include"`, on the `1e-9` grid; a
   reproducible `.npy` and its SHA-256); `to_subpixel_field` and `with_subpixel_fields` state it on a pattern, which
-  needs engine support that is on os-optics `main` (os-optics PR #237) and not yet in a released os-optics: they raise
-  `EngineSupportError` otherwise. `device_plane_field(..., subpixel=...)` evaluates the field at the samples. Every
-  default payload is unchanged. Tests that need the engine support are marked `engine_subpixel`
+  needs os-optics 0.19 or newer: they raise `EngineSupportError` otherwise. `device_plane_field(..., subpixel=...)`
+  evaluates the field at the samples. Every default payload is unchanged. Tests that need the engine support are marked `engine_subpixel`
   (`OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fails their skips and implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`).
 
 - **Polarization coupling, opt-in (#27, LC side).** `engine_reflection_matrix(table)` (and `engine_frame`): each
@@ -23,9 +36,8 @@
   and `to_modulator_model` take `coupling="omit"` (default: the same payloads, bytes and hashes as before) or
   `"include"`, which also writes `orthogonal_amplitude`, `orthogonal_phase_rad`, `coupling_ab_*` and `coupling_ba_*`
   on the `1e-9` grid (`reference="ORTHOGONAL"` only; the overshoot test is the largest singular value). Inclusion
-  needs engine support that is on os-optics `main` (os-optics PR #237) and not yet in a released os-optics: the adapter
-  checks the installed contract's fields and raises `EngineSupportError` naming the missing ones. `device_plane_field`
-  applies a stated matrix. Tests that need the fields are marked `engine_jones` and skip without them, also under
+  needs os-optics 0.19 or newer: the adapter checks the installed contract's fields and raises `EngineSupportError`
+  naming the missing ones. `device_plane_field` applies a stated matrix. Tests that need the fields are marked `engine_jones` and skip without them, also under
   `OS_OPTICS_LC_REQUIRE_ENGINE=1` (`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`, which implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`,
   fails them instead). At normal incidence `phase_rad` is the `"omit"` table's; `amplitude` is too except at a level
   whose matrix overshoots, which `"include"` tests and scales as a whole (`|N_bb|` above 1 alone is enough).
@@ -61,18 +73,19 @@
 
 ### Changed
 
+- **`engine` extra** accepts os-optics 0.19: `os-optics>=0.15,<0.20`. The full suite, with every engine test required to
+  run, passed against os-optics 0.19.0. Against 0.18.0 and 0.15.0, the range's floor, it passed with only the tests of the
+  reflection-matrix and sub-pixel fields skipped.
 - **Sub-pixel field follow-ups (#47).** `SubpixelSamples.npy_bytes` writes the `.npy` format 1.0 header itself
   (`engine.npy_v1_bytes`, the same bytes NumPy 1.26 to 2.5 write), so a field file and its SHA-256 no longer depend on
   NumPy's header writer. `SubpixelSamples.levels` states the pattern the samples were computed for, and
   `device_plane_field(..., subpixel=...)` refuses another `LEVELS` pattern; it compares the samples' pitch and fill
   factor with the model's as numbers. `docs/MODEL_BOUNDARIES.md` adds PWM or bit-plane drive and level-dependent
   electrostatic weights to what the transition model leaves out.
-- **CI engine job** also runs on Python 3.13 against the head of os-optics `main` (`engine (Python 3.13, os-optics
-  main)`), beside the pinned release commit, and states the commit and Engine build id it built in its step summary.
-  That entry sets `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`: os-optics `main`
-  has the reflection-matrix and sub-pixel fields (os-optics PR #237), so the `engine_jones` and `engine_subpixel` tests
-  must run there and a skip of theirs fails. The pinned entries still let them skip until a joint release moves the
-  pin.
+- **CI engine job** builds os-optics 0.19.0 from its public release commit, pinned in `ci.yml` (Engine build id
+  `0.19.0+0c8f6196e11809df`). It also runs on Python 3.13 against the head of os-optics `main` (`engine (Python 3.13,
+  os-optics main)`), and states the commit and Engine build id it built in its step summary. Every entry sets `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and
+  `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`: a skipped `engine_jones` or `engine_subpixel` test fails.
 
 ### Fixed
 

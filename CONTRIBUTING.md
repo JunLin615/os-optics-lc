@@ -39,8 +39,7 @@ reads it. The widest row that applies to any changed path decides; a deleted fil
 - A module reaches the engine when another module imports it at any indentation (`engine.py` imports `fidelity.py`
   inside a function), with `from . import`, or as `os_optics_lc.<module>`, or when a test file that mentions the
   engine names it or a name `__init__.py` exports from it. An export over several lines, or a search that fails,
-  counts as reaching it. The engine job's os-optics `main` entry is the one that requires the `engine_jones` and
-  `engine_subpixel` tests to run, so every change that reaches the engine runs it.
+  counts as reaching it. Every entry of the engine job requires the `engine_jones` and `engine_subpixel` tests to run.
 - A copyable example is a code-block line, or inline code that starts with `pip install`, `python -m`,
   `uv sync|run|build|pip`, `pytest` with arguments, `os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`. No
   job runs the Python example in the README's *Scope*: run a changed one from the checkout (`uv run --no-sync python`).

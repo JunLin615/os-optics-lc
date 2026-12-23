@@ -91,8 +91,8 @@ These are the conventions of the os-optics `MODULATOR` model.
   0 (`"LEVEL_0"`). Amplitudes are `|R_aa| / sqrt(mirror_reflectance)`, to be used with
   `reflectance = mirror_reflectance` on the model. `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
   library field in this convention. `device_plane_field` reproduces it from an os-optics model.
-  `coupling="include"` (opt-in, below) also writes the rest of each level's reflection matrix; it needs engine
-  support that is on os-optics `main` and not yet in a released os-optics.
+  `coupling="include"` (opt-in, below) also writes the rest of each level's reflection matrix; it needs os-optics 0.19
+  or newer.
 - **Table resolution.** Table phases (rad) and amplitudes are written on a fixed `1e-9` grid (`TABLE_QUANTUM`, round
   half to even), not to 15 significant digits. The grid is 20 times coarser than the solver's accuracy (converging the
   director further moves a phase by about `5e-11` rad), and far coarser than the differences between environments:
@@ -175,13 +175,12 @@ incidence off the axis planes, where the tangential matrix is not. An untwisted 
 coupling; incidence off the director plane couples the axes. `to_phase_response(..., coupling="include")` and
 `to_modulator_model(..., coupling="include")` write that matrix into the table: `orthogonal_amplitude` /
 `orthogonal_phase_rad` and `coupling_ab_*` / `coupling_ba_*`, on the `1e-9` grid, with `reference="ORTHOGONAL"`. The
-default, `coupling="omit"`, writes exactly the table above (same bytes and hashes). **Inclusion needs an engine whose
-contract has these fields: os-optics `main` has them (os-optics PR #237), no released os-optics does yet**, so install
-os-optics from its [`main` source](https://github.com/JunLin615/os-optics) for it. On an engine without them the
-adapter checks the installed contract's fields and raises `EngineSupportError` (an `ImportError`) naming the missing
-ones. Its tests are marked `engine_jones`; they skip on such an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and
-`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail when running against an engine that has the fields (it
-implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so no other skip passes either); CI's os-optics `main` entry sets it.
+default, `coupling="omit"`, writes exactly the table above (same bytes and hashes). **Inclusion needs os-optics 0.19 or
+newer**, the first engine whose contract has these fields. The adapter checks the installed contract's fields and, on an
+older engine, raises `EngineSupportError` (an `ImportError`) naming the missing ones. Its tests are marked
+`engine_jones`; they skip on such an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and
+`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail (it implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so no other
+skip passes either); every entry of CI's `engine` job sets it.
 
 **Sub-pixel field (opt-in, #10).** The engine's per-pixel model holds each pixel's response constant across the pixel,
 so phase steps between pixels are ideal. `subpixel_samples(cell, drive, pattern, wavelength, pitch_mm=...,
@@ -207,13 +206,13 @@ together, and its width should come from a measurement (a grating's efficiency) 
 limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 For an 8-pixel blaze of 4 um pixels on the synthetic ECB cell of the tests, the first order falls from the
 staircase's 0.950 to 0.887, 0.821 and 0.676 at `fringing_um` 0.5, 1 and 2, and the zero order rises to 0.003, 0.011
-and 0.050 (`tests/test_subpixel.py`, scalar Fourier series of the samples). **Carrying the field needs an engine whose
-pattern contract has `subpixel_fields`: os-optics `main` has it (os-optics PR #237), no released os-optics does yet.**
-On an engine without it `to_subpixel_field` and `with_subpixel_fields` check the installed contract and raise
-`EngineSupportError` naming what is missing. `subpixel_samples` itself, `device_plane_field(..., subpixel=samples)`
-and every default payload need no such engine. The tests that need it are marked `engine_subpixel`; they skip on such
-an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` (which implies the
-former) makes those skips fail; CI's os-optics `main` entry sets it. Against os-optics `main` at `2fbba19` (PR #237
+and 0.050 (`tests/test_subpixel.py`, scalar Fourier series of the samples). **Carrying the field needs os-optics 0.19 or
+newer**, the first engine whose pattern contract has `subpixel_fields`. `to_subpixel_field` and `with_subpixel_fields`
+check the installed contract and, on an older engine, raise `EngineSupportError` naming what is missing.
+`subpixel_samples` itself, `device_plane_field(..., subpixel=samples)` and every default payload need no such engine.
+The tests that need it are marked `engine_subpixel`; they skip on an older engine, also under
+`OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` (which implies the former) makes those
+skips fail; every entry of CI's `engine` job sets it. Against os-optics `main` at `2fbba19` (PR #237
 merged; the same figures as at its head `c796039`), the blazed grating with its marker of the equivalence tests at 4
 x 2 samples per pixel and `fringing_um=1.5` gives the engine's `DEVICE_PLANE` field at the samples within `7.1e-10` of
 the largest field value of `device_plane_field(..., subpixel=...)` and within `1.1e-9` of the library's own field
@@ -305,8 +304,8 @@ The full list of what is and is not modelled, with the issue that would change e
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
   any other) fails, except an `engine_jones` test on an engine contract without the reflection-matrix fields and an
-  `engine_subpixel` test on one without the sub-pixel fields (any released os-optics today; os-optics `main` has
-  both). `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fail those too; each
+  `engine_subpixel` test on one without the sub-pixel fields (os-optics older than 0.19).
+  `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fail those too; each
   implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable.
 - Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
   It runs two jobs, on Python 3.11, 3.13 or both, when a change needs them (see *Choosing the checks*):
@@ -315,11 +314,10 @@ The full list of what is and is not modelled, with the issue that would change e
   - `engine`: builds os-optics from the public source commit pinned by `OS_OPTICS_COMMIT` in `ci.yml`, using that
     commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
     (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
-    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A further entry, `engine (Python 3.13, os-optics main)`, does the same
-    with the head of os-optics `main` at the time of the run, and writes the commit and build ID it built to its step
-    summary. That entry also sets `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`,
-    so the `engine_jones` and `engine_subpixel` tests must run there; the pinned entries let them skip until a joint
-    release moves the pin. `main` of this repository tracks the engine's `main`, and a joint release pins the versions
+    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`, `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and
+    `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`, so no test may skip. A further entry, `engine (Python 3.13, os-optics
+    main)`, does the same with the head of os-optics `main` at the time of the run, and writes the commit and build ID
+    it built to its step summary. `main` of this repository tracks the engine's `main`, and a joint release pins the versions
     against each other. A manual run of `ci` (*Run workflow*, `workflow_dispatch`) and a weekly scheduled run on `main`
     run only that entry, without a pull request; they belong to no pull request, so they never decide one's checks.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
