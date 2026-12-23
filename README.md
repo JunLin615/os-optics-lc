@@ -331,8 +331,9 @@ The full list of what is and is not modelled, with the issue that would change e
 ### Choosing the checks
 
 A change runs the checks that exercise what it changes and what reads it: none for prose, `test` for a part the engine
-does not reach, `test` and `engine` for the rest, on more Python versions the wider the change reaches. The rules, the CI
-time and cost targets and what to state when changing CI are in
+does not reach, `test` and `engine` for the rest, on more Python versions the wider the change reaches. The `gate` job
+passes only when every job the change selected ran and succeeded; it is the one result to read. The rules, the CI time
+and cost targets and what to state when changing CI are in
 [CONTRIBUTING.md](https://github.com/JunLin615/os-optics-lc/blob/main/CONTRIBUTING.md#ci-policy-and-budget).
 
 ## Acknowledgments
