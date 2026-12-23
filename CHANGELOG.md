@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Polarization coupling, opt-in (#27, LC side).** `engine_reflection_matrix(table)` (and `engine_frame`): each
+  level's whole reflection matrix in the os-optics `(a_t, b_t)` frame (`b_t = d x a_t`, so `-b` at normal incidence),
+  relative to `sqrt(mirror_reflectance)`; unitary for a lossless cell also at oblique incidence. `to_phase_response`
+  and `to_modulator_model` take `coupling="omit"` (default: the same payloads, bytes and hashes as before) or
+  `"include"`, which also writes `orthogonal_amplitude`, `orthogonal_phase_rad`, `coupling_ab_*` and `coupling_ba_*`
+  on the `1e-9` grid (`reference="ORTHOGONAL"` only; the overshoot test is the largest singular value). Inclusion
+  needs engine support that is not on os-optics `main` yet (os-optics PR #237): the adapter checks the installed
+  contract's fields and raises `EngineSupportError` naming the missing ones. `device_plane_field` applies a stated
+  matrix. Tests that need the fields are marked `engine_jones` and skip without them, also under
+  `OS_OPTICS_LC_REQUIRE_ENGINE=1` (`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` fails them instead).
+
 - **Absorbing cover layers.** `Layer(..., extinction=k)` gives a layer the complex index `n + i k` (an ITO film), in
   the Jones round trip (the field decays by `exp(-2 k0 k t)`) and in the Berreman transfer matrices;
   `ReflectionResult.loss_ratio` is the absorbed share of the incident power. Lossless layers compute exactly as

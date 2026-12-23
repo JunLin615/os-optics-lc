@@ -87,6 +87,8 @@ These are the conventions of the os-optics `MODULATOR` model.
   0 (`"LEVEL_0"`). Amplitudes are `|R_aa| / sqrt(mirror_reflectance)`, to be used with
   `reflectance = mirror_reflectance` on the model. `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
   library field in this convention. `device_plane_field` reproduces it from an os-optics model.
+  `coupling="include"` (opt-in, below) also writes the rest of each level's reflection matrix; it needs engine
+  support that is not on os-optics `main` yet.
 - **Table resolution.** Table phases (rad) and amplitudes are written on a fixed `1e-9` grid (`TABLE_QUANTUM`, round
   half to even), not to 15 significant digits. The grid is 20 times coarser than the solver's accuracy (converging the
   director further moves a phase by about `5e-11` rad), and far coarser than the differences between environments:
@@ -160,6 +162,20 @@ polarization conversion is off by up to 0.13 of the reflected power: the engine'
 that size, however accurately it was computed. With the Jones method at normal incidence the same cell gives
 `2e-16`; with Berreman there, interface reflections leave about `1e-4`. At oblique incidence the errors use the
 plane-wave power metric (p weighted by `1 / cos^2`).
+
+**Polarization coupling (opt-in, #27).** `engine_reflection_matrix(table)` gives each level's whole reflection matrix
+in the engine's frame: across the incident direction `d`, `a_t` is the field direction nearest the modulated axis and
+`b_t = d x a_t` (at normal incidence `b_t = -b`), relative to an ideal mirror scaled by `sqrt(mirror_reflectance)`
+(`fidelity.py`). In that frame power is the plain norm, so a lossless cell's matrix is unitary even at oblique
+incidence off the axis planes, where the tangential matrix is not. An untwisted cell at normal incidence has zero
+coupling; incidence off the director plane couples the axes. `to_phase_response(..., coupling="include")` and
+`to_modulator_model(..., coupling="include")` write that matrix into the table: `orthogonal_amplitude` /
+`orthogonal_phase_rad` and `coupling_ab_*` / `coupling_ba_*`, on the `1e-9` grid, with `reference="ORTHOGONAL"`. The
+default, `coupling="omit"`, writes exactly the table above (same bytes and hashes). **Inclusion needs an engine whose
+contract has these fields, which os-optics `main` does not have yet** (they are on os-optics PR #237): the adapter
+checks the installed contract's fields and raises `EngineSupportError` (an `ImportError`) naming the missing ones. Its
+tests are marked `engine_jones`; they skip on such an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and
+`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail when running against an engine that has the fields.
 
 **Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
 points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
@@ -239,7 +255,8 @@ The full list of what is and is not modelled, with the issue that would change e
 - `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter and equivalence tests, add the engine:
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
-  any other) fails.
+  any other) fails, except an `engine_jones` test on an engine contract without the reflection-matrix fields (os-optics
+  `main` today; `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` fails those too).
 - Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
   It runs two jobs, each on Python 3.11 and 3.13, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then

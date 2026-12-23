@@ -5,7 +5,8 @@
 * :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at polar angles up
   to 80 deg).
 * :func:`lookup_table` / :func:`pattern_field`: per-level responses and pixel-pattern fields (local 1D approximation).
-* :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table.
+* :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table;
+  :func:`engine_reflection_matrix`: a table's whole per-level reflection matrix in the engine's ``(a_t, b_t)`` frame.
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
   phase-versus-temperature slope per level.
 * :func:`fit_stroke`: birefringence dispersion and/or gap from full-stroke phases at several wavelengths.
@@ -19,7 +20,7 @@ device frame, fields normalized to an ideal mirror at the reference plane.
 from ._version import __version__
 from .cell import EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, freedericksz_threshold_v
 from .device import LookupTable, PatternField, lookup_table, pattern_field
-from .fidelity import PhaseOnlyFidelity, phase_only_fidelity
+from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .fit import StrokeFit, fit_stroke
 from .optics import Incident, ReflectionResult, reflect
@@ -44,6 +45,8 @@ __all__ = [
     "__version__",
     "at_temperature",
     "discrete_threshold_v",
+    "engine_frame",
+    "engine_reflection_matrix",
     "fit_stroke",
     "freedericksz_threshold_v",
     "lookup_table",

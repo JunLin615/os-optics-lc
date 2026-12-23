@@ -61,10 +61,44 @@ def engine(test):
     return pytest.mark.engine(skip(test))
 
 
+def has_jones_contract() -> bool:
+    """Whether the installed engine contract's ``TabulatedPhaseResponseV1`` carries each level's whole reflection matrix
+    (``coupling="include"``: os-optics PR #237's fields, not on engine ``main``)."""
+
+    if not has_contract():
+        return False
+    from os_optics_lc.engine import missing_jones_fields
+
+    return not missing_jones_fields()
+
+
+#: Why an ``engine_jones`` test skips.
+JONES_SKIP_REASON = ("the installed os-optics contract has no reflection-matrix fields (os-optics PR #237, not on its "
+                     "main): coupling='include' tests skip")
+
+
+def engine_jones(test):
+    """Mark ``test`` as an engine test that needs the reflection-matrix fields of the engine contract (``-m
+    engine_jones``). It skips without them, also with ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (engine ``main`` does not have
+    them yet); ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`` makes that skip fail too (a run against such an engine)."""
+
+    skip = pytest.mark.skipif(not has_jones_contract(), reason=JONES_SKIP_REASON)
+    return pytest.mark.engine(pytest.mark.engine_jones(skip(test)))
+
+
 #: ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (the CI engine job): the session must collect tests marked ``engine``, and a
-#: skipped test (an engine test without os-optics, or any other) fails instead of passing silently. An expected failure
-#: (xfail) is not a skip.
+#: skipped test (an engine test without os-optics, or any other) fails instead of passing silently, except an
+#: ``engine_jones`` test without the reflection-matrix fields (unless ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1``). An
+#: expected failure (xfail) is not a skip.
 REQUIRE_ENGINE = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE") == "1"
+REQUIRE_ENGINE_JONES = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE_JONES") == "1"
+
+
+def _allowed_skip(item) -> bool:
+    """A skip ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` lets pass: an ``engine_jones`` test on a contract without the fields."""
+
+    return (not REQUIRE_ENGINE_JONES and item.get_closest_marker("engine_jones") is not None
+            and has_contract() and not has_jones_contract())
 
 
 def _required(report) -> None:
@@ -84,7 +118,7 @@ def pytest_make_collect_report(collector):
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
     report = yield
-    if REQUIRE_ENGINE and report.skipped and not hasattr(report, "wasxfail"):
+    if REQUIRE_ENGINE and report.skipped and not hasattr(report, "wasxfail") and not _allowed_skip(item):
         _required(report)
     return report
 

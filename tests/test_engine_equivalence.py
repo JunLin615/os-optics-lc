@@ -64,10 +64,10 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from os_optics_lc import Cell, DriveMap, lookup_table, pattern_field, reflect
+from os_optics_lc import Cell, DriveMap, Layer, lookup_table, pattern_field, reflect
 from os_optics_lc.engine import device_plane_field, pixel_centres_mm, to_modulator_model, to_phase_response
 
-from conftest import positive_material
+from conftest import engine_jones, positive_material
 
 
 def _missing_field_analysis() -> str | None:
@@ -96,6 +96,9 @@ SOURCE_JONES = np.array([1.0, 0.0])  # the source's linear polarization at 0 deg
 MARKER = (60, 150)
 #: Field agreement, as a share of the largest field value (the document's map rounding, 1e-9, and the director solves).
 FIELD_TOLERANCE = 5e-9
+#: Field agreement through a stated reflection matrix (the engine's closed-form singular value near unitary matrices:
+#: ``test_included_reflection_matrix_fields_agree_with_the_engine``).
+JONES_FIELD_TOLERANCE = 2e-8
 #: Power agreement, relative (the document's 12 significant digits).
 POWER_TOLERANCE = 1e-9
 FRAME = {"origin": "REFLECTING_FACE_CENTER", "optical_axis": "+Z", "nominal_propagation": "REFLECTED_ABOUT_+Z",
@@ -259,6 +262,56 @@ def test_direct_library_adapter_and_engine_device_plane_fields_agree(tmp_path, l
     assert ratio == pytest.approx(delivered["value"] * reflectance, rel=POWER_TOLERANCE)
     assert ratio == pytest.approx(delivered_power["value"] / incident_power["value"], rel=POWER_TOLERANCE)
     assert incident_power["value"] == pytest.approx(POWER_W, rel=1e-6)  # (the region holds the beam)
+
+
+@engine_jones
+@pytest.mark.parametrize("table_polar_deg", [0.0, 20.0])
+def test_included_reflection_matrix_fields_agree_with_the_engine(tmp_path, drive16, table_polar_deg):
+    # coupling="include" (#27) on an engine contract that carries the whole matrix (os-optics PR #237). The beam
+    # arrives at normal incidence; the table is the normal-incidence one (diagonal: the b-b element's amplitude and
+    # phase relative to the ideal mirror) or one computed at 20 deg off the director plane (coupling elements of about
+    # 1e-2, which the engine applies as stated). The engine's field is the adapter's, which applies the same matrices;
+    # with the normal-incidence table both are the library's own field with its common phase (phase reference
+    # MIRROR), the field coupling="omit" gives only up to the factor exp(i orthogonal_phase_rad) per level.
+    # A perfect mirror (a Berreman stack over a lossy one overshoots sqrt(R_m): refused) under an absorbing cover (the
+    # b-b element below 1).
+    # Tolerance: the engine scales a level whose largest singular value it finds above 1 back to 1 (the contract allows
+    # 1e-8 for the table grid), and its closed form of that value, (F + sqrt(F^2 - 4 |det|^2)) / 2, loses half the
+    # digits where the two singular values nearly agree (a near-unitary matrix): it scales such levels by up to about
+    # 1e-8 more than an SVD does. The adapter takes the SVD, so the two agree within JONES_FIELD_TOLERANCE.
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0,
+                cover_layers=(Layer(1.6, 0.3, extinction=0.005),))
+    model = to_modulator_model(cell, drive16, [WAVELENGTH_NM], pixel_count=PIXELS, pitch_mm=(PITCH_MM, PITCH_MM),
+                               fill_factor=FILL, method="berreman", polar_deg=table_polar_deg, azimuth_deg=75.0,
+                               coupling="include")
+    response = model["phase_responses"][0]
+    coupling = max(float(v) for v in response["coupling_ab_amplitude"] + response["coupling_ba_amplitude"])
+    assert (coupling == 0.0) if table_polar_deg == 0 else (coupling > 1e-3)
+    pattern = _pattern("phase_grating")
+    results = _run(tmp_path, model, pattern)
+    doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
+    plane = doc["arrays"]["device_plane"]
+    rows, columns = np.asarray(plane["rows"]), np.asarray(plane["columns"])
+    region = np.ix_(rows, columns)
+    x_all, y_all = pixel_centres_mm(PIXELS, (PITCH_MM, PITCH_MM))
+    envelope = _gaussian(*np.meshgrid(x_all[columns], y_all[rows]))
+    norm = math.sqrt(float(np.sum(envelope**2)) * PITCH_MM * PITCH_MM)
+    incident = (envelope / norm)[..., None] * SOURCE_JONES
+
+    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES, WAVELENGTH_NM)
+    assert adapter.matrix is not None
+    reflectance = float(model["reflectance"])
+    engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
+    scale = float(np.max(np.abs(adapter.field[region])))
+    assert np.max(np.abs(engine - adapter.field[region])) <= JONES_FIELD_TOLERANCE * scale
+    if table_polar_deg == 0:
+        direct = pattern_field(cell, drive16, pattern[region], incident, WAVELENGTH_NM, phase_reference="MIRROR",
+                               method="berreman").field
+        assert np.max(np.abs(adapter.field[region] - direct)) <= 3e-9 * scale
+        assert np.max(np.abs(engine - direct)) <= JONES_FIELD_TOLERANCE * scale
+    delivered = _quantity(doc, "delivered_relative_power")
+    assert delivered["state"] == "KNOWN"  # (a stated polarization through a stated matrix)
+    assert adapter.reflected_power_ratio == pytest.approx(delivered["value"] * reflectance, rel=2 * JONES_FIELD_TOLERANCE)
 
 
 # ------------------------------------------------------------------------------------------------ 2. ideal limit vs LINEAR

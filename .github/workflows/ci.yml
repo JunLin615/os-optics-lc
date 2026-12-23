@@ -154,7 +154,8 @@ jobs:
     # own build entry point and pinned build tools, installed into this repository's locked environment. The packages
     # only os-optics needs take the versions and hashes of its own uv.lock; the packages this lock pins keep their
     # locked versions (checked). The full suite then runs with OS_OPTICS_LC_REQUIRE_ENGINE=1: the engine adapter and
-    # library vs engine equivalence tests must be collected and a skipped test fails the job.
+    # library vs engine equivalence tests must be collected and a skipped test fails the job (except an engine_jones test on
+    # an engine contract without the reflection-matrix fields, which os-optics main does not have yet: tests/conftest.py).
     # One more entry (os-optics main) builds the head of os-optics main at the time of the run instead of the pinned
     # commit: main of this repository accumulates changes against the engine's main, which a joint release later pins.
     # That entry states the commit and build id it resolved; the pinned entries check theirs.
