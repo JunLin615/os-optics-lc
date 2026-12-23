@@ -65,9 +65,18 @@ import pytest
 from scipy.optimize import brentq
 
 from os_optics_lc import Cell, DriveMap, Layer, lookup_table, pattern_field, reflect
-from os_optics_lc.engine import device_plane_field, pixel_centres_mm, to_modulator_model, to_phase_response
+from os_optics_lc.engine import (
+    device_plane_field,
+    pixel_centres_mm,
+    subpixel_samples,
+    to_modulator_model,
+    to_phase_response,
+    to_subpixel_field,
+    with_subpixel_fields,
+)
+from os_optics_lc.subpixel import sample_centres_mm, subpixel_field
 
-from conftest import engine_jones, positive_material
+from conftest import engine_jones, engine_subpixel, positive_material
 
 
 def _missing_field_analysis() -> str | None:
@@ -119,9 +128,10 @@ def _npy(array: np.ndarray) -> bytes:
     return buffer.getvalue()
 
 
-def _run(directory, model: dict, pattern: np.ndarray):
+def _run(directory, model: dict, pattern: np.ndarray, subpixel=None):
     """Save the Project with ``model`` showing the ``LEVELS`` array ``pattern`` (a ``.npy`` file beside it), run it into
-    ``directory / "RUN"`` and reopen the run (verified)."""
+    ``directory / "RUN"`` and reopen the run (verified). ``subpixel``: a :class:`~os_optics_lc.engine.SubpixelSamples`
+    the pattern states as its sub-pixel field (``field.npy`` beside the Project; an engine with os-optics PR #237)."""
 
     from os_optics.local import run_optical_project
     from os_optics.results import load_run
@@ -129,6 +139,10 @@ def _run(directory, model: dict, pattern: np.ndarray):
     directory.mkdir(parents=True, exist_ok=True)
     data = _npy(pattern)
     (directory / "pattern.npy").write_bytes(data)
+    shown = {"kind": "FILE", "content": "LEVELS", "file_name": "pattern.npy", "sha256": hashlib.sha256(data).hexdigest()}
+    if subpixel is not None:
+        subpixel.write(directory / "field.npy")
+        shown = with_subpixel_fields(shown, [to_subpixel_field(subpixel, "field.npy")])
     project = {
         "schema": "opensci.project", "project_schema_version": "2.0", "environment": {"pressure_pa": "0"},
         "components": [
@@ -142,8 +156,7 @@ def _run(directory, model: dict, pattern: np.ndarray):
              "custom_part": {"custom_part_key": "lc-slm", "description": "LCOS phase SLM with an os-optics-lc response."},
              "nominal_pose": {"position_mm": [0.0, 0.0, 0.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]},
              "optical_model_id": "lc",
-             "modulator_pattern": {"kind": "FILE", "content": "LEVELS", "file_name": "pattern.npy",
-                                   "sha256": hashlib.sha256(data).hexdigest()}},
+             "modulator_pattern": shown},
         ],
         "observations": [{"observation_id": "OUT", "pose": {"position_mm": [0.0, 0.0, 150.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]},
                           "aperture": {"shape": "circle", "radius_mm": 50.0}}],
@@ -312,6 +325,136 @@ def test_included_reflection_matrix_fields_agree_with_the_engine(tmp_path, drive
     delivered = _quantity(doc, "delivered_relative_power")
     assert delivered["state"] == "KNOWN"  # (a stated polarization through a stated matrix)
     assert adapter.reflected_power_ratio == pytest.approx(delivered["value"] * reflectance, rel=2 * JONES_FIELD_TOLERANCE)
+
+
+# ------------------------------------------------------------------------------------------------ 1b. sub-pixel field (#10)
+
+#: Samples per pixel ``(s_x, s_y)`` and the declared transition width (um) of the sub-pixel runs.
+OVERSAMPLING = (4, 2)
+FRINGING_UM = 1.5
+
+
+def _sample_region(plane: dict, oversampling: tuple[int, int]):
+    """The engine region's sample indices (``[sample row][sample column]`` of the whole device) and its incident field
+    at the samples: the beam sampled at the sample centres, unit power on the region (each sample ``pitch / s`` of the
+    pitch cell per axis), times the source's Jones vector."""
+
+    sx, sy = oversampling
+    rows, columns = np.asarray(plane["rows"]), np.asarray(plane["columns"])
+    sample_rows = (rows[:, None] * sy + np.arange(sy)[None, :]).ravel()
+    sample_columns = (columns[:, None] * sx + np.arange(sx)[None, :]).ravel()
+    x_all, y_all = sample_centres_mm(PIXELS, (PITCH_MM, PITCH_MM), FILL, oversampling)
+    envelope = _gaussian(*np.meshgrid(x_all[sample_columns], y_all[sample_rows]))
+    norm = math.sqrt(float(np.sum(envelope**2)) * (PITCH_MM / sx) * (PITCH_MM / sy))
+    return np.ix_(sample_rows, sample_columns), (envelope / norm)[..., None] * SOURCE_JONES, norm, (x_all, y_all)
+
+
+@engine_subpixel
+def test_subpixel_field_device_plane_agrees_with_the_engine(tmp_path, lc_cell, drive16):
+    # The blazed grating with its marker shown with a sub-pixel field (4 x 2 samples per pixel, a 1.5 um transition):
+    # the engine's DEVICE_PLANE (os-optics PR #237) reports the field at the samples, from the beam sampled there and
+    # each sample's a-a element. It equals the adapter's (device_plane_field with the samples) and the library's own
+    # (subpixel_field, its own solves; ORTHOGONAL reference) within the maps' and the grids' rounding, and the powers
+    # agree as in the per-pixel test.
+    pattern = _pattern("phase_grating")
+    model = to_modulator_model(lc_cell, drive16, [WAVELENGTH_NM], pixel_count=PIXELS, pitch_mm=(PITCH_MM, PITCH_MM),
+                               fill_factor=FILL)
+    samples = subpixel_samples(lc_cell, drive16, pattern, WAVELENGTH_NM, pitch_mm=(PITCH_MM, PITCH_MM), fill_factor=FILL,
+                               oversampling=OVERSAMPLING, fringing_um=FRINGING_UM)
+    results = _run(tmp_path, model, pattern, subpixel=samples)
+    doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
+    plane = doc["arrays"]["device_plane"]
+    region, incident, norm, (x_all, y_all) = _sample_region(plane, OVERSAMPLING)
+    stated = doc["arrays"]["summary"]["subpixel_field"]
+    assert stated["form"] == "AA" and stated["oversampling"] == list(OVERSAMPLING) and stated["sha256"] == samples.sha256
+    assert stated["pixel_mean_rms_difference"] > 1e-3  # the transition moved the pixels' mean a-a elements
+    # the engine's sample positions are the library's
+    x_mm, y_mm = np.asarray(plane["x_mm"]), np.asarray(plane["y_mm"])
+    assert np.max(np.abs(x_mm - x_all[region[1].ravel()])) <= 1e-9 * float(np.max(np.abs(x_mm)))
+    assert np.max(np.abs(y_mm - y_all[region[0].ravel()])) <= 1e-9 * float(np.max(np.abs(y_mm)))
+    # the a-a elements it applied are the file's (the map rounding: 1e-9 of the largest)
+    assert np.max(np.abs(_complex(plane["subpixel_aa"]) - samples.values[region])) <= 2e-9
+
+    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
+                                 WAVELENGTH_NM, subpixel=samples)
+    direct = subpixel_field(lc_cell, drive16, pattern, WAVELENGTH_NM, pitch_mm=(PITCH_MM, PITCH_MM), fill_factor=FILL,
+                            oversampling=OVERSAMPLING, fringing_um=FRINGING_UM)
+    reflectance = float(model["reflectance"])
+    engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
+    library = direct.reflected(np.broadcast_to(SOURCE_JONES, (*direct.index.shape, 2)), "ORTHOGONAL")[region]
+    library = library * (incident[..., :1] / SOURCE_JONES[0])  # the beam's envelope at the samples
+    scale = float(np.max(np.abs(library)))
+    assert np.max(np.abs(adapter.field[region] - library)) <= 1e-9 * scale  # (the samples' 1e-9 grid)
+    assert np.max(np.abs(engine - adapter.field[region])) <= FIELD_TOLERANCE * scale
+    assert np.max(np.abs(engine - library)) <= FIELD_TOLERANCE * scale
+    # the field is not the per-pixel one held over each pixel: the transition shows at the samples
+    per_pixel = device_plane_field(model, pattern, (1.0, 0.0), WAVELENGTH_NM).field
+    held = np.repeat(np.repeat(per_pixel, OVERSAMPLING[1], axis=0), OVERSAMPLING[0], axis=1)[region]
+    assert np.max(np.abs(adapter.field[region] / (incident[..., :1] / SOURCE_JONES[0]) - held)) > 0.1
+
+    delivered = _quantity(doc, "delivered_relative_power")
+    assert delivered["state"] == "KNOWN"
+    assert adapter.reflected_power_ratio == pytest.approx(delivered["value"] * reflectance, rel=POWER_TOLERANCE)
+
+
+@engine_subpixel
+def test_the_engine_binds_the_subpixel_file_by_its_sha256(tmp_path, lc_cell, drive16):
+    from os_optics.local import run_optical_project
+    from os_optics.local.errors import LocalRunError
+
+    pattern = _pattern("uniform_gray")
+    model = to_modulator_model(lc_cell, drive16, [WAVELENGTH_NM], pixel_count=PIXELS, pitch_mm=(PITCH_MM, PITCH_MM),
+                               fill_factor=FILL)
+    samples = subpixel_samples(lc_cell, drive16, pattern, WAVELENGTH_NM, pitch_mm=(PITCH_MM, PITCH_MM), fill_factor=FILL,
+                               oversampling=(2, 2), fringing_um=FRINGING_UM)
+    results = _run(tmp_path, model, pattern, subpixel=samples)
+    assert (tmp_path / "RUN" / "field.npy").read_bytes() == samples.npy_bytes()  # the run copies the bound file
+    assert results.integrity_problems == ()
+    # a uniform pattern has no transition: the engine's samples are the per-pixel element on every sample
+    plane = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})["arrays"]["device_plane"]
+    table = to_phase_response(lc_cell, drive16, WAVELENGTH_NM)
+    level = float(table["amplitude"][11]) * np.exp(1j * float(table["phase_rad"][11]))
+    assert np.max(np.abs(_complex(plane["subpixel_aa"]) - level)) <= 2e-9
+    # other bytes under the same name: refused
+    (tmp_path / "field.npy").write_bytes(samples.npy_bytes()[:-16] + np.zeros(1, dtype="<c16").tobytes())
+    with pytest.raises(LocalRunError, match="SHA-256"):
+        run_optical_project(tmp_path / "project.json", output_dir=tmp_path / "RUN2")
+
+
+@engine_jones
+@engine_subpixel
+def test_a_whole_matrix_subpixel_field_agrees_with_the_engine(tmp_path, drive16):
+    # coupling="include": the response states each level's matrix, so the samples state each sample's whole matrix
+    # (the engine refuses an a-a field there). An absorbing cover lowers the b-b element below 1.
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0,
+                cover_layers=(Layer(1.6, 0.3, extinction=0.005),))
+    grid = dict(pitch_mm=(PITCH_MM, PITCH_MM), fill_factor=FILL)
+    model = to_modulator_model(cell, drive16, [WAVELENGTH_NM], pixel_count=PIXELS, method="berreman", coupling="include",
+                               **grid)
+    pattern = _pattern("phase_grating")
+    samples = subpixel_samples(cell, drive16, pattern, WAVELENGTH_NM, oversampling=OVERSAMPLING, fringing_um=FRINGING_UM,
+                               method="berreman", coupling="include", **grid)
+    assert samples.form == "MATRIX"
+    results = _run(tmp_path, model, pattern, subpixel=samples)
+    doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
+    plane = doc["arrays"]["device_plane"]
+    assert doc["arrays"]["summary"]["subpixel_field"]["form"] == "MATRIX"
+    region, _, norm, _ = _sample_region(plane, OVERSAMPLING)
+    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
+                                 WAVELENGTH_NM, subpixel=samples)
+    reflectance = float(model["reflectance"])
+    engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
+    scale = float(np.max(np.abs(adapter.field[region])))
+    assert np.max(np.abs(engine - adapter.field[region])) <= JONES_FIELD_TOLERANCE * scale
+    for name, (i, j) in (("subpixel_aa", (0, 0)), ("subpixel_ab", (0, 1)), ("subpixel_ba", (1, 0)), ("subpixel_bb", (1, 1))):
+        assert np.max(np.abs(_complex(plane[name]) - samples.values[region][..., i, j])) <= 2e-9
+    assert adapter.reflected_power_ratio == pytest.approx(_quantity(doc, "delivered_relative_power")["value"] * reflectance,
+                                                          rel=2 * JONES_FIELD_TOLERANCE)
+    # an a-a field beside this response is refused by the adapter, as by the engine
+    aa = subpixel_samples(cell, drive16, pattern, WAVELENGTH_NM, oversampling=OVERSAMPLING, fringing_um=FRINGING_UM,
+                          method="berreman", amplitude_overshoot="clip", **grid)
+    with pytest.raises(ValueError, match="whole matrix"):
+        device_plane_field(model, pattern, (1.0, 0.0), WAVELENGTH_NM, subpixel=aa)
 
 
 # ------------------------------------------------------------------------------------------------ 2. ideal limit vs LINEAR

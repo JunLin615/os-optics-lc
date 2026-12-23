@@ -5,6 +5,8 @@
 * :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at polar angles up
   to 80 deg).
 * :func:`lookup_table` / :func:`pattern_field`: per-level responses and pixel-pattern fields (local 1D approximation).
+* :func:`subpixel_field`: a pattern's reflection sampled finer than one pixel, with a declared inter-pixel transition
+  (a Gaussian smoothing of the RMS voltage) and the local 1D response at each sample.
 * :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table;
   :func:`engine_reflection_matrix`: a table's whole per-level reflection matrix in the engine's ``(a_t, b_t)`` frame.
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
@@ -23,6 +25,7 @@ from .device import LookupTable, PatternField, lookup_table, pattern_field
 from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .fit import StrokeFit, fit_stroke
+from .subpixel import SubpixelField, subpixel_field
 from .optics import Incident, ReflectionResult, reflect
 from .thermal import TemperatureSensitivity, Thermal, at_temperature, temperature_sensitivity
 
@@ -40,6 +43,7 @@ __all__ = [
     "PhaseOnlyFidelity",
     "ReflectionResult",
     "StrokeFit",
+    "SubpixelField",
     "TemperatureSensitivity",
     "Thermal",
     "__version__",
@@ -54,5 +58,6 @@ __all__ = [
     "phase_only_fidelity",
     "reflect",
     "solve_director",
+    "subpixel_field",
     "temperature_sensitivity",
 ]

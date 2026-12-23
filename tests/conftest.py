@@ -86,19 +86,53 @@ def engine_jones(test):
     return pytest.mark.engine(pytest.mark.engine_jones(skip(test)))
 
 
+def has_subpixel_contract() -> bool:
+    """Whether the installed engine contract's patterns carry a sub-pixel field (``subpixel_fields``: os-optics PR
+    #237, not on engine ``main``)."""
+
+    if not has_contract():
+        return False
+    from os_optics_lc.engine import missing_subpixel_support
+
+    return not missing_subpixel_support()
+
+
+#: Why an ``engine_subpixel`` test skips.
+SUBPIXEL_SKIP_REASON = ("the installed os-optics contract has no sub-pixel fields (os-optics PR #237, not on its main): "
+                        "sub-pixel engine tests skip")
+
+
+def engine_subpixel(test):
+    """Mark ``test`` as an engine test that needs the engine contract's sub-pixel fields (``-m engine_subpixel``). It
+    skips without them, also with ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (engine ``main`` does not have them yet);
+    ``OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`` makes that skip fail too (a run against such an engine)."""
+
+    skip = pytest.mark.skipif(not has_subpixel_contract(), reason=SUBPIXEL_SKIP_REASON)
+    return pytest.mark.engine(pytest.mark.engine_subpixel(skip(test)))
+
+
 #: ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` (the CI engine job): the session must collect tests marked ``engine``, and a
 #: skipped test (an engine test without os-optics, or any other) fails instead of passing silently, except an
-#: ``engine_jones`` test without the reflection-matrix fields (unless ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1``). An
+#: ``engine_jones`` test without the reflection-matrix fields (unless ``OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1``) and an
+#: ``engine_subpixel`` test without the sub-pixel fields (unless ``OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1``). An
 #: expected failure (xfail) is not a skip.
 REQUIRE_ENGINE = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE") == "1"
 REQUIRE_ENGINE_JONES = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE_JONES") == "1"
+REQUIRE_ENGINE_SUBPIXEL = os.environ.get("OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL") == "1"
 
 
 def _allowed_skip(item) -> bool:
-    """A skip ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` lets pass: an ``engine_jones`` test on a contract without the fields."""
+    """A skip ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` lets pass: an ``engine_jones`` test on a contract without the
+    reflection-matrix fields, an ``engine_subpixel`` test on one without the sub-pixel fields (each unless its own
+    ``REQUIRE`` variable is set)."""
 
-    return (not REQUIRE_ENGINE_JONES and item.get_closest_marker("engine_jones") is not None
-            and has_contract() and not has_jones_contract())
+    if not has_contract():
+        return False
+    if item.get_closest_marker("engine_jones") is not None and not has_jones_contract():
+        return not REQUIRE_ENGINE_JONES
+    if item.get_closest_marker("engine_subpixel") is not None and not has_subpixel_contract():
+        return not REQUIRE_ENGINE_SUBPIXEL
+    return False
 
 
 def _required(report) -> None:

@@ -6,6 +6,8 @@ os-optics, or one without the ``MODULATOR`` contract (os-optics < 0.15), raises 
 * :func:`to_phase_response`: a ``TabulatedPhaseResponseV1`` payload (``kind TABLE``, ``data_kind
   INDEPENDENTLY_COMPUTED``) of a cell + drive map at one wavelength, validated with the engine contract.
 * :func:`to_modulator_model`: a complete ``LCOS_PHASE`` ``ModulatorModelV1`` payload carrying those tables.
+* :func:`subpixel_samples`, :func:`to_subpixel_field`, :func:`with_subpixel_fields`: a pattern's sub-pixel field
+  (*Sub-pixel field* below), opt-in.
 * :func:`device_plane_field`: the reflected field at the pixel centres of an os-optics modulator model for a pattern
   and an incident field, with the engine's conventions (below), and its reflected / incident power on the pixel array
   (``reflected_power_ratio``, the fill factor applied). It is what the engine's ``MODULATOR_FIELD`` ``DEVICE_PLANE``
@@ -52,10 +54,29 @@ passive (largest singular value at most 1, ``JONES_PASSIVITY_TOL`` = ``1e-8`` fo
 stated in the ``source``. Only an engine contract that has these fields accepts them: they are on os-optics PR #237,
 not on engine ``main``. ``"include"`` checks the installed contract's fields and raises :class:`EngineSupportError`
 naming the missing ones otherwise.
+
+Sub-pixel field (issue #10). :func:`subpixel_samples` computes the field of a level pattern ``s_x x s_y`` times per
+pixel (1 to 16 per axis) with the declared inter-pixel transition of :mod:`os_optics_lc.subpixel`: the pixel RMS
+voltages smoothed by a Gaussian of standard deviation ``fringing_um``, then each sample the local 1D cell at its
+voltage. It needs no os-optics. Its ``values`` are in the layout of the engine's ``SubpixelFieldV1`` (os-optics PR
+#237): ``(rows s_y, columns s_x)`` a-a elements (``coupling="omit"``: ``amplitude exp(i phase_rad)`` of the per-pixel
+table's convention, the b axis unmodulated) or ``(rows s_y, columns s_x, 2, 2)`` whole matrices (``"include"``),
+relative to ``sqrt(mirror_reflectance)``, tiling each pixel's active aperture; real and imaginary parts are on the same
+``1e-9`` grid as the tables (each moves by at most ``5e-10``, a modulus by ``7.1e-10``, within the contract's passivity
+tolerance ``1e-8``), so the ``.npy`` bytes (:meth:`SubpixelSamples.npy_bytes`, little-endian ``complex128``) and their
+SHA-256 reproduce across environments as the tables' texts do. :func:`to_subpixel_field` writes the ``SubpixelFieldV1``
+entry (wavelength, oversampling, file name, SHA-256, ``data_kind``, ``source``) and :func:`with_subpixel_fields` adds
+entries to a ``modulator_pattern`` payload. Only an engine contract with sub-pixel fields accepts either: both check
+the installed contract (:func:`missing_subpixel_support`) and raise :class:`EngineSupportError` otherwise. A pattern
+given neither, and every model and table, is exactly as before. :func:`device_plane_field` takes ``subpixel=`` and then
+evaluates the field at the sample centres as the engine's ``MODULATOR_FIELD`` ``DEVICE_PLANE`` output does with such a
+field.
 """
 
 from __future__ import annotations
 
+import hashlib
+import io
 import math
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
@@ -68,6 +89,7 @@ from .cell import Cell, DriveMap
 from .device import lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Incident, Method
+from .subpixel import sample_centres_mm, subpixel_field
 from .thermal import Thermal, at_temperature
 
 TableReference = Literal["ORTHOGONAL", "LEVEL_0"]
@@ -108,7 +130,8 @@ def _contract():
 
 class EngineSupportError(ImportError):
     """The installed os-optics cannot carry what was asked for (``coupling="include"`` on an engine contract whose
-    ``TabulatedPhaseResponseV1`` has no reflection-matrix fields)."""
+    ``TabulatedPhaseResponseV1`` has no reflection-matrix fields; a sub-pixel field on one whose patterns have no
+    ``subpixel_fields``)."""
 
 
 def missing_jones_fields() -> tuple[str, ...]:
@@ -133,6 +156,44 @@ def _require_jones_support() -> None:
             f"the installed os-optics {version} has no {', '.join(missing)} (os-optics PR #237, not on its main yet): "
             "use coupling='omit' or install an engine with that support"
         )
+
+
+#: What a sub-pixel field needs of the engine contract (os-optics PR #237): the ``SubpixelFieldV1`` model, and the
+#: ``subpixel_fields`` field on both pattern models.
+SUBPIXEL_CONTRACT = ("SubpixelFieldV1", "UniformPatternV1.subpixel_fields", "FilePatternV1.subpixel_fields")
+
+
+def missing_subpixel_support() -> tuple[str, ...]:
+    """The parts of :data:`SUBPIXEL_CONTRACT` the installed engine contract lacks: empty when it can carry a sub-pixel
+    field (``ImportError`` without os-optics)."""
+
+    contract = _contract()
+    missing = []
+    if not hasattr(contract, "SubpixelFieldV1"):
+        missing.append("SubpixelFieldV1")
+    for name in ("UniformPatternV1", "FilePatternV1"):
+        if "subpixel_fields" not in getattr(contract, name).model_fields:
+            missing.append(f"{name}.subpixel_fields")
+    return tuple(missing)
+
+
+def _require_subpixel_support() -> None:
+    missing = missing_subpixel_support()
+    if missing:
+        raise EngineSupportError(
+            f"a sub-pixel field needs an os-optics engine whose pattern contract states subpixel_fields; the installed "
+            f"os-optics {_engine_version()} has no {', '.join(missing)} (os-optics PR #237, not on its main yet): leave "
+            "the pattern without subpixel_fields (the per-pixel model) or install an engine with that support"
+        )
+
+
+def _engine_version() -> str:
+    try:
+        from importlib.metadata import version as _dist_version
+
+        return _dist_version("os-optics")
+    except Exception:  # (the version only words a message)
+        return "?"
 
 
 def decimal_text(value: float, digits: int = DECIMAL_DIGITS) -> str:
@@ -269,6 +330,15 @@ def to_phase_response(
 def _scalar_columns(cell: Cell, table, reference: TableReference, amplitude_overshoot: AmplitudeOvershoot):
     """``phase_rad`` / ``amplitude`` texts of the modulated axis (``coupling="omit"``) and the ``source`` clip note."""
 
+    phase, amplitude, clipped = _scalar_values(cell, table, reference, amplitude_overshoot)
+    return {"phase_rad": [quantized_text(v) for v in phase],
+            "amplitude": [quantized_text(v) for v in amplitude]}, clipped
+
+
+def _scalar_values(cell: Cell, table, reference: TableReference, amplitude_overshoot: AmplitudeOvershoot):
+    """The modulated-axis phase and amplitude per row of ``table`` (amplitude clipped to 1 when allowed) and the
+    ``source`` clip note."""
+
     phase = table.retardance_rad.copy()
     if reference == "LEVEL_0":
         phase = phase - phase[0]
@@ -284,9 +354,7 @@ def _scalar_columns(cell: Cell, table, reference: TableReference, amplitude_over
         f"; amplitude clipped to 1 at {int(np.count_nonzero(over))} level{'' if np.count_nonzero(over) == 1 else 's'}"
         f" (largest {float(np.max(amplitude)):.10g})"
     )
-    amplitude = np.clip(amplitude, 0.0, 1.0)
-    return {"phase_rad": [quantized_text(v) for v in phase],
-            "amplitude": [quantized_text(v) for v in amplitude]}, clipped
+    return phase, np.clip(amplitude, 0.0, 1.0), clipped
 
 
 def _on_branch(values: np.ndarray, estimate: np.ndarray) -> np.ndarray:
@@ -306,6 +374,25 @@ def _grid_complex(value: complex) -> tuple[str, str]:
 
 def _jones_columns(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     """Every reflection-matrix column (``coupling="include"``) and the ``source`` clip note."""
+
+    written, phase, amplitude, psi, clipped = _jones_values(cell, table, amplitude_overshoot)
+    columns = {
+        "phase_rad": [quantized_text(v) for v in phase],
+        "amplitude": [quantized_text(v) for v in amplitude],
+        "orthogonal_amplitude": [quantized_text(v) for v in np.clip(np.abs(written[:, 1, 1]), 0.0, 1.0)],
+        "orthogonal_phase_rad": [quantized_text(v) for v in psi],
+    }
+    for name, (i, j) in (("coupling_ab", (0, 1)), ("coupling_ba", (1, 0))):
+        pairs = [_grid_complex(complex(v)) for v in written[:, i, j]]
+        columns[f"{name}_amplitude"] = [m for m, _ in pairs]
+        columns[f"{name}_phase_rad"] = [p for _, p in pairs]
+    return columns, clipped
+
+
+def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
+    """Per row of ``table``: the reflection matrix as written (engine ``(a_t, b_t)`` frame, each row whose largest
+    singular value exceeds 1 scaled to 1 when allowed), its a-a phase relative to the b-b element and amplitude, the
+    b-b phase, and the ``source`` clip note."""
 
     from .fidelity import engine_reflection_matrix
 
@@ -336,17 +423,7 @@ def _jones_columns(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     scale = np.where(gain > 1.0, 1.0 / np.maximum(gain, 1.0), 1.0)  # (within the slack too: rounding, not counted)
     written = written * scale[:, None, None]
     amplitude = np.clip(amplitude * scale, 0.0, 1.0)
-    columns = {
-        "phase_rad": [quantized_text(v) for v in phase],
-        "amplitude": [quantized_text(v) for v in amplitude],
-        "orthogonal_amplitude": [quantized_text(v) for v in np.clip(np.abs(written[:, 1, 1]), 0.0, 1.0)],
-        "orthogonal_phase_rad": [quantized_text(v) for v in psi],
-    }
-    for name, (i, j) in (("coupling_ab", (0, 1)), ("coupling_ba", (1, 0))):
-        pairs = [_grid_complex(complex(v)) for v in written[:, i, j]]
-        columns[f"{name}_amplitude"] = [m for m, _ in pairs]
-        columns[f"{name}_phase_rad"] = [p for _, p in pairs]
-    return columns, clipped
+    return written, phase, amplitude, psi, clipped
 
 
 def _incidence(cell: Cell, polar_deg: float, azimuth_deg: float) -> Incident | None:
@@ -412,6 +489,181 @@ def to_modulator_model(
     return payload
 
 
+SubpixelForm = Literal["AA", "MATRIX"]
+
+
+@dataclass(frozen=True)
+class SubpixelSamples:
+    """A sub-pixel field in the os-optics ``SubpixelFieldV1`` layout (module docstring, *Sub-pixel field*):
+    ``values`` is ``(rows s_y, columns s_x)`` complex (``form="AA"``: each sample's a-a element, its phase relative to
+    the b-b element, the b axis reflected unmodulated) or ``(rows s_y, columns s_x, 2, 2)`` (``"MATRIX"``: each
+    sample's ``[[aa, ab], [ba, bb]]`` in the engine's ``(a_t, b_t)`` frame), relative to an ideal mirror scaled by
+    ``sqrt(mirror_reflectance)``, real and imaginary parts on the ``1e-9`` grid. ``voltages_v``: each sample's local
+    voltage. ``source``: the provenance text the field entry carries."""
+
+    values: np.ndarray
+    form: SubpixelForm
+    oversampling: tuple[int, int]
+    wavelength_nm: float
+    pixel_count: tuple[int, int]
+    pitch_mm: tuple[float, float]
+    fill_factor: float
+    fringing_um: float
+    voltages_v: np.ndarray
+    source: str
+
+    def npy_bytes(self) -> bytes:
+        """The ``.npy`` file the engine reads (little-endian ``complex128``, C order, no pickle)."""
+
+        buffer = io.BytesIO()
+        np.save(buffer, np.ascontiguousarray(self.values, dtype="<c16"), allow_pickle=False)
+        return buffer.getvalue()
+
+    @property
+    def sha256(self) -> str:
+        """The SHA-256 of :meth:`npy_bytes`, which the field entry binds."""
+
+        return hashlib.sha256(self.npy_bytes()).hexdigest()
+
+    def write(self, path) -> str:
+        """Write :meth:`npy_bytes` to ``path`` (beside the Project) and return its SHA-256."""
+
+        from pathlib import Path
+
+        data = self.npy_bytes()
+        Path(path).write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
+
+
+def _on_grid(values: np.ndarray) -> np.ndarray:
+    """Real and imaginary parts on the ``1e-9`` grid (round half to even of the scaled value; no negative zero)."""
+
+    scale = 10.0**TABLE_DECIMAL_PLACES
+    return (np.rint(values.real * scale) / scale + 0.0) + 1j * (np.rint(values.imag * scale) / scale + 0.0)
+
+
+def subpixel_samples(
+    cell: Cell,
+    drive: DriveMap,
+    gray_pattern: np.ndarray,
+    wavelength_nm: float,
+    *,
+    pitch_mm: tuple[float, float],
+    fill_factor: float,
+    oversampling: tuple[int, int],
+    fringing_um: float,
+    coupling: Coupling = "omit",
+    method: Method = "jones",
+    n_z: int = DEFAULT_N_Z,
+    tol: float = DEFAULT_TOL,
+    polar_deg: float = 0.0,
+    azimuth_deg: float = 0.0,
+    amplitude_overshoot: AmplitudeOvershoot = "refuse",
+    thermal: Thermal | None = None,
+    temperature_c: float | None = None,
+    voltage_step_v: float | None = None,
+) -> SubpixelSamples:
+    """The sub-pixel field of the ``[row][column]`` level array ``gray_pattern`` of a device with this ``pitch_mm`` /
+    ``fill_factor`` (those of its :func:`to_modulator_model`) at ``wavelength_nm``, with the declared inter-pixel
+    transition of :mod:`os_optics_lc.subpixel` (``fringing_um``: the Gaussian's standard deviation, um; 0: none), as
+    :class:`SubpixelSamples` for the engine. It needs no os-optics.
+
+    The samples carry the same response as the per-pixel table of :func:`to_phase_response` with the same arguments
+    (``reference="ORTHOGONAL"``): ``coupling="omit"`` gives the a-a form, ``amplitude exp(i phase_rad)``;
+    ``"include"`` the whole matrix of each sample (the engine refuses an a-a field beside a response that states its
+    matrix). ``amplitude_overshoot``, ``thermal`` / ``temperature_c`` and the incidence act as there. A sample at its
+    own pixel's level voltage (every sample of a uniform pattern, and of any pattern with ``fringing_um = 0``) takes
+    that level's entry from the same :func:`lookup_table` call, so at one sample per pixel and no transition the field
+    is the per-pixel table's to the grid."""
+
+    if amplitude_overshoot not in ("refuse", "clip"):
+        raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
+    if coupling not in ("omit", "include"):
+        raise ValueError("coupling is 'omit' or 'include'")
+    if (thermal is None) != (temperature_c is None):
+        raise ValueError("give both thermal and temperature_c, or neither")
+    temperature = ""
+    if thermal is not None:
+        cell = at_temperature(cell, thermal, temperature_c)
+        temperature = (f"; temperature {decimal_text(temperature_c)} C "
+                       f"(linear thermal model about {decimal_text(thermal.reference_c)} C)")
+    incident = _incidence(cell, polar_deg, azimuth_deg)
+    field = subpixel_field(cell, drive, gray_pattern, wavelength_nm, pitch_mm=pitch_mm, fill_factor=fill_factor,
+                           oversampling=oversampling, fringing_um=fringing_um, incident=incident, method=method, n_z=n_z,
+                           tol=tol, voltage_step_v=voltage_step_v)
+    if coupling == "omit":
+        phase, amplitude, clipped = _scalar_values(cell, field.table, "ORTHOGONAL", amplitude_overshoot)
+        values = (amplitude * np.exp(1j * phase))[field.index]
+        form: SubpixelForm = "AA"
+    else:
+        written, _, _, _, clipped = _jones_values(cell, field.table, amplitude_overshoot)
+        values = written[field.index]
+        form = "MATRIX"
+    values = np.ascontiguousarray(_on_grid(values), dtype=np.complex128)
+    sx, sy = field.oversampling
+    rows, columns = field.levels.shape
+    source = (
+        f"os-optics-lc {__version__} {method}; 1D Frank-Oseen director per sample, n_z {n_z}, at the local RMS "
+        f"voltage: pixel voltages smoothed by a Gaussian of sigma {decimal_text(field.fringing_um)} um (a declared "
+        f"inter-pixel transition, edges extended); {sx} x {sy} samples per pixel; "
+        + ("a-a element relative to the b-b element" if form == "AA" else "whole matrix in the (a_t, b_t) frame")
+        + f"; values on a {TABLE_QUANTUM:.0e} grid"
+        + ("" if voltage_step_v is None else f"; off-level voltages on a {decimal_text(voltage_step_v)} V grid")
+        + ("" if incident is None else
+           f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
+        + temperature
+        + clipped
+    )
+    return SubpixelSamples(values=values, form=form, oversampling=(sx, sy), wavelength_nm=float(wavelength_nm),
+                           pixel_count=(columns, rows), pitch_mm=field.pitch_mm, fill_factor=field.fill_factor,
+                           fringing_um=field.fringing_um, voltages_v=field.voltages_v, source=source)
+
+
+def to_subpixel_field(
+    samples: SubpixelSamples,
+    file_name: str,
+    *,
+    data_kind: str = "INDEPENDENTLY_COMPUTED",
+    validate: bool = True,
+) -> dict:
+    """The ``SubpixelFieldV1`` entry of ``samples`` written as ``file_name`` beside the Project
+    (:meth:`SubpixelSamples.write`): wavelength, ``oversampling`` ``[s_x, s_y]``, the file and its SHA-256,
+    ``data_kind`` and ``source``. Only an engine contract with sub-pixel fields accepts it (os-optics PR #237, not on
+    engine ``main``): it raises :class:`EngineSupportError` otherwise, also with ``validate=False``."""
+
+    _require_subpixel_support()
+    payload = {
+        "wavelength_nm": decimal_text(samples.wavelength_nm),
+        "oversampling": [int(samples.oversampling[0]), int(samples.oversampling[1])],
+        "file_name": file_name,
+        "sha256": samples.sha256,
+        "data_kind": data_kind,
+        "source": samples.source,
+    }
+    if validate:
+        payload = _contract().SubpixelFieldV1.model_validate(payload).model_dump(mode="json")
+    return payload
+
+
+def with_subpixel_fields(pattern: dict, fields: Sequence[dict], *, validate: bool = True) -> dict:
+    """The ``modulator_pattern`` payload ``pattern`` (``UNIFORM`` or ``FILE``) stating ``fields``
+    (:func:`to_subpixel_field` entries, one per wavelength) as its ``subpixel_fields``. Without this call a pattern
+    states none, and its payload and every hash stay as before. Raises :class:`EngineSupportError` on an engine
+    contract without sub-pixel fields (os-optics PR #237, not on engine ``main``), also with ``validate=False``."""
+
+    _require_subpixel_support()
+    if not fields:
+        raise ValueError("fields holds at least one sub-pixel field (leave the pattern as it is for none)")
+    payload = {**pattern, "subpixel_fields": [dict(f) for f in fields]}
+    if validate:
+        contract = _contract()
+        kinds = {"UNIFORM": contract.UniformPatternV1, "FILE": contract.FilePatternV1}
+        if payload.get("kind") not in kinds:
+            raise ValueError("pattern is a UNIFORM or FILE modulator_pattern payload")
+        payload = kinds[payload["kind"]].model_validate(payload).model_dump(mode="json")
+    return payload
+
+
 @dataclass(frozen=True)
 class DevicePlaneField:
     """Reflected field at the pixel centres of a modulator: ``field[row, column]`` = ``(E_x, E_y)`` (device frame),
@@ -426,7 +678,11 @@ class DevicePlaneField:
 
     ``matrix[row, column]``: the reflection matrix ``[[aa, ab], [ba, bb]]`` (engine ``(a_t, b_t)`` frame, relative to
     ``sqrt(reflectance)``) each pixel applied, when the response states one (``coupling="include"``, an engine with
-    os-optics PR #237's contract); ``None`` for the ideal thin element."""
+    os-optics PR #237's contract); ``None`` for the ideal thin element.
+
+    ``oversampling``: ``(s_x, s_y)`` when the field is a sub-pixel field's (``device_plane_field(..., subpixel=...)``):
+    every array is then indexed ``[sample row, sample column]`` and ``x_mm`` / ``y_mm`` are the sample centres;
+    ``None`` at the pixel centres."""
 
     field: np.ndarray
     x_mm: np.ndarray
@@ -438,11 +694,13 @@ class DevicePlaneField:
     fill_factor: float
     incident: np.ndarray
     matrix: np.ndarray | None = None
+    oversampling: tuple[int, int] | None = None
 
     @property
     def reflected_power_ratio(self) -> float:
         """Reflected power over the power incident on the pixel array: ``fill_factor * sum |field|^2 / sum
-        |incident|^2`` over the pixels (pixel-sampled powers; at normal incidence). It is the os-optics
+        |incident|^2`` over the pixels, or over the samples of a sub-pixel field (each an equal share of its pixel;
+        pixel-sampled powers; at normal incidence). It is the os-optics
         ``delivered_relative_power`` times the model's reflectance (1 when it states none; with a stated reflectance,
         ``delivered_power_W / incident_power_on_array_W``)."""
 
@@ -509,12 +767,21 @@ def device_plane_field(
     wavelength_nm: float,
     *,
     content: Literal["LEVELS", "PHASE_RAD"] = "LEVELS",
+    subpixel: SubpixelSamples | None = None,
 ) -> DevicePlaneField:
     """The reflected field at the pixel centres of an ``LCOS_PHASE`` ``ModulatorModelV1`` (instance or payload) showing
     ``gray_pattern`` (``[row][column]``, shape ``(rows, columns)`` = ``(pixel_count[1], pixel_count[0])``; drive levels
     for ``content="LEVELS"``, mapped by the model's response at ``wavelength_nm``, or phases in rad for
     ``"PHASE_RAD"``). ``incident``: a Jones vector ``(E_x, E_y)`` (uniform), a complex array ``(rows, columns, 2)`` at
-    the pixel centres, or a callable ``f(x_mm, y_mm) -> (..., 2)`` evaluated on the pixel-centre grid."""
+    the pixel centres, or a callable ``f(x_mm, y_mm) -> (..., 2)`` evaluated on the pixel-centre grid.
+
+    ``subpixel``: the pattern's sub-pixel field at ``wavelength_nm`` (:func:`subpixel_samples`, for this model's grid),
+    which takes the place of the pixels' values as in the os-optics ``MODULATOR_FIELD`` analysis: the field is then at
+    the sample centres (``[sample row][sample column]``), an incident array is ``(rows s_y, columns s_x, 2)`` and a
+    callable is evaluated there, each sample multiplies the modulated component by its a-a element (the orthogonal one
+    unmodulated) or maps the field by its matrix, and a sample above passivity (within the contract's ``1e-8``) is
+    scaled back to it, as the engine does. An a-a field beside a response that states its matrix is refused, as the
+    engine refuses it. The pattern is still checked against the model's response."""
 
     contract = _contract()
     if not isinstance(model, contract.ModulatorModelV1):
@@ -543,15 +810,20 @@ def device_plane_field(
     else:
         raise ValueError("content is 'LEVELS' or 'PHASE_RAD'")
 
+    oversampling = None
+    if subpixel is not None:
+        phase, amp, matrix, x_mm, y_mm = _subpixel_response(model, subpixel, wavelength_nm)
+        oversampling = subpixel.oversampling
+    shape = phase.shape
     if callable(incident):
         xx, yy = np.meshgrid(x_mm, y_mm)
         jones = np.asarray(incident(xx, yy), dtype=complex)
     else:
         jones = np.asarray(incident, dtype=complex)
     if jones.shape == (2,):
-        jones = np.broadcast_to(jones, (ny, nx, 2))
-    if jones.shape != (ny, nx, 2):
-        raise ValueError(f"the incident field is a Jones vector (2,) or an array of shape {(ny, nx, 2)}")
+        jones = np.broadcast_to(jones, (*shape, 2))
+    if jones.shape != (*shape, 2):
+        raise ValueError(f"the incident field is a Jones vector (2,) or an array of shape {(*shape, 2)}")
 
     angle = math.radians(float(Decimal(model.modulated_polarization_angle_deg)))
     u_a = np.array([math.cos(angle), math.sin(angle)])
@@ -580,18 +852,68 @@ def device_plane_field(
         fill_factor=float(Decimal(model.fill_factor)),
         incident=np.array(jones),
         matrix=matrix,
+        oversampling=oversampling,
     )
+
+
+def _subpixel_response(model, samples: SubpixelSamples, wavelength_nm: float):
+    """``(phase, amplitude, matrix, x_mm, y_mm)`` per sample of ``samples`` on ``model``'s grid (see
+    :func:`device_plane_field`)."""
+
+    nx, ny = model.pixel_count
+    sx, sy = samples.oversampling
+    if tuple(samples.pixel_count) != (nx, ny):
+        raise ValueError(f"the sub-pixel field is for {list(samples.pixel_count)} pixels, the model has {[nx, ny]}")
+    pitch = [float(Decimal(p)) for p in model.pitch_mm]
+    fill = float(Decimal(model.fill_factor))
+    stated = ([decimal_text(p) for p in samples.pitch_mm], decimal_text(samples.fill_factor))
+    if stated != (list(model.pitch_mm), model.fill_factor):
+        raise ValueError(f"the sub-pixel field was computed for pitch {stated[0]} mm and fill factor {stated[1]}, "
+                         f"the model states {list(model.pitch_mm)} and {model.fill_factor}")
+    if Decimal(decimal_text(samples.wavelength_nm)) != Decimal(decimal_text(wavelength_nm)):
+        raise ValueError(f"the sub-pixel field is at {samples.wavelength_nm} nm, not {wavelength_nm} nm")
+    response = model.response_at(Decimal(decimal_text(wavelength_nm)))
+    response_states_matrix = (response is not None and response.kind == "TABLE"
+                              and any(getattr(response, name, None) is not None for name in JONES_RESPONSE_FIELDS))
+    grid = (ny * sy, nx * sx)
+    values = np.asarray(samples.values, dtype=complex)
+    if samples.form == "AA":
+        if values.shape != grid:
+            raise ValueError(f"an a-a sub-pixel field has shape {grid}, not {values.shape}")
+        if response_states_matrix:
+            raise ValueError("an a-a sub-pixel field beside a response that states its reflection matrix: give the whole "
+                             "matrix of each sample (subpixel_samples(..., coupling='include'))")
+        modulus = np.abs(values)
+        aa = np.where(modulus > 1.0, values / np.maximum(modulus, 1.0), values)
+        matrix = None
+    elif samples.form == "MATRIX":
+        if values.shape != (*grid, 2, 2):
+            raise ValueError(f"a whole-matrix sub-pixel field has shape {(*grid, 2, 2)}, not {values.shape}")
+        gain = np.linalg.svd(values, compute_uv=False)[..., 0]
+        matrix = values * np.where(gain > 1.0, 1.0 / np.maximum(gain, 1.0), 1.0)[..., None, None]
+        aa = matrix[..., 0, 0]
+    else:
+        raise ValueError("a sub-pixel field's form is 'AA' or 'MATRIX'")
+    x_mm, y_mm = sample_centres_mm((nx, ny), pitch, fill, (sx, sy))
+    return np.angle(aa), np.abs(aa), matrix, x_mm, y_mm
 
 
 __all__ = [
     "DevicePlaneField",
     "EngineSupportError",
     "JONES_RESPONSE_FIELDS",
+    "SUBPIXEL_CONTRACT",
+    "SubpixelSamples",
     "decimal_text",
     "device_plane_field",
     "missing_jones_fields",
+    "missing_subpixel_support",
     "pixel_centres_mm",
     "quantized_text",
+    "sample_centres_mm",
+    "subpixel_samples",
     "to_modulator_model",
     "to_phase_response",
+    "to_subpixel_field",
+    "with_subpixel_fields",
 ]
