@@ -6,7 +6,9 @@ width, with the simplest model that uses this library's own cell physics:
 
 1. **Drive.** Each pixel electrode, taken over its whole pitch cell, carries its level's RMS voltage (the
    :class:`DriveMap`). Every pixel is driven with the same waveform shape and polarity (frame inversion), so the RMS of
-   a linear combination of pixel potentials is the same combination of their RMS voltages.
+   a linear combination of pixel potentials is the same combination of their RMS voltages. PWM or bit-plane drive
+   breaks this: each level then has its own waveform, and the RMS of the combination is below the combination of the
+   RMS values wherever the shapes differ, so the transition's voltages come out too high.
 2. **Transition (declared, not solved).** The RMS voltage that acts on the liquid crystal at a lateral point is that
    pixel voltage map convolved with an isotropic Gaussian of standard deviation ``fringing_um``. Outside the array the
    edge pixels are extended. The Gaussian stands in for the fringing field between electrodes and the lateral elastic
@@ -23,11 +25,12 @@ i][c s_x + j]``, centred at ``x = x_c + ((j + 1/2) / s_x - 1/2) a_x`` and ``y = 
 (``x_c = (c - (N_x - 1) / 2) pitch_x``, ``y_r = ((N_y - 1) / 2 - r) pitch_y``: sample columns along +X, sample rows along
 -Y, as the pixels). The local voltage is taken at the sample centre.
 
-What this does not model: the true shape of the transition (a 2D director solution is not Gaussian in general, and it
-is asymmetric about a boundary when the pretilt has a lateral component: reverse-tilt domains, disclinations); any
-dependence of the width on the levels on either side (beyond what the nonlinear voltage-to-phase curve gives); twist
-and in-plane director rotation; polarity-inverted neighbours (column or pixel inversion); the gaps' own field and
-light reflected from the gaps; the field's variation within one sample. The local-voltage step is accurate where the
+What this does not model: the true shape of the transition (a 2D director solution is not Gaussian in general, and it is
+asymmetric about a boundary when the pretilt has a lateral component: reverse-tilt domains, disclinations); any
+dependence of the width on the levels on either side (beyond what the nonlinear voltage-to-phase curve gives); twist and
+in-plane director rotation; polarity-inverted neighbours (column or pixel inversion); PWM or bit-plane drive (step 1);
+electrostatic weights that follow the liquid crystal's dielectric state rather than a fixed kernel; the gaps' own field
+and light reflected from the gaps; the field's variation within one sample. The local-voltage step is accurate where the
 voltage varies slowly on the scale of the cell gap, which a transition of a few micrometres only marginally does: read
 the result as a defensible estimate of the smoothing, not as a fringing-field solution (``docs/MODEL_BOUNDARIES.md``).
 

@@ -44,16 +44,21 @@ reflection matrix in the engine's ``(a_t, b_t)`` frame (:func:`os_optics_lc.engi
 ``orthogonal_amplitude`` / ``orthogonal_phase_rad`` (``|N_bb|`` and ``arg N_bb``, relative to the ideal mirror,
 unwrapped onto the library's branch) and ``coupling_ab_amplitude`` / ``coupling_ab_phase_rad`` (``N_ab``: the ``a``
 field from the incident ``b``) and ``coupling_ba_...`` (``N_ba``), on the same ``1e-9`` grid. ``phase_rad`` stays the a-a
-phase relative to the b-b element, so it needs ``reference="ORTHOGONAL"``; at normal incidence ``phase_rad`` and
-``amplitude`` are exactly the ``"omit"`` table's, and at oblique incidence they are ``N_aa``'s (the engine's transverse
-frame; they differ from the tangential ``"omit"`` entries at second order in the angle). A coupling element is written
-from its real and imaginary parts rounded to the grid (then modulus and phase, phase 0 for a zero element), so a tiny
-element's ill-conditioned phase does not make the text depend on roundoff. The engine requires each level's matrix to be
-passive (largest singular value at most 1, ``JONES_PASSIVITY_TOL`` = ``1e-8`` for rounding); a level above 1 by more than
-:data:`AMPLITUDE_SLACK` is an overshoot, refused or (``amplitude_overshoot="clip"``) scaled to 1 as a whole matrix and
-stated in the ``source``. Only an engine contract that has these fields accepts them: they are on os-optics PR #237,
-not on engine ``main``. ``"include"`` checks the installed contract's fields and raises :class:`EngineSupportError`
-naming the missing ones otherwise.
+phase relative to the b-b element, so it needs ``reference="ORTHOGONAL"``. At normal incidence ``phase_rad`` is
+exactly the ``"omit"`` table's. So is ``amplitude``, except at a level whose matrix overshoots (below): ``"include"``
+tests each level's largest singular value, which ``|N_bb|`` alone can lift above 1 (an orthogonal axis under a
+reflecting cover over a lossy mirror), and scales the whole matrix by it, while ``"omit"`` tests and clips the a-a
+amplitude only. With ``amplitude_overshoot="refuse"`` a level whose a-a amplitude is within 1 but whose matrix is not
+is refused by ``"include"`` and accepted by ``"omit"``; with ``"clip"`` ``"include"`` writes ``|N_aa| / s_max``, at
+most ``"omit"``'s ``min(|N_aa|, 1)``. At oblique incidence ``phase_rad`` and ``amplitude`` are ``N_aa``'s (the engine's
+transverse frame; they differ from the tangential ``"omit"`` entries at second order in the angle). A coupling element
+is written from its real and imaginary parts rounded to the grid (then modulus and phase, phase 0 for a zero element),
+so a tiny element's ill-conditioned phase does not make the text depend on roundoff. The engine requires each level's
+matrix to be passive (largest singular value at most 1, ``JONES_PASSIVITY_TOL`` = ``1e-8`` for rounding); a level above
+1 by more than :data:`AMPLITUDE_SLACK` is an overshoot, refused or (``amplitude_overshoot="clip"``) scaled to 1 as a
+whole matrix and stated in the ``source``. Only an engine contract that has these fields accepts them: they are on
+os-optics PR #237, not on engine ``main``. ``"include"`` checks the installed contract's fields and raises
+:class:`EngineSupportError` naming the missing ones otherwise.
 
 Sub-pixel field (issue #10). :func:`subpixel_samples` computes the field of a level pattern ``s_x x s_y`` times per
 pixel (1 to 16 per axis) with the declared inter-pixel transition of :mod:`os_optics_lc.subpixel`: the pixel RMS
@@ -63,10 +68,11 @@ voltage. It needs no os-optics. Its ``values`` are in the layout of the engine's
 table's convention, the b axis unmodulated) or ``(rows s_y, columns s_x, 2, 2)`` whole matrices (``"include"``),
 relative to ``sqrt(mirror_reflectance)``, tiling each pixel's active aperture; real and imaginary parts are on the same
 ``1e-9`` grid as the tables (each moves by at most ``5e-10``, a modulus by ``7.1e-10``, within the contract's passivity
-tolerance ``1e-8``), so the ``.npy`` bytes (:meth:`SubpixelSamples.npy_bytes`, little-endian ``complex128``) and their
-SHA-256 reproduce across environments as the tables' texts do. :func:`to_subpixel_field` writes the ``SubpixelFieldV1``
-entry (wavelength, oversampling, file name, SHA-256, ``data_kind``, ``source``) and :func:`with_subpixel_fields` adds
-entries to a ``modulator_pattern`` payload. Only an engine contract with sub-pixel fields accepts either: both check
+tolerance ``1e-8``), so the ``.npy`` bytes (:meth:`SubpixelSamples.npy_bytes`, little-endian ``complex128``, with a
+format 1.0 header written by :func:`npy_v1_bytes` rather than NumPy) and their SHA-256 reproduce across environments and
+NumPy versions as the tables' texts do. :func:`to_subpixel_field` writes the ``SubpixelFieldV1`` entry (wavelength,
+oversampling, file name, SHA-256, ``data_kind``, ``source``) and :func:`with_subpixel_fields` adds entries to a
+``modulator_pattern`` payload. Only an engine contract with sub-pixel fields accepts either: both check
 the installed contract (:func:`missing_subpixel_support`) and raise :class:`EngineSupportError` otherwise. A pattern
 given neither, and every model and table, is exactly as before. :func:`device_plane_field` takes ``subpixel=`` and then
 evaluates the field at the sample centres as the engine's ``MODULATOR_FIELD`` ``DEVICE_PLANE`` output does with such a
@@ -76,7 +82,6 @@ field.
 from __future__ import annotations
 
 import hashlib
-import io
 import math
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
@@ -262,9 +267,9 @@ def to_phase_response(
     Amplitude overshoot. The engine's amplitudes are at most 1 (of ``sqrt(reflectance)``). Over a lossy mirror the
     interface reflections of a Berreman stack can raise ``|R_aa|`` above ``sqrt(mirror_reflectance)``. For generic
     cells at ``mirror_reflectance`` 0.9 it ranges from about ``1e-4`` (a VA cell) to several ``1e-3`` (an ECB cell),
-    and it grows as the mirror loses more (several percent for an ECB cell at 0.5). At oblique
-    incidence off the planes of the two axes a lossless mirror can overshoot too, since the tangential reflection
-    matrix is not unitary there.
+    and it grows as the mirror loses more (at 0.5 up to about ``1e-3`` for a VA cell, several percent for an ECB
+    cell). At oblique incidence off the planes of the two axes a lossless mirror can overshoot too, since the
+    tangential reflection matrix is not unitary there. The refusal names the causes that apply to the table.
     ``amplitude_overshoot="refuse"`` (default) raises ``ValueError`` then; ``"clip"`` writes those entries as 1, so the
     engine's field of such a level is low by the overshoot, and the table's ``source`` states how many levels were
     clipped and the largest amplitude. A table that needs no clip is the same either way. Amplitudes within ``1e-9``
@@ -347,7 +352,7 @@ def _scalar_values(cell: Cell, table, reference: TableReference, amplitude_overs
     if np.any(over) and amplitude_overshoot == "refuse":
         raise ValueError(
             f"the modulated-axis amplitude reaches {float(np.max(amplitude)):.10g} of sqrt(mirror_reflectance): "
-            "interface resonances of the declared stack, not a passive table the engine can carry "
+            f"{_overshoot_causes(cell, table)}, not a table the engine can carry "
             "(amplitude_overshoot='clip' writes them as 1)"
         )
     clipped = "" if not np.any(over) else (
@@ -355,6 +360,20 @@ def _scalar_values(cell: Cell, table, reference: TableReference, amplitude_overs
         f" (largest {float(np.max(amplitude)):.10g})"
     )
     return phase, np.clip(amplitude, 0.0, 1.0), clipped
+
+
+def _overshoot_causes(cell: Cell, table) -> str:
+    """What can lift a modulated-axis amplitude of ``table`` above ``sqrt(mirror_reflectance)``: interface resonances
+    over a lossy mirror, and at oblique incidence the tangential reflection matrix, not unitary off the planes of the
+    two axes (also over a lossless mirror)."""
+
+    causes = []
+    if cell.mirror_reflectance < 1:
+        causes.append("interface resonances of the declared stack over a lossy mirror")
+    if table.incident.polar_deg != 0:
+        causes.append("oblique incidence, where the tangential reflection matrix is not unitary off the planes of the "
+                      "two axes")
+    return " or ".join(causes) or "interface resonances of the declared stack"
 
 
 def _on_branch(values: np.ndarray, estimate: np.ndarray) -> np.ndarray:
@@ -400,7 +419,7 @@ def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     s = math.sqrt(cell.mirror_reflectance)
     psi = _on_branch(matrix[:, 1, 1], table.orthogonal_phase_rad)
     if table.incident.polar_deg == 0:
-        # a_t = a: N_aa is R_aa / sqrt(R_m), so these are exactly the coupling="omit" entries
+        # a_t = a: N_aa is R_aa / sqrt(R_m), so these are the coupling="omit" entries before any scaling below
         phase, amplitude = table.retardance_rad.copy(), table.amplitude / s
     else:
         phase = _on_branch(matrix[:, 0, 0], table.phase_rad) - psi
@@ -499,7 +518,8 @@ class SubpixelSamples:
     the b-b element, the b axis reflected unmodulated) or ``(rows s_y, columns s_x, 2, 2)`` (``"MATRIX"``: each
     sample's ``[[aa, ab], [ba, bb]]`` in the engine's ``(a_t, b_t)`` frame), relative to an ideal mirror scaled by
     ``sqrt(mirror_reflectance)``, real and imaginary parts on the ``1e-9`` grid. ``voltages_v``: each sample's local
-    voltage. ``source``: the provenance text the field entry carries."""
+    voltage. ``source``: the provenance text the field entry carries. ``levels``: the ``[row][column]`` level pattern
+    the samples were computed for (:func:`device_plane_field` refuses another; ``None``: not stated)."""
 
     values: np.ndarray
     form: SubpixelForm
@@ -511,13 +531,13 @@ class SubpixelSamples:
     fringing_um: float
     voltages_v: np.ndarray
     source: str
+    levels: np.ndarray | None = None
 
     def npy_bytes(self) -> bytes:
-        """The ``.npy`` file the engine reads (little-endian ``complex128``, C order, no pickle)."""
+        """The ``.npy`` file the engine reads (little-endian ``complex128``, C order, no pickle). The header is written
+        here (:func:`npy_v1_bytes`), not by NumPy's writer, so the bytes do not depend on the NumPy version."""
 
-        buffer = io.BytesIO()
-        np.save(buffer, np.ascontiguousarray(self.values, dtype="<c16"), allow_pickle=False)
-        return buffer.getvalue()
+        return npy_v1_bytes(self.values)
 
     @property
     def sha256(self) -> str:
@@ -533,6 +553,31 @@ class SubpixelSamples:
         data = self.npy_bytes()
         Path(path).write_bytes(data)
         return hashlib.sha256(data).hexdigest()
+
+
+#: The ``.npy`` format 1.0 header (``numpy.lib.format``) as NumPy 1.26 to 2.5 write it: its dict text, then spaces
+#: that leave room for the first axis to grow to this many digits, then spaces and a newline to a 64-byte boundary.
+NPY_GROWTH_AXIS_DIGITS = 21
+NPY_ALIGN = 64
+
+
+def npy_v1_bytes(values: np.ndarray) -> bytes:
+    """A ``.npy`` file (format version 1.0) of ``values`` as little-endian ``complex128`` in C order, with its header
+    written explicitly: the same bytes as ``numpy.save(..., allow_pickle=False)`` of NumPy 1.26 to 2.5, but fixed here,
+    so a later NumPy that formats or pads its header differently does not change a field file or its SHA-256."""
+
+    data = np.ascontiguousarray(values, dtype="<c16")
+    shape = tuple(int(n) for n in data.shape)
+    if not shape:
+        raise ValueError("a sub-pixel field file holds an array with at least one axis")
+    text = f"{{'descr': '<c16', 'fortran_order': False, 'shape': {shape!r}, }}"
+    text += " " * (NPY_GROWTH_AXIS_DIGITS - len(repr(shape[0])))
+    header = text.encode("latin1")
+    prefix = len(b"\x93NUMPY") + 2 + 2  # magic, version 1.0, uint16 header length
+    pad = NPY_ALIGN - (prefix + len(header) + 1) % NPY_ALIGN
+    length = len(header) + pad + 1
+    return (b"\x93NUMPY\x01\x00" + length.to_bytes(2, "little") + header + b" " * pad + b"\n"
+            + data.tobytes(order="C"))
 
 
 def _on_grid(values: np.ndarray) -> np.ndarray:
@@ -616,7 +661,8 @@ def subpixel_samples(
     )
     return SubpixelSamples(values=values, form=form, oversampling=(sx, sy), wavelength_nm=float(wavelength_nm),
                            pixel_count=(columns, rows), pitch_mm=field.pitch_mm, fill_factor=field.fill_factor,
-                           fringing_um=field.fringing_um, voltages_v=field.voltages_v, source=source)
+                           fringing_um=field.fringing_um, voltages_v=field.voltages_v, source=source,
+                           levels=field.levels)
 
 
 def to_subpixel_field(
@@ -781,7 +827,9 @@ def device_plane_field(
     callable is evaluated there, each sample multiplies the modulated component by its a-a element (the orthogonal one
     unmodulated) or maps the field by its matrix, and a sample above passivity (within the contract's ``1e-8``) is
     scaled back to it, as the engine does. An a-a field beside a response that states its matrix is refused, as the
-    engine refuses it. The pattern is still checked against the model's response."""
+    engine refuses it. The pattern is still checked against the model's response, and a ``LEVELS`` pattern against the
+    one the samples state they were computed for (:attr:`SubpixelSamples.levels`): the engine's field entry binds the
+    file's bytes, not the pattern, so nothing on the engine side checks that."""
 
     contract = _contract()
     if not isinstance(model, contract.ModulatorModelV1):
@@ -812,6 +860,8 @@ def device_plane_field(
 
     oversampling = None
     if subpixel is not None:
+        if content == "LEVELS" and subpixel.levels is not None and not np.array_equal(subpixel.levels, pattern):
+            raise ValueError("the sub-pixel field was computed for another level pattern than gray_pattern")
         phase, amp, matrix, x_mm, y_mm = _subpixel_response(model, subpixel, wavelength_nm)
         oversampling = subpixel.oversampling
     shape = phase.shape
@@ -866,10 +916,11 @@ def _subpixel_response(model, samples: SubpixelSamples, wavelength_nm: float):
         raise ValueError(f"the sub-pixel field is for {list(samples.pixel_count)} pixels, the model has {[nx, ny]}")
     pitch = [float(Decimal(p)) for p in model.pitch_mm]
     fill = float(Decimal(model.fill_factor))
-    stated = ([decimal_text(p) for p in samples.pitch_mm], decimal_text(samples.fill_factor))
-    if stated != (list(model.pitch_mm), model.fill_factor):
-        raise ValueError(f"the sub-pixel field was computed for pitch {stated[0]} mm and fill factor {stated[1]}, "
-                         f"the model states {list(model.pitch_mm)} and {model.fill_factor}")
+    # compared as decimal numbers, so a model that spells an equal value otherwise ("0.0080", "8e-3") is accepted
+    stated = ([Decimal(decimal_text(p)) for p in samples.pitch_mm], Decimal(decimal_text(samples.fill_factor)))
+    if stated != ([Decimal(p) for p in model.pitch_mm], Decimal(model.fill_factor)):
+        raise ValueError(f"the sub-pixel field was computed for pitch {[str(p) for p in stated[0]]} mm and fill factor "
+                         f"{stated[1]}, the model states {list(model.pitch_mm)} and {model.fill_factor}")
     if Decimal(decimal_text(samples.wavelength_nm)) != Decimal(decimal_text(wavelength_nm)):
         raise ValueError(f"the sub-pixel field is at {samples.wavelength_nm} nm, not {wavelength_nm} nm")
     response = model.response_at(Decimal(decimal_text(wavelength_nm)))
@@ -908,6 +959,7 @@ __all__ = [
     "device_plane_field",
     "missing_jones_fields",
     "missing_subpixel_support",
+    "npy_v1_bytes",
     "pixel_centres_mm",
     "quantized_text",
     "sample_centres_mm",

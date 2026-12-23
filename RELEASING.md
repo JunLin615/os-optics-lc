@@ -32,9 +32,10 @@
   the `engine` range at a release. Between releases the `engine (Python 3.13, os-optics main)` check runs the same
   suite against the head of os-optics `main`, so a change on either side that breaks the pair shows up in the next pull
   request that runs the `engine` job (README *Choosing the checks*) rather than at the next joint release. A
-  prose-only pull request runs no engine check, and there is no scheduled run, so before a joint release also check
-  the newest `main` with a pull request that does. The check states the os-optics commit and Engine build id it built
-  in its step summary.
+  prose-only pull request runs no engine check, so the same entry also runs weekly on `main` (scheduled) and on demand:
+  before a joint release, run the `ci` workflow manually on `main` (*Run workflow*), which runs only that entry. The
+  check states the os-optics commit and Engine build id it built in its step summary. GitHub turns off a scheduled
+  workflow after 60 days without repository activity; the manual run stays available.
 - The release workflow verifies the actual distributions and records its evidence in its workflow run; the GitHub
   release and `CHANGELOG.md` carry the release notes. A release needs no wording-only follow-up PR.
 - A stale version number in documentation is deleted rather than updated. A link that points at the wrong feature, or

@@ -15,7 +15,7 @@
   needs engine support that is not on os-optics `main` yet (os-optics PR #237): they raise `EngineSupportError`
   otherwise. `device_plane_field(..., subpixel=...)` evaluates the field at the samples. Every default payload is
   unchanged. Tests that need the engine support are marked `engine_subpixel` (`OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`
-  fails their skips).
+  fails their skips and implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`).
 
 - **Polarization coupling, opt-in (#27, LC side).** `engine_reflection_matrix(table)` (and `engine_frame`): each
   level's whole reflection matrix in the os-optics `(a_t, b_t)` frame (`b_t = d x a_t`, so `-b` at normal incidence),
@@ -26,7 +26,9 @@
   needs engine support that is not on os-optics `main` yet (os-optics PR #237): the adapter checks the installed
   contract's fields and raises `EngineSupportError` naming the missing ones. `device_plane_field` applies a stated
   matrix. Tests that need the fields are marked `engine_jones` and skip without them, also under
-  `OS_OPTICS_LC_REQUIRE_ENGINE=1` (`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` fails them instead).
+  `OS_OPTICS_LC_REQUIRE_ENGINE=1` (`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`, which implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`,
+  fails them instead). At normal incidence `phase_rad` is the `"omit"` table's; `amplitude` is too except at a level
+  whose matrix overshoots, which `"include"` tests and scales as a whole (`|N_bb|` above 1 alone is enough).
 
 - **Absorbing cover layers.** `Layer(..., extinction=k)` gives a layer the complex index `n + i k` (an ITO film), in
   the Jones round trip (the field decays by `exp(-2 k0 k t)`) and in the Berreman transfer matrices;
@@ -37,12 +39,13 @@
   `temperature_sensitivity`, the per-level and per-pixel phase slope in rad/K. `to_phase_response` and
   `to_modulator_model` take `thermal=` / `temperature_c=`, for tables at the os-optics Project's environment
   temperature, and state it in the `source`. A cell without a thermal model computes as before (#14).
-- **`amplitude_overshoot="clip"`** on `to_phase_response` and `to_modulator_model`: a Berreman table over a lossy
-  mirror whose modulated-axis amplitude rises above `sqrt(mirror_reflectance)` (interface resonances: at
-  `mirror_reflectance` 0.9 from about `1e-4` for a VA cell to several `1e-3` for an ECB cell, several percent over
-  lossier mirrors, and also at oblique incidence off the planes of the two axes, where the tangential reflection
-  matrix is not unitary) is written with those amplitudes at 1 instead of refused; its `source` states how many levels and the
-  largest amplitude (to 10 significant digits). The default still refuses, and a table that needs no clip is unchanged (#26).
+- **`amplitude_overshoot="clip"`** on `to_phase_response` and `to_modulator_model`: a Berreman table whose
+  modulated-axis amplitude rises above `sqrt(mirror_reflectance)` is written with those amplitudes at 1 instead of
+  refused; its `source` states how many levels and the largest amplitude (to 10 significant digits). Two causes raise
+  it: interface resonances over a lossy mirror (at `mirror_reflectance` 0.9 from about `1e-4` for a VA cell to several
+  `1e-3` for an ECB cell, at 0.5 up to about `1e-3` for a VA cell and several percent for an ECB cell), and oblique
+  incidence off the planes of the two axes, also over a lossless mirror, where the tangential reflection matrix is not
+  unitary. The default still refuses, and a table that needs no clip is unchanged (#26).
 - **Model boundaries page** (`docs/MODEL_BOUNDARIES.md`): every modelled and unmodelled part of the cell, the optics
   and the engine handoff in one place, each with the issue that would move it; linked from the README (#17).
 - **Engine tables at the setup's angle.** `to_phase_response` and `to_modulator_model` take `polar_deg` /
@@ -58,6 +61,12 @@
 
 ### Changed
 
+- **Sub-pixel field follow-ups (#47).** `SubpixelSamples.npy_bytes` writes the `.npy` format 1.0 header itself
+  (`engine.npy_v1_bytes`, the same bytes NumPy 1.26 to 2.5 write), so a field file and its SHA-256 no longer depend on
+  NumPy's header writer. `SubpixelSamples.levels` states the pattern the samples were computed for, and
+  `device_plane_field(..., subpixel=...)` refuses another `LEVELS` pattern; it compares the samples' pitch and fill
+  factor with the model's as numbers. `docs/MODEL_BOUNDARIES.md` adds PWM or bit-plane drive and level-dependent
+  electrostatic weights to what the transition model leaves out.
 - **CI engine job** also runs on Python 3.13 against the head of os-optics `main` (`engine (Python 3.13, os-optics
   main)`), beside the pinned release commit, and states the commit and Engine build id it built in its step summary.
 
@@ -97,6 +106,20 @@
   tables and every default payload are unchanged. Adapter users who pass `method="berreman"` with an oblique incidence
   may now see a `PhaseBranchWarning` from `to_phase_response` or `to_modulator_model` on a strongly coupled table, and
   get its levels on the continuous branch where they were whole turns off before.
+- **Fidelity and fit follow-ups (#50).** `phase_only_fidelity` refuses an `engine_table` that records no cell
+  (`sampling["cell"]`, which `lookup_table` records): its alignment azimuth and mirror reflectance, which set the
+  engine model's axes and normalization, could not be checked. `fit_stroke` rejects a trial step that makes
+  `n_e <= n_o` at a data wavelength, so the trust region shrinks, instead of aborting with `Material.indices`'
+  `ValueError` (near-zero strokes the declared dispersion cannot meet could do this). Its finite-difference Jacobian
+  steps towards the admissible side, so a fit near the limit (a negative fitted `ne_b_um2` or `ne_c_um4`, whose
+  difference step points to smaller birefringence) no longer differences into the rejected-step residual, which had
+  corrupted its singular values and uncertainties; the probes are not counted as rejected steps. A trust region
+  cannot slide along the limit, so a solve that rejected steps continues with the nearest limit as a solver bound
+  and ends at the constrained optimum on `n_e = n_o`. Its statement counts the rejected trial steps, gives the
+  smallest fitted birefringence and, where a fitted birefringence lies within its one-sigma uncertainty of the limit,
+  says that the uncertainties are one-sided there. Fits that never meet the limit are unchanged. A starting cell that is
+  refused at a data wavelength is refused before the fit. The docs of the default incident medium say that it
+  matches the ordinary wave, and so the orthogonal axis only at normal incidence.
 - **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
   `temperature_sensitivity`) refuses a `thermal` that is not a `Thermal` with a `ValueError` instead of an
   `AttributeError`. `Material.indices` refuses `n_e <= n_o` at the wavelength asked for: a linear thermal model that

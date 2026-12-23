@@ -63,7 +63,8 @@ These are the conventions of the os-optics `MODULATOR` model.
 - **Frame.** Device frame: the reference plane `z = 0` is the active face (the top of the declared stack), and +Z is
   its outward normal. Light arrives from +Z. The mirror lies below the liquid crystal, and cover layers lie between the
   liquid crystal and the reference plane. The incident medium is above the reference plane. By default its index
-  matches the ordinary index: an ideal anti-reflection cover, through which the orthogonal axis meets no interface.
+  matches the ordinary index: an ideal anti-reflection cover, through which the ordinary wave meets no interface (so
+  the orthogonal axis meets none at normal incidence; at oblique incidence its wave is in general not purely ordinary).
 - **Director.** The director lies in the plane spanned by +Z and the alignment direction (`alignment_azimuth_deg`,
   from +X toward +Y). Its tilt is measured from the substrate plane: ECB rests near 0 deg and VA near 90 deg. The
   pretilt is the same at both boundaries, giving an untwisted, splay-free rest state.
@@ -181,7 +182,8 @@ default, `coupling="omit"`, writes exactly the table above (same bytes and hashe
 contract has these fields, which os-optics `main` does not have yet** (they are on os-optics PR #237): the adapter
 checks the installed contract's fields and raises `EngineSupportError` (an `ImportError`) naming the missing ones. Its
 tests are marked `engine_jones`; they skip on such an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and
-`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail when running against an engine that has the fields.
+`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail when running against an engine that has the fields (it
+implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so no other skip passes either).
 
 **Sub-pixel field (opt-in, #10).** The engine's per-pixel model holds each pixel's response constant across the pixel,
 so phase steps between pixels are ideal. `subpixel_samples(cell, drive, pattern, wavelength, pitch_mm=...,
@@ -212,12 +214,12 @@ pattern contract has `subpixel_fields`, which os-optics `main` does not have yet
 `to_subpixel_field` and `with_subpixel_fields` check the installed contract and raise `EngineSupportError` naming what is
 missing. `subpixel_samples` itself, `device_plane_field(..., subpixel=samples)` and every default payload need no such
 engine. The tests that need it are marked `engine_subpixel`; they skip on such an engine, also under
-`OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` makes those skips fail. Against os-optics
-PR #237 (head `c796039`), the blazed grating with its marker of the equivalence tests at 4 x 2 samples per pixel and
-`fringing_um=1.5` gives the engine's `DEVICE_PLANE` field at the samples within `7.1e-10` of the largest field value of
-`device_plane_field(..., subpixel=...)` and within `1.1e-9` of the library's own field (tolerance `5e-9`), the a-a
-elements it applied are the file's, its powers agree within `1e-9`, a whole-matrix field agrees within the reflection
-matrix test's tolerance, and other bytes under the field's name are refused.
+`OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` (which implies the former) makes those
+skips fail. Against os-optics PR #237 (head `c796039`), the blazed grating with its marker of the equivalence tests at 4
+x 2 samples per pixel and `fringing_um=1.5` gives the engine's `DEVICE_PLANE` field at the samples within `7.1e-10` of
+the largest field value of `device_plane_field(..., subpixel=...)` and within `1.1e-9` of the library's own field
+(tolerance `5e-9`), the a-a elements it applied are the file's, its powers agree within `1e-9`, a whole-matrix field
+agrees within the reflection matrix test's tolerance, and other bytes under the field's name are refused.
 
 **Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
 points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
@@ -269,6 +271,9 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     its end levels. The fit uses their declared values.
   - **Ripple.** With `method="berreman"`, interface reflections add a ripple to every stroke that oscillates with the
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`.
+  - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
+    has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
+    are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals.
 
 ## Limits
 
@@ -289,9 +294,9 @@ The full list of what is and is not modelled, with the issue that would change e
 - **Tables the engine cannot carry.** os-optics reflects the orthogonal axis unmodulated with amplitude
   `sqrt(reflectance)`. A stack whose orthogonal axis meets reflecting interfaces cannot be represented exactly, nor can
   one whose modulated-axis amplitude exceeds `sqrt(mirror_reflectance)` (a lossy mirror under a reflecting top
-  interface, or oblique incidence off the planes of the two axes). `to_phase_response` refuses the second case, or with `amplitude_overshoot="clip"` writes those amplitudes as 1 and
-  states it in the table's `source`. `phase_only_fidelity` measures what the first case, and
-  the cross-coupling of oblique incidence, cost.
+  interface, or oblique incidence off the planes of the two axes). `to_phase_response` refuses the second case, or
+  with `amplitude_overshoot="clip"` writes those amplitudes as 1 and states it in the table's `source`.
+  `phase_only_fidelity` measures what the first case, and the cross-coupling of oblique incidence, cost.
 - No temporal response, no drive electronics (gamma tables, bit depth) and no measured device data. The tests and
   examples use synthetic numbers only.
 
@@ -300,8 +305,10 @@ The full list of what is and is not modelled, with the issue that would change e
 - `uv sync --frozen --extra test` and `uv run pytest`. To run the adapter and equivalence tests, add the engine:
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
-  any other) fails, except an `engine_jones` test on an engine contract without the reflection-matrix fields (os-optics
-  `main` today; `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` fails those too).
+  any other) fails, except an `engine_jones` test on an engine contract without the reflection-matrix fields and an
+  `engine_subpixel` test on one without the sub-pixel fields (os-optics `main` today).
+  `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fail those too; each implies
+  `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable.
 - Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
   It runs two jobs, each on Python 3.11 and 3.13, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
@@ -312,7 +319,8 @@ The full list of what is and is not modelled, with the issue that would change e
     suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A third entry, `engine (Python 3.13, os-optics main)`, does the same
     with the head of os-optics `main` at the time of the run, and writes the commit and build ID it built to its step
     summary. `main` of this repository tracks the engine's `main`, and a joint release pins the versions against each
-    other.
+    other. A manual run of `ci` (*Run workflow*, `workflow_dispatch`) and a weekly scheduled run on `main` run only that
+    entry, without a pull request; they belong to no pull request, so they never decide one's checks.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
   build-only release rehearsal and never publishes).
   See [RELEASING.md](https://github.com/JunLin615/os-optics-lc/blob/main/RELEASING.md) for release and documentation policy.
@@ -335,16 +343,18 @@ A change runs the checks that exercise what it changes and what reads it:
 - **Everything else the package or CI reads** (the other source and tests, `tests/conftest.py`, `pyproject.toml`,
   `uv.lock`, `.gitignore`, `LICENSE` and `ci.yml`): `test` and `engine`.
 
-`test` and `engine` each run on Python 3.11 and 3.13, and `engine` also on Python 3.13 with os-optics `main`. `ci.yml` runs only on pull-request events and applies this list in
-its `changes` job. Opening, updating or reopening a pull request checks its current head merged into its base, compared
-with that base. Closing a pull request merged into `main` checks the commit that landed on `main`, compared with `main`
-before it landed: the first parent of a merge commit, or for a squash or rebase the commit before the push in GitHub's
-repository activity record of it (no record: both jobs). Any other close starts no job. A direct push to `main` runs no
-check, and there is no scheduled or manual CI run. The `changes` job reads the examples of a changed Markdown file as
-its code-block lines and its inline code that starts with `pip install`, `python -m`, `uv sync|run|build|pip`, `pytest`
-with arguments, `os-optics` with a subcommand or `OS_OPTICS_LC_REQUIRE_ENGINE=`, and compares them with the base.
-`release.yml` is read only by the Release workflow, so a change to it selects neither `test` nor `engine`. The manual
-Release run is the release rehearsal (`RELEASING.md`), not a check of a change.
+`test` and `engine` each run on Python 3.11 and 3.13, and `engine` also on Python 3.13 with os-optics `main`. On
+pull-request events `ci.yml` applies this list in its `changes` job. Opening, updating or reopening a pull request
+checks its current head merged into its base, compared with that base. Closing a pull request merged into `main` checks
+the commit that landed on `main`, compared with `main` before it landed: the first parent of a merge commit, or for a
+squash or rebase the commit before the push in GitHub's repository activity record of it (no record: both jobs). Any
+other close starts no job. A direct push to `main` runs no check. A manual or scheduled run compares no change: it runs
+only `engine (Python 3.13, os-optics main)`, on the branch it was started on or on `main`. The `changes` job reads the
+examples of a changed Markdown file as its code-block lines and its inline code that starts with `pip install`,
+`python -m`, `uv sync|run|build|pip`, `pytest` with arguments, `os-optics` with a subcommand or
+`OS_OPTICS_LC_REQUIRE_ENGINE=`, and compares them with the base. `release.yml` is read only by the Release workflow, so
+a change to it selects neither `test` nor `engine`. The manual Release run is the release rehearsal (`RELEASING.md`),
+not a check of a change.
 
 When a CI job takes more than 15 minutes including setup, find where the time goes: remove duplicated work first,
 then narrow the job to the inputs it checks, then split it by measured cost. Keep a job that long only when one

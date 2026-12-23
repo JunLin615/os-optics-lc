@@ -157,3 +157,18 @@ def test_engine_matrix_is_the_table_the_engine_contract_accepts():
     np.testing.assert_allclose(report.engine_matrix[:, 0, 0], s * amplitude * np.exp(1j * phase), atol=2e-9)
     np.testing.assert_allclose(report.engine_matrix[:, 1, 1], s, atol=0)
     assert report.max_matrix_error < 1e-12
+
+
+def test_refuses_an_engine_table_without_its_cell():
+    # Without sampling["cell"] the engine table's alignment azimuth and mirror reflectance cannot be checked (#50).
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0)
+    table = lookup_table(cell, DRIVE, 532.0, levels=[0, 5])
+    held = lookup_table(dataclasses.replace(cell, alignment_azimuth_deg=0.0), DRIVE, 532.0, levels=[0, 5])
+    bare = dataclasses.replace(held, sampling={k: v for k, v in held.sampling.items() if k != "cell"})
+    with pytest.raises(ValueError, match="another alignment azimuth"):
+        phase_only_fidelity(cell, table, engine_table=held)
+    with pytest.raises(ValueError, match="records no cell"):
+        phase_only_fidelity(cell, table, engine_table=bare)
+    # the table itself, given as its own engine table, needs no cell of its own (it is checked by its gap)
+    own = dataclasses.replace(table, sampling={k: v for k, v in table.sampling.items() if k != "cell"})
+    assert phase_only_fidelity(cell, own, engine_table=own).max_matrix_error < 1e-12

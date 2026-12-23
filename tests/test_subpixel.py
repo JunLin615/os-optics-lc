@@ -268,6 +268,23 @@ def test_the_samples_file_is_a_reproducible_npy_bound_by_its_sha256(cell, drive,
     assert (samples.pixel_count, samples.oversampling, samples.form) == ((24, 4), (4, 2), "AA")
 
 
+def test_the_npy_header_is_written_here_not_by_numpy():
+    # The bytes, and so the SHA-256 the field entry binds, do not depend on NumPy's writer: format 1.0, the dict text,
+    # room for the first axis to grow to 21 digits, padding to 64 bytes (what NumPy 1.26 to 2.5 write too).
+    data = adapter.npy_v1_bytes(np.array([[1 + 2j, -0.5j, 3.0]]))
+    header = b"{'descr': '<c16', 'fortran_order': False, 'shape': (1, 3), }" + b" " * 20
+    header += b" " * (64 - (10 + len(header) + 1) % 64) + b"\n"
+    assert data[:10] == b"\x93NUMPY\x01\x00" + len(header).to_bytes(2, "little")
+    assert data[10:10 + len(header)] == header and (10 + len(header)) % 64 == 0
+    assert data[10 + len(header):] == np.array([1 + 2j, -0.5j, 3.0], dtype="<c16").tobytes()
+    four = np.arange(24, dtype=float).reshape(2, 3, 2, 2) * (1 - 1j)
+    for values in (four, np.zeros((128, 4096))):
+        written = adapter.npy_v1_bytes(values)
+        assert np.array_equal(np.load(io.BytesIO(written), allow_pickle=False), values)
+        start = len(written) - values.size * 16  # the data follow the header's newline, on a 64-byte boundary
+        assert written.index(b"\n") + 1 == start and start % 64 == 0
+
+
 def test_the_samples_carry_the_per_pixel_tables_response(cell, drive):
     # No transition, one sample per pixel: the a-a samples are amplitude exp(i phase_rad) of to_phase_response's
     # table (within the 1e-9 grid of both); "include" states the whole matrix, whose a-a element is that times the b-b
@@ -358,6 +375,27 @@ def test_device_plane_field_takes_the_samples_in_place_of_the_pixels(cell, drive
         device_plane_field(model, pattern, (1, 0), WAVELENGTH, subpixel=other)
     with pytest.raises(ValueError, match="shape"):
         device_plane_field(model, pattern, np.zeros((4, 24, 2)), WAVELENGTH, subpixel=fine)
+
+
+@engine
+def test_device_plane_field_compares_the_geometry_as_numbers_and_checks_the_pattern(cell, drive):
+    # A hand-written model may spell the pitch and fill factor differently ("0.0080", "8e-3", "0.930"): equal numbers
+    # are the same geometry. Samples of another level pattern are refused (the engine's entry binds only the bytes).
+    pattern = _grating()
+    grid = dict(pitch_mm=(0.008, 0.008), fill_factor=0.93)
+    model = to_modulator_model(cell, drive, [WAVELENGTH], pixel_count=(24, 4), **grid)
+    samples = subpixel_samples(cell, drive, pattern, WAVELENGTH, oversampling=(2, 2), fringing_um=1.0, **grid)
+    assert np.array_equal(samples.levels, pattern)
+    expected = device_plane_field(model, pattern, (1, 0), WAVELENGTH, subpixel=samples).field
+    respelled = dict(model, pitch_mm=["0.0080", "8e-3"], fill_factor="0.930")
+    assert np.array_equal(device_plane_field(respelled, pattern, (1, 0), WAVELENGTH, subpixel=samples).field, expected)
+    with pytest.raises(ValueError, match="fill factor"):
+        device_plane_field(dict(model, fill_factor="0.9300001"), pattern, (1, 0), WAVELENGTH, subpixel=samples)
+    with pytest.raises(ValueError, match="another level pattern"):
+        device_plane_field(model, np.roll(pattern, 1, axis=1), (1, 0), WAVELENGTH, subpixel=samples)
+    unstated = dataclasses.replace(samples, levels=None)  # a hand-built SubpixelSamples states no pattern
+    assert np.array_equal(device_plane_field(model, np.roll(pattern, 1, axis=1), (1, 0), WAVELENGTH,
+                                             subpixel=unstated).field, expected)
 
 
 @engine_subpixel

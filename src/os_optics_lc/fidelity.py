@@ -214,11 +214,12 @@ def phase_only_fidelity(
     either can be.
 
     ``engine_table`` must hold the same levels at the same wavelength, of a cell with the same alignment azimuth and
-    mirror reflectance: those set the engine model's axes and its normalization (checked when the table records its
-    cell in ``sampling["cell"]``). Its cell may differ otherwise, in material and in gap: ``M_g`` takes only the
-    table's amplitude and retardance. So an ``engine_table`` of the cell at another temperature
-    (:func:`~os_optics_lc.at_temperature`, also with a nonzero ``gap_expansion_dt``) gives the error of the table the
-    engine holds when the device runs at the temperature of ``cell``. ``table`` itself must be of ``cell``: a table
+    mirror reflectance: those set the engine model's axes and its normalization, so it must record its cell in
+    ``sampling["cell"]`` (as :func:`~os_optics_lc.lookup_table` does), and an ``engine_table`` that records none is
+    refused. Its cell may differ otherwise, in material and in gap: ``M_g`` takes only the table's amplitude and
+    retardance. So an ``engine_table`` of the cell at another temperature (:func:`~os_optics_lc.at_temperature`, also
+    with a nonzero ``gap_expansion_dt``) gives the error of the table the engine holds when the device runs at the
+    temperature of ``cell``. ``table`` itself must be of ``cell``: a table
     that records no cell is checked by its gap."""
 
     own = table.sampling.get("cell")
@@ -227,6 +228,10 @@ def phase_only_fidelity(
     if table.directors and abs(table.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
         raise ValueError("the table belongs to a cell of another gap")
     given = None if engine_table is None else engine_table.sampling.get("cell")
+    if engine_table is not None and engine_table is not table and given is None:
+        raise ValueError("engine_table records no cell (sampling['cell'], which lookup_table records): its "
+                         "alignment azimuth and mirror reflectance, which set the engine model's axes and "
+                         "normalization, cannot be checked")
     if given is not None and (given.alignment_azimuth_deg != cell.alignment_azimuth_deg
                               or given.mirror_reflectance != cell.mirror_reflectance):
         raise ValueError("engine_table belongs to a cell of another alignment azimuth or mirror reflectance: the engine "

@@ -3,7 +3,7 @@
 * :mod:`~os_optics_lc.cell`: :class:`Material`, :class:`Cell`, :class:`DriveMap` (declared inputs).
 * :func:`solve_director`: 1D Frank-Oseen director of an untwisted ECB / VA cell with the self-consistent field.
 * :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at polar angles up
-  to 80 deg).
+  to 80 deg, short of total internal reflection in the stack).
 * :func:`lookup_table` / :func:`pattern_field`: per-level responses and pixel-pattern fields (local 1D approximation).
 * :func:`subpixel_field`: a pattern's reflection sampled finer than one pixel, with a declared inter-pixel transition
   (a Gaussian smoothing of the RMS voltage) and the local 1D response at each sample.
