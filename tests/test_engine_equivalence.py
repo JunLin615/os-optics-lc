@@ -64,7 +64,7 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from os_optics_lc import Cell, DriveMap, Layer, lookup_table, pattern_field, reflect
+from os_optics_lc import Cell, Director2D, DriveMap, Layer, lookup_table, pattern_field, reflect
 from os_optics_lc.engine import (
     device_plane_field,
     pixel_centres_mm,
@@ -470,6 +470,48 @@ def test_a_whole_matrix_subpixel_field_agrees_with_the_engine(tmp_path, drive16,
                           method="berreman", amplitude_overshoot="clip", **grid)
     with pytest.raises(ValueError, match="whole matrix"):
         device_plane_field(model, pattern, (1.0, 0.0), WAVELENGTH_NM, subpixel=aa)
+
+
+@engine_subpixel
+def test_a_solved_subpixel_field_agrees_with_the_engine(tmp_path, lc_cell, drive16, evidence):
+    # The blazed grating without its marker (a row of levels along +X), its transition solved (Director2D: the 2D x-z
+    # director and field of one period, periodic; K22 since the alignment is 30 deg off the axis): the engine applies
+    # the file's a-a elements, its DEVICE_PLANE field equals the adapter's and the library's, and the field differs from
+    # the per-pixel one held over each pixel.
+    columns, rows = PIXELS
+    pattern = np.tile((np.arange(columns) % 8) * 2, (rows, 1)).astype(np.int16)
+    model = to_modulator_model(lc_cell, drive16, [WAVELENGTH_NM], pixel_count=PIXELS, pitch_mm=(PITCH_MM, PITCH_MM),
+                               fill_factor=FILL)
+    options = Director2D(nodes_per_pixel=12, n_z=24, boundary="periodic", k22_pn=7.0)
+    grid = dict(pitch_mm=(PITCH_MM, PITCH_MM), fill_factor=FILL)
+    samples = subpixel_samples(lc_cell, drive16, pattern, WAVELENGTH_NM, oversampling=OVERSAMPLING, fringing_um=0.0,
+                               director_2d=options, **grid)
+    assert "2D x-z Frank-Oseen director" in samples.source
+    results = _run(tmp_path, model, pattern, subpixel=samples)
+    doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
+    plane = doc["arrays"]["device_plane"]
+    region, incident, norm, _ = _sample_region(plane, OVERSAMPLING)
+    stated = doc["arrays"]["summary"]["subpixel_field"]
+    assert stated["form"] == "AA" and stated["sha256"] == samples.sha256
+    applied = float(np.max(np.abs(_complex(plane["subpixel_aa"]) - samples.values[region])))
+    evidence("solved transition: a-a elements applied vs the file's (absolute)", applied, 2e-9)
+    assert applied <= 2e-9
+    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
+                                 WAVELENGTH_NM, subpixel=samples)
+    direct = subpixel_field(lc_cell, drive16, pattern, WAVELENGTH_NM, oversampling=OVERSAMPLING, fringing_um=0.0,
+                            director_2d=options, **grid)
+    reflectance = float(model["reflectance"])
+    engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
+    library = direct.reflected(np.broadcast_to(SOURCE_JONES, (*direct.index.shape, 2)), "ORTHOGONAL")[region]
+    library = library * (incident[..., :1] / SOURCE_JONES[0])
+    scale = float(np.max(np.abs(library)))
+    for what, value in (("engine vs adapter field", float(np.max(np.abs(engine - adapter.field[region]))) / scale),
+                        ("engine vs library field", float(np.max(np.abs(engine - library))) / scale)):
+        evidence("solved transition: " + what + " (of the largest field value)", value, FIELD_TOLERANCE)
+        assert value <= FIELD_TOLERANCE
+    per_pixel = device_plane_field(model, pattern, (1.0, 0.0), WAVELENGTH_NM).field
+    held = np.repeat(np.repeat(per_pixel, OVERSAMPLING[1], axis=0), OVERSAMPLING[0], axis=1)[region]
+    assert np.max(np.abs(adapter.field[region] / (incident[..., :1] / SOURCE_JONES[0]) - held)) > 0.1
 
 
 # ------------------------------------------------------------------------------------------------ 2. ideal limit vs LINEAR

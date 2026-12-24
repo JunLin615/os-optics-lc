@@ -4,6 +4,24 @@
 
 ### Added
 
+- **2D director of a row of pixels: lateral elasticity and the inter-pixel fringing field (#10).**
+  `solve_director_row(cell, voltages_v, pitch_um=..., electrode_gap_um=...)` solves the x-z director and the
+  self-consistent potential of a periodic row of pixels together (`os_optics_lc.director2d`): the Frank-Oseen
+  splay-bend energy with lateral gradients (plus the twist term, with `k22_pn`, where the alignment azimuth is off the
+  pattern axis; the azimuth is held fixed), Gauss's law with the director-dependent dielectric tensor, electrodes with
+  gaps under a common counter electrode, strong anchoring. Damped Newton on the saddle-point system, convergence
+  stated (residual `1e-9` or a Newton step below `1e-9 / 8` rad), the result checked to be a minimum, and a row that
+  does not converge raises `RuntimeError`, as `solve_director` does. `row_response` gives each column's reflection in
+  the local-column optical approximation and `RowResponse.order_efficiency` a periodic row's diffraction orders.
+  `subpixel_field` and `os_optics_lc.engine.subpixel_samples` take `director_2d=Director2D(...)` to solve the
+  inter-pixel transition instead of declaring a Gaussian (`fringing_um=0`), for patterns that vary along one axis;
+  the samples, their `.npy` file and the engine's `SubpixelFieldV1` entry are as before, and the `source` names the
+  solve. Tests: a uniform row reproduces the 1D solver's director, field and phase within `1e-8`; grid convergence;
+  the fringing field lowers the phase step between pixel centres, more as the pitch shrinks against the gap (VA 1 /
+  5 V: 0.9998 of the local step at 4 gaps, 0.775 at one gap); a step's transition is about 2.7 um wide; a P = 4
+  staircase loses first-order light to the zero order; the solution is a minimum with the potential solving Gauss's
+  law; the solved field through the engine's `DEVICE_PLANE`. Without the new arguments every result, table, payload and
+  hash is unchanged. Limits: `docs/MODEL_BOUNDARIES.md`.
 - **Calibration from measured level curves, with the uncertainty carried to the tables (#15).** `fit_cell(cell, drive,
   curves, fit=...)` fits any of the gap, the `n_e` Cauchy coefficients, the pretilt, `K11`, `K33`, `eps_par`,
   `eps_perp`, a drive scale and a drive offset (`CALIBRATION_SCALES`) to measured `PhaseCurve`s: phases of drive levels

@@ -125,6 +125,7 @@ from .cell import Cell, DriveMap
 from .device import lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Incident, Method
+from .director2d import Director2D
 from .subpixel import sample_centres_mm, subpixel_field
 from .thermal import Thermal, at_temperature
 
@@ -826,6 +827,7 @@ def subpixel_samples(
     thermal: Thermal | None = None,
     temperature_c: float | None = None,
     voltage_step_v: float | None = None,
+    director_2d: Director2D | None = None,
 ) -> SubpixelSamples:
     """The sub-pixel field of the ``[row][column]`` level array ``gray_pattern`` of a device with this ``pitch_mm`` /
     ``fill_factor`` (those of its :func:`to_modulator_model`) at ``wavelength_nm``, with the declared inter-pixel
@@ -838,7 +840,12 @@ def subpixel_samples(
     matrix). ``amplitude_overshoot``, ``thermal`` / ``temperature_c`` and the incidence act as there. A sample at its
     own pixel's level voltage (every sample of a uniform pattern, and of any pattern with ``fringing_um = 0``) takes
     that level's entry from the same :func:`lookup_table` call, so at one sample per pixel and no transition the field
-    is the per-pixel table's to the grid."""
+    is the per-pixel table's to the grid.
+
+    ``director_2d`` (a :class:`~os_optics_lc.Director2D`, with ``fringing_um=0``): the transition solved instead of
+    declared, by the 2D x-z director and potential of the pattern's row of pixels (:mod:`os_optics_lc.director2d`;
+    the pattern varies along one axis only), each sample reflecting as its local column. The written samples, their
+    layout, grid and the engine's field entry are as for the Gaussian transition; the ``source`` names the solve."""
 
     if amplitude_overshoot not in ("refuse", "clip"):
         raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
@@ -854,7 +861,7 @@ def subpixel_samples(
     incident = _incidence(cell, polar_deg, azimuth_deg)
     field = subpixel_field(cell, drive, gray_pattern, wavelength_nm, pitch_mm=pitch_mm, fill_factor=fill_factor,
                            oversampling=oversampling, fringing_um=fringing_um, incident=incident, method=method, n_z=n_z,
-                           tol=tol, voltage_step_v=voltage_step_v)
+                           tol=tol, voltage_step_v=voltage_step_v, director_2d=director_2d)
     if coupling == "omit":
         phase, amplitude, clipped = _scalar_values(cell, field.table, "ORTHOGONAL", amplitude_overshoot)
         values = (amplitude * np.exp(1j * phase))[field.index]
@@ -866,10 +873,19 @@ def subpixel_samples(
     values = np.ascontiguousarray(_on_grid(values), dtype=np.complex128)
     sx, sy = field.oversampling
     rows, columns = field.levels.shape
+    row = field.director_2d
+    if row is None:
+        transition = (f"1D Frank-Oseen director per sample, n_z {n_z}, at the local RMS voltage: pixel voltages "
+                      f"smoothed by a Gaussian of sigma {decimal_text(field.fringing_um)} um (a declared inter-pixel "
+                      "transition, edges extended)")
+    else:
+        note = field.table.sampling["director_2d"]
+        transition = (f"2D x-z Frank-Oseen director and self-consistent field solved across the row of pixels along "
+                      f"{note['axis']} ({note['boundary']} ends, electrode gap "
+                      f"{decimal_text(round(note['electrode_gap_um'], 9))} um, {row.nodes_per_pixel} nodes per pixel, "
+                      f"n_z {row.n_z}), local-column optics per sample")
     source = (
-        f"os-optics-lc {__version__} {method}; 1D Frank-Oseen director per sample, n_z {n_z}, at the local RMS "
-        f"voltage: pixel voltages smoothed by a Gaussian of sigma {decimal_text(field.fringing_um)} um (a declared "
-        f"inter-pixel transition, edges extended); {sx} x {sy} samples per pixel; "
+        f"os-optics-lc {__version__} {method}; {transition}; {sx} x {sy} samples per pixel; "
         + ("a-a element relative to the b-b element" if form == "AA" else "whole matrix in the (a_t, b_t) frame")
         + f"; values on a {TABLE_QUANTUM:.0e} grid"
         + ("" if voltage_step_v is None else f"; off-level voltages on a {decimal_text(voltage_step_v)} V grid")

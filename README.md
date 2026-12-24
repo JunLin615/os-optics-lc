@@ -57,7 +57,8 @@ OS_OPTICS_LC_REQUIRE_ENGINE=1 .venv-dev/bin/python -m pytest
 | `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged at a stable point when the dimensionless Euler-Lagrange residual is below `1e-10`, or when the Newton step is below `1e-10 / 8` rad (fine grids, where the residual's roundoff floor grows as `eps n_z^2`); the converged state takes that last Newton step, so it is the discrete minimizer to roundoff. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
 | `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the liquid crystal is refused; an evanescent or absorbing cover layer is exact), including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
-| `subpixel_field` | A level array's reflection sampled `s_x x s_y` times per pixel (1 to 16 per axis) on the pixels' active apertures, with a declared inter-pixel transition: the pixel RMS voltages smoothed by a Gaussian of standard deviation `fringing_um`, and the local 1D cell (director and round trip) at each sample's voltage. A uniform pattern, or `fringing_um=0`, gives the per-pixel field exactly. |
+| `subpixel_field` | A level array's reflection sampled `s_x x s_y` times per pixel (1 to 16 per axis) on the pixels' active apertures, with a declared inter-pixel transition: the pixel RMS voltages smoothed by a Gaussian of standard deviation `fringing_um`, and the local 1D cell (director and round trip) at each sample's voltage. A uniform pattern, or `fringing_um=0`, gives the per-pixel field exactly. Opt-in, `director_2d=Director2D(...)` solves the transition instead (`solve_director_row`, below). |
+| `solve_director_row`, `row_response` | Opt-in (#10): the 2D x-z director and self-consistent potential of a periodic row of pixels (lateral splay-bend elasticity, the director-dependent dielectric tensor, electrodes with gaps), minimized by damped Newton with a stated convergence and a stability check; each column's reflection in the local-column optical approximation and a row's diffraction orders. A uniform row is the 1D cell (`docs/MODEL_BOUNDARIES.md`). |
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
 | `Thermal`, `at_temperature`, `temperature_sensitivity` | A declared, linearised thermal model about a reference temperature (index shifts, relative elastic-constant and absolute permittivity coefficients, gap expansion, a valid range), the cell at a temperature, and the per-level phase-versus-temperature slope in rad/K (also per pixel of a pattern). The adapter takes `thermal=` / `temperature_c=` for tables at the os-optics Project's environment temperature. |
 | `Waveform`, `WaveformDrive`, `temporal_response`, `temporal_table`, `director_dynamics` | Opt-in temporal drive (#13): a periodic piecewise-constant voltage per level (PWM, binary bit planes, or declared segments) and the director's dynamic response (1D Ericksen-Leslie torque balance without flow, rotational viscosity `Material.gamma1_pa_s`). Gives the periodic steady state over one frame: time-resolved phase, the frame-mean reflection, the peak-to-peak and RMS phase flicker and the coherent fraction (*Temporal drive* below). |
@@ -258,7 +259,10 @@ pattern = with_subpixel_fields(pattern, [to_subpixel_field(samples, "field.npy")
 ```
 
 `fringing_um` is an input, not a result: the Gaussian stands in for the fringing field and the lateral elasticity
-together, and its width should come from a measurement (a grating's efficiency) or a 2D cell calculation. The model's
+together, and its width should come from a measurement (a grating's efficiency) or a 2D cell calculation. For a
+pattern that varies along one axis, `subpixel_samples(..., fringing_um=0.0, director_2d=Director2D())` computes that
+calculation instead: the row's 2D x-z director and fringing field (`solve_director_row`), each sample reflecting as its
+own column (an 8-pixel row at the defaults takes about 1 s). The model's
 limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 For an 8-pixel blaze of 4 um pixels on the synthetic ECB cell of the tests, the first order falls from the
 staircase's 0.950 to 0.887, 0.821 and 0.676 at `fringing_um` 0.5, 1 and 2, and the zero order rises to 0.003, 0.011
@@ -317,7 +321,9 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   micrometres, and that loss of short-period grating efficiency is not predicted here. `subpixel_field` estimates it
   with a declared transition width (a Gaussian smoothing of the RMS voltage), not a fringing-field solution: the width
   is an input, and the shape of the transition, its asymmetry and disclinations are not modelled
-  (docs/MODEL_BOUNDARIES.md).
+  (docs/MODEL_BOUNDARIES.md). With `director_2d=` it solves the transition of a row of pixels instead (2D x-z director
+  and fringing field, local-column optics): shape and asymmetry included, disclinations only as smooth walls, and
+  patterns that vary along both axes not at all.
 - **What strokes fix.** A full stroke is `|phase(V_last) - phase(V_first)|` at normal incidence. Strokes at several
   wavelengths fix the retardance dispersion `d * delta_n(lambda)` at those wavelengths, and nothing else:
   - **Gap and birefringence.** The reduced director profile does not depend on the gap, so strokes cannot separate the
