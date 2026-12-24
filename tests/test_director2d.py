@@ -305,6 +305,97 @@ def test_a_row_that_does_not_converge_raises(monkeypatch):
         solve_director_row(_va(), [1.0, 5.0], pitch_um=3.0, nodes_per_pixel=8, n_z=12)
 
 
+def test_a_cap_reached_after_a_saddle_push_says_the_iterate_is_not_stationary(monkeypatch):
+    # #84: the first stationary point is taken as a saddle (one negative eigenvalue), left along a mode, and the
+    # iteration cap falls before the next stationary point: the error is the plain non-convergence, not the saddle's.
+    cell = _va()
+    kw = {"pitch_um": 3.0, "nodes_per_pixel": 8, "n_z": 12}
+    iterations = solve_director_row(cell, [1.0, 5.0], **kw).iterations
+    real, calls = director2d._stability, []
+
+    def first_a_saddle(st, beta, scale):
+        calls.append(1)
+        if len(calls) == 1:
+            return -1.0, np.ones(st["B"].shape[0]), 1
+        return real(st, beta, scale)
+
+    monkeypatch.setattr(director2d, "_stability", first_a_saddle)
+    monkeypatch.setattr(director2d, "MAX_ITERATIONS", iterations + 1)
+    with pytest.raises(RuntimeError) as error:
+        solve_director_row(cell, [1.0, 5.0], **kw)
+    message = str(error.value)
+    assert "negative eigenvalue" not in message and "did not converge (residual" in message
+    assert f"after {iterations + 1} iterations and 1 push(es) along an unstable mode" in message
+
+
+def test_the_inertia_is_read_only_where_both_probes_pass(monkeypatch):
+    # #84: a factor accurate on the first probe but not on the second is not read (the dense fallback stands in).
+    cell = _va()
+    row = solve_director_row(cell, [1.0, 5.0], pitch_um=3.0, nodes_per_pixel=4, n_z=8)
+    energy = _Row(cell, row.s_um.size, row.n_z, row.pitch_um / row.nodes_per_pixel / cell.gap_um, 0.0, None)
+    bottom = bottom_potential(row.s_um, row.pixel_centres_um, row.pixel_voltages_v, row.pitch_um, 0.0)
+    state = energy.state(row.tilt_rad.ravel()[energy.inner], bottom)
+    count, factor = director2d._inertia(state, energy.beta, 0.0)
+    assert count == 0 and factor is not None
+    real = director2d.splu
+
+    class FirstSolveOnly:
+        def __init__(self, lu):
+            self.lu, self.solves = lu, 0
+
+        def __getattr__(self, name):
+            return getattr(self.lu, name)
+
+        def solve(self, rhs):
+            self.solves += 1
+            out = self.lu.solve(rhs)
+            return out if self.solves == 1 else out * (1 + 1e-6)
+
+    def splu(matrix, **kw):
+        lu = real(matrix, **kw)
+        return FirstSolveOnly(lu) if kw.get("diag_pivot_thresh") == 0.0 else lu
+
+    monkeypatch.setattr(director2d, "splu", splu)
+    assert director2d._inertia(state, energy.beta, 0.0) == (None, None)
+
+
+def test_a_polish_that_raises_the_residual_is_not_taken(monkeypatch):
+    # #84: where the last Newton step would leave the residual above tol (and above the converged state's), the
+    # converged state is returned, with step_rad 0.
+    cell = _va()
+    kw = {"pitch_um": 3.0, "nodes_per_pixel": 8, "n_z": 12}
+    hs, hz = 3.0 / 8 / cell.gap_um, 1.0 / 12
+    real = director2d._newton_solve
+
+    def noisy_near_convergence(factor, rhs):
+        out = real(factor, rhs)
+        return out + 1e-3 if np.max(np.abs(rhs)) < director2d.DEFAULT_TOL_2D * hs * hz else out
+
+    monkeypatch.setattr(director2d, "_newton_solve", noisy_near_convergence)
+    row = solve_director_row(cell, [1.0, 5.0], **kw)
+    assert row.residual < director2d.DEFAULT_TOL_2D and row.step_rad == 0.0 and row.min_eigenvalue > 0
+
+
+def test_both_escapes_return_the_lower_minimum():
+    # #84: the saddle case escapes to G / K11 = -254.778 on its lower side at the push; the other side leads to a
+    # lower minimum (-254.857), which escapes="both" returns, checked to be a minimum.
+    cell = _ecb()
+    lower = solve_director_row(cell, **SADDLE_CASE)
+    both = solve_director_row(cell, escapes="both", **SADDLE_CASE)
+    assert lower.energy == pytest.approx(-254.778, abs=1e-3) and both.energy == pytest.approx(-254.857, abs=1e-3)
+    spectrum = _dense_spectrum(cell, both)
+    assert spectrum[0] > 0 and both.min_eigenvalue == pytest.approx(spectrum[0], rel=1e-6)
+    assert both.residual < 1e-9 and both.pixels == lower.pixels
+    # a row with no saddle is the same either way
+    plain = solve_director_row(_va(), [1.0, 5.0], pitch_um=3.0, nodes_per_pixel=8, n_z=12)
+    again = solve_director_row(_va(), [1.0, 5.0], pitch_um=3.0, nodes_per_pixel=8, n_z=12, escapes="both")
+    assert np.array_equal(plain.tilt_rad, again.tilt_rad)
+    with pytest.raises(ValueError, match="escapes"):
+        solve_director_row(_va(), [1.0, 5.0], pitch_um=3.0, escapes="lowest")
+    with pytest.raises(ValueError, match="escapes"):
+        Director2D(escapes="lowest")
+
+
 def test_arguments_are_checked():
     cell = _va(alignment_azimuth_deg=45.0)
     with pytest.raises(ValueError, match="k22_pn"):
@@ -351,6 +442,17 @@ def test_a_uniform_pattern_keeps_the_per_pixel_field(drive):
     level = field.table.jones[11]
     assert np.max(np.abs(field.jones() - level)) < 1e-8
     assert field.table.sampling["director_2d"]["axis"] == "X"
+    assert field.table.sampling["director_2d"]["escapes"] == "lower"
+
+
+def test_a_uniform_pattern_at_the_default_grids_differs_by_the_1d_discretization(drive):
+    # #84: the documented figure (table n_z 128, Director2D n_z 32): up to about 0.023 in the Jones elements, at the
+    # worst level of the 16 (ECB level 13; VA's worst, level 15, about 0.012).
+    for cell, level, expected in ((_ecb(), 13, 0.0229), (_va(), 15, 0.0124)):
+        field = subpixel_field(cell, drive, np.full((1, 2), level), WAVELENGTH, pitch_mm=(0.004, 0.004),
+                               fill_factor=0.9, oversampling=(2, 1), fringing_um=0.0,
+                               director_2d=Director2D(boundary="periodic"))
+        assert np.max(np.abs(field.jones() - field.table.jones[level])) == pytest.approx(expected, abs=5e-4)
 
 
 def test_the_solved_transition_follows_the_pattern_axis(drive):
@@ -414,6 +516,11 @@ def test_the_engine_samples_carry_the_solved_transition(drive):
                                oversampling=(4, 2), fringing_um=0.0, n_z=16, director_2d=OPTIONS)
     assert samples.values.shape == (4, 32) and samples.form == "AA"
     assert "2D x-z Frank-Oseen director" in samples.source and len(samples.source) <= 500
+    assert "saddles left to both sides" not in samples.source
+    both = subpixel_samples(_va(), drive, pattern, WAVELENGTH, pitch_mm=(0.004, 0.004), fill_factor=0.9,
+                            oversampling=(4, 2), fringing_um=0.0, n_z=16,
+                            director_2d=Director2D(nodes_per_pixel=8, n_z=16, escapes="both"))
+    assert "saddles left to both sides" in both.source and len(both.source) <= 500
     assert np.all(np.abs(samples.values) <= 1 + 1e-9)
     field = subpixel_field(_va(), drive, pattern, WAVELENGTH, pitch_mm=(0.004, 0.004), fill_factor=0.9,
                            oversampling=(4, 2), fringing_um=0.0, n_z=16, director_2d=OPTIONS)

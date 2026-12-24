@@ -116,9 +116,22 @@
 - **`Mirror.wavelength_nm` and `MirrorDispersionWarning` (#69).** A mirror may state the wavelength its indices hold at;
   a reflection, a table or `Mirror.reflection_coefficient` at another wavelength then warns, since the indices are not
   dispersive. `None` (default) checks nothing, and the reflection is unchanged either way.
+- **`escapes="both"` for the 2D director (#84).** `solve_director_row(..., escapes="both")` and
+  `Director2D(escapes="both")` follow both sides of every saddle's unstable mode, minimize each and return the lower
+  minimum (one more minimization per saddle met). The high-contrast ECB grating of the tests (1 V / 5 V, 3.74 um) then
+  ends at `G / K11 = -254.857` instead of `-254.778`. The default (`"lower"`) and its results are unchanged; the
+  sub-pixel field records `escapes` in `sampling["director_2d"]`, and the engine `source` names `"both"`.
 
 ### Fixed
 
+- **2D director follow-ups (#84).** A row that reaches `MAX_ITERATIONS` after a saddle push now says it did not
+  converge (and how many pushes it made), not that it "keeps N negative eigenvalue(s)" of an earlier stationary point.
+  The polishing Newton step is kept only where it leaves the residual below `tol` or below the converged state's;
+  otherwise the converged state is returned (`step_rad` 0). The inertia factor is checked on two probe vectors instead
+  of one. The documented cost of an 8-pixel row is now a measured range (0.5 to 4.5 s single-threaded on a 4-core
+  container, not "about 0.6 s" or "under a second"), the uniform pattern's default-grid difference "up to about
+  0.023" (it reached 0.0229 for ECB), and `docs/MODEL_BOUNDARIES.md` says ECB gratings tilt both below 0 and past
+  90 deg in the gaps and that the minimum returned is not always the lowest. No default result changes.
 - **A negative-zero extinction no longer picks the growing root (#69).** `Mirror(..., substrate_extinction=-0.0)`
   passed validation and made `Im(N^2) = -0`; past a lossless substrate's critical angle `cmath.sqrt` then took the
   growing root and the reflection came out as the conjugate of the `k = 0` one. `Mirror` and `Layer` now store a

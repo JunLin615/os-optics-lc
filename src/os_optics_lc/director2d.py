@@ -61,8 +61,13 @@ only if that matrix has exactly as many negative eigenvalues as there are interi
 factorization with diagonal pivots counts them, Sylvester's law). The smallest eigenvalue of ``H`` is then found by
 shift-invert Lanczos (at zero for a minimum, below a Gershgorin bound of the spectrum for a saddle) and confirmed by
 the inertia just below it. A saddle is left along its most unstable mode (to the side of lower ``G``) and minimized
-again, up to ``MAX_SADDLE_RESTARTS`` times; the solve returns a minimum or raises ``RuntimeError``, as it does when it
-does not converge. Where more than one minimum exists, it returns the one that its seed and these escapes lead to.
+again, up to ``MAX_SADDLE_RESTARTS`` times along one path; the solve returns a minimum or raises ``RuntimeError``,
+as it does when it does not converge. Where more than one minimum exists, it returns the one that its seed and these
+escapes lead to: a true minimum, not always the lowest (the high-contrast ECB grating of the tests, 1 V / 5 V at
+3.74 um pitch, escapes to ``G / K11 = -254.778`` while a minimum at ``-254.857`` lies on the other side of its unstable
+mode). ``escapes="both"`` follows both sides of every saddle and returns the lower minimum found, which is still not
+proof of the ground state. A converged state is polished by its last Newton step unless that step leaves its residual
+above both ``tol`` and the residual before it (then the converged state is checked and returned, ``step_rad`` 0).
 
 Optics. :meth:`RowDirector.profile_at` gives the 1D tilt profile of the column at any ``s`` (linear between node
 columns), which :func:`~os_optics_lc.reflect` takes as a uniform cell: the *local-column* optical approximation (each
@@ -116,6 +121,7 @@ DENSE_STABILITY_LIMIT = 3000
 BISECTION_STEPS = 60
 
 Boundary = Literal["periodic", "edge"]
+Escapes = Literal["lower", "both"]
 
 #: SuperLU ordering for the symmetric systems (minimum degree on A^T + A, symmetric mode: several times less fill
 #: than the default COLAMD here).
@@ -477,7 +483,8 @@ def _inertia(st: dict, beta: float, shift: float):
     eigenvalue of ``H`` below ``shift``. The factor takes diagonal pivots only, under a symmetric permutation and
     without equilibration: ``P K P^T = L U`` with ``L`` unit lower triangular, so ``U = D L^T`` and the signs of
     ``U``'s diagonal are ``K``'s inertia (Sylvester's law). It is read only where the permutation is symmetric, no
-    pivot is zero and the factor's normwise backward error on a probe is below ``INERTIA_BACKWARD_ERROR``."""
+    pivot is zero and the factor's normwise backward error on each of two probes (:func:`_probes`) is below
+    ``INERTIA_BACKWARD_ERROR``."""
 
     n = st["B"].shape[0]
     kkt = _saddle_matrix(st, beta, shift)
@@ -490,16 +497,24 @@ def _inertia(st: dict, beta: float, shift: float):
     pivots = lu.U.diagonal()
     if not np.all(np.isfinite(pivots)) or np.any(pivots == 0):
         return None, None
-    probe = np.cos(np.arange(2 * n))
-    rhs = kkt @ probe
-    solved = lu.solve(rhs)
     norm = float(np.max(np.asarray(abs(kkt).sum(axis=1))))
-    backward = float(np.max(np.abs(kkt @ solved - rhs))) / (norm * float(np.max(np.abs(solved)))
-                                                             + float(np.max(np.abs(rhs))))
+    backward = 0.0
+    for probe in _probes(2 * n):
+        rhs = kkt @ probe
+        solved = lu.solve(rhs)
+        backward = max(backward, float(np.max(np.abs(kkt @ solved - rhs))) / (
+            norm * float(np.max(np.abs(solved))) + float(np.max(np.abs(rhs)))))
     below = int(np.count_nonzero(pivots < 0)) - n
     if not backward <= INERTIA_BACKWARD_ERROR or below < 0:
         return None, None
     return below, lu
+
+
+def _probes(size: int) -> tuple[np.ndarray, np.ndarray]:
+    """The two probe vectors of the inertia factor's backward-error check: a smooth one (``cos k``) and a fixed
+    pseudo-random one, so a factor that happens to be accurate on one probe's subspace is not taken on that alone."""
+
+    return np.cos(np.arange(size)), np.random.default_rng(84).standard_normal(size)
 
 
 def _spectrum_floor(st: dict) -> float:
@@ -628,13 +643,18 @@ def solve_director_row(
     k22_pn: float | None = None,
     pad_pixels: int = 0,
     initial: np.ndarray | None = None,
+    escapes: Escapes = "lower",
 ) -> RowDirector:
     """Solve the x-z director and potential of a periodic row of pixels driven at the RMS ``voltages_v`` (module
     docstring). ``pitch_um`` and ``electrode_gap_um`` (``0 <= g < pitch``) set the electrodes; ``axis_azimuth_deg`` the
     pattern axis in the device frame (0: along +X); ``k22_pn`` the twist constant, needed where the alignment azimuth is
     not along the axis (mod 180 deg). ``pad_pixels`` copies of the first and of the last pixel are added at the two
     ends (an edge-extended row: the wrap-around then sits that far from the pattern). ``initial``: node tilts ``(n_s,
-    n_z + 1)`` to start from (default: each column's 1D solution at its bottom potential)."""
+    n_z + 1)`` to start from (default: each column's 1D solution at its bottom potential). ``escapes``: which side of a
+    saddle's unstable mode is followed (module docstring, *Solve*): ``"lower"`` (default) the side of lower ``G`` at
+    the push, ``"both"`` both sides of every saddle met, each minimized, the lowest minimum returned (one more
+    minimization per saddle; a side that does not reach a minimum is dropped, and the solve raises only where none
+    does)."""
 
     started = time.perf_counter()
     volts = np.asarray([float(v) for v in voltages_v], dtype=float)
@@ -651,6 +671,8 @@ def solve_director_row(
         raise ValueError("n_z is an integer >= 4")
     if int(pad_pixels) != pad_pixels or pad_pixels < 0:
         raise ValueError("pad_pixels is an integer >= 0")
+    if escapes not in ("lower", "both"):
+        raise ValueError("escapes is 'lower' or 'both'")
     nodes_per_pixel, n_z, pad = int(nodes_per_pixel), int(n_z), int(pad_pixels)
     relative = cell.alignment_azimuth_deg - float(axis_azimuth_deg)
     if abs(math.sin(math.radians(relative))) > 1e-12:
@@ -684,11 +706,47 @@ def solve_director_row(
             raise ValueError(f"initial holds the {(n_s, n_z + 1)} node tilts of this row")
     x = theta0.ravel()[row.inner].copy()
 
+    alternatives: list[tuple[np.ndarray, int, int]] = []
+    try:
+        best = _minimize(row, x, bottom, tol, 0, 0, alternatives if escapes == "both" else None)
+        failure = None
+    except RuntimeError as error:
+        best, failure = None, error
+    while alternatives:  # escapes="both": the other side of every saddle met, minimized in turn; the lowest G wins
+        start, done_iterations, done_restarts = alternatives.pop(0)
+        try:
+            other = _minimize(row, start, bottom, tol, done_iterations, done_restarts, alternatives)
+        except RuntimeError:
+            continue
+        if best is None or other["st"]["value"] < best["st"]["value"]:
+            best = other
+    if best is None:
+        raise failure
+    st = best["st"]
+    theta = st["theta"].reshape(n_s, n_z + 1)
+    phi = st["phi"].reshape(n_s, n_z + 1)
+    return RowDirector(
+        cell=cell, pitch_um=pitch, electrode_gap_um=gap, axis_azimuth_deg=float(axis_azimuth_deg), k22_pn=k22_pn,
+        pixel_voltages_v=volts, pixel_centres_um=centres, pixels=slice(pad, pad + own), s_start_um=s_start, s_um=s_um,
+        u=np.linspace(0.0, 1.0, n_z + 1), tilt_rad=theta, potential_v=phi, bottom_v=bottom, converged=True,
+        residual=best["residual"], step_rad=best["polish"], iterations=best["iterations"],
+        tolerance=tol, energy=float(st["value"]), min_eigenvalue=best["min_eigenvalue"],
+        seconds=time.perf_counter() - started,
+    )
+
+
+def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iterations: int, restarts: int,
+              alternatives: list | None) -> dict:
+    """Damped Newton from the interior tilts ``x`` to a minimum (module docstring, *Solve*), counting on from
+    ``iterations`` and ``restarts``. Where ``alternatives`` is a list, the other side of every saddle left is appended
+    to it (its start, the iterations and the pushes so far). Raises ``RuntimeError`` where no minimum is reached."""
+
     beta, step_tol = row.beta, STEP_TOL_FACTOR * tol
     st = row.state(x, bottom)
-    mu, iterations, restarts = 0.0, 0, 0
+    mu = 0.0
     converged, newton, newton_step, polish = False, None, math.inf, 0.0
     residual = row.residual(st["grad"])
+    # the inertia of the last stationary point checked; -1 once an iterate has moved on from it
     min_eig, negatives = math.nan, -1
     while True:
         residual = row.residual(st["grad"])
@@ -702,9 +760,12 @@ def solve_director_row(
         if residual < tol or (descent and newton_step <= step_tol):
             polish = 0.0
             if newton is not None:  # polish, as solve_director does; the polished state is checked and returned
-                x, polish = x + newton, newton_step
-                st = row.state(x, bottom)
-                residual = row.residual(st["grad"])
+                polished = row.state(x + newton, bottom)
+                after = row.residual(polished["grad"])
+                # kept unless it leaves tol and the converged state's residual both behind (the converged state, which
+                # passed the test, is then checked and returned)
+                if after <= tol or after <= residual:
+                    x, st, residual, polish = x + newton, polished, after, newton_step
             min_eig, mode, negatives = _stability(st, beta, row.hs * row.hz)
             if negatives == 0:
                 converged = True
@@ -716,9 +777,11 @@ def solve_director_row(
             push = SADDLE_PUSH_RAD * mode / np.max(np.abs(mode))
             sides = [row.state(x + sign * push, bottom) for sign in (1.0, -1.0)]
             side = 0 if sides[0]["value"] <= sides[1]["value"] else 1
-            x, st = x + (1.0, -1.0)[side] * push, sides[side]
-            mu = 0.0
             iterations += 1
+            if alternatives is not None:
+                alternatives.append((x + (1.0, -1.0)[1 - side] * push, iterations, restarts))
+            x, st = x + (1.0, -1.0)[side] * push, sides[side]
+            mu, negatives = 0.0, -1
             continue
         if iterations >= MAX_ITERATIONS:
             break
@@ -751,7 +814,8 @@ def solve_director_row(
         if not accepted:
             break
     if not converged:
-        if negatives > 0:
+        pushes = f" and {restarts} push(es) along an unstable mode" if restarts else ""
+        if negatives > 0:  # the last iterate is a stationary point, and a saddle
             raise RuntimeError(
                 f"the 2D director solve did not converge to a minimum: the reduced Hessian keeps {negatives} negative "
                 f"eigenvalue(s) (smallest {min_eig:.3e}) after {restarts} pushes along an unstable mode and "
@@ -759,17 +823,9 @@ def solve_director_row(
             )
         raise RuntimeError(
             f"the 2D director solve did not converge (residual {residual:.3e} > tol {tol:.1e} and Newton step "
-            f"{newton_step:.3e} rad > {step_tol:.2e} rad, after {iterations} iterations)"
+            f"{newton_step:.3e} rad > {step_tol:.2e} rad, after {iterations} iterations{pushes})"
         )
-    theta = st["theta"].reshape(n_s, n_z + 1)
-    phi = st["phi"].reshape(n_s, n_z + 1)
-    return RowDirector(
-        cell=cell, pitch_um=pitch, electrode_gap_um=gap, axis_azimuth_deg=float(axis_azimuth_deg), k22_pn=k22_pn,
-        pixel_voltages_v=volts, pixel_centres_um=centres, pixels=slice(pad, pad + own), s_start_um=s_start, s_um=s_um,
-        u=np.linspace(0.0, 1.0, n_z + 1), tilt_rad=theta, potential_v=phi, bottom_v=bottom, converged=True,
-        residual=residual, step_rad=polish, iterations=iterations,
-        tolerance=tol, energy=float(st["value"]), min_eigenvalue=min_eig, seconds=time.perf_counter() - started,
-    )
+    return {"st": st, "residual": residual, "polish": polish, "iterations": iterations, "min_eigenvalue": min_eig}
 
 
 #: How many cell gaps of edge-extended pixels ``boundary="edge"`` adds at each end of a row (the director's lateral
@@ -786,9 +842,11 @@ class Director2D:
       ``pitch (1 - sqrt(fill_factor))``, the electrode taken as the active aperture.
     * ``nodes_per_pixel``, ``n_z``, ``tol``: the grid and tolerance of :func:`solve_director_row`. The samples are
       computed on this grid, the per-pixel tables on their own ``n_z`` (128 by default): in a uniform region they
-      differ by the 1D discretization (about 0.01 to 0.02 rad of retardance at ``n_z`` 32 for the synthetic test
-      cells).
+      differ by the 1D discretization (up to about 0.023 rad of retardance at ``n_z`` 32 for the synthetic test
+      cells: 0.012 VA, 0.023 ECB).
     * ``k22_pn``: the twist constant, needed where the alignment azimuth is not along the pattern axis.
+    * ``escapes``: as :func:`solve_director_row` (``"lower"``, default; ``"both"``: the lower minimum of both sides of
+      every saddle).
     * ``boundary``: ``"edge"`` (default) extends the edge pixels beyond the array, as the Gaussian transition does
       (``EDGE_PAD_GAPS`` cell gaps of padding at each end, then periodic); ``"periodic"`` takes the row as one period
       of a pattern that repeats (a grating tiling the panel)."""
@@ -799,10 +857,13 @@ class Director2D:
     tol: float = DEFAULT_TOL_2D
     k22_pn: float | None = None
     boundary: Boundary = "edge"
+    escapes: Escapes = "lower"
 
     def __post_init__(self) -> None:
         if self.boundary not in ("edge", "periodic"):
             raise ValueError("boundary is 'edge' or 'periodic'")
+        if self.escapes not in ("lower", "both"):
+            raise ValueError("escapes is 'lower' or 'both'")
         if self.electrode_gap_um is not None:
             gap = float(self.electrode_gap_um)
             if not (math.isfinite(gap) and gap >= 0):

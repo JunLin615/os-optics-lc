@@ -263,7 +263,8 @@ pattern = with_subpixel_fields(pattern, [to_subpixel_field(samples, "field.npy")
 together, and its width should come from a measurement (a grating's efficiency) or a 2D cell calculation. For a
 pattern that varies along one axis, `subpixel_samples(..., fringing_um=0.0, director_2d=Director2D())` computes that
 calculation instead: the row's 2D x-z director and fringing field (`solve_director_row`), each sample reflecting as its
-own column (an 8-pixel row at the defaults takes under a second). The model's
+own column (an 8-pixel row at the defaults takes about 0.5 to 4.5 s single-threaded on a 4-core cloud container,
+longest for high-contrast ECB gratings; see the model limits). The model's
 limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 For an 8-pixel blaze of 4 um pixels on the synthetic ECB cell of the tests, the first order falls from the
 staircase's 0.950 to 0.887, 0.821 and 0.676 at `fringing_um` 0.5, 1 and 2, and the zero order rises to 0.003, 0.011
