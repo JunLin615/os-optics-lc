@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Temporal drive and phase flicker, opt-in (#13).** `Waveform` (one period of a piecewise-constant voltage:
+  `Waveform.pwm`, `Waveform.bit_planes` with binary-weighted planes and repeats, or declared segments) and
+  `WaveformDrive` (level -> waveform; `rms_drive()` is the static `DriveMap`). `Material.gamma1_pa_s` (optional,
+  default `None`) declares the rotational viscosity. `director_dynamics` integrates the 1D director's torque balance
+  `gamma_1 dt/dt = -dF/dt` (Ericksen-Leslie without flow, the static solver's energy and self-consistent field, the
+  voltage held by a source) with an L-stable SDIRK2 method and error control; `temporal_response` and `temporal_table`
+  solve the periodic steady state by shooting and report, per level, the time-resolved phase over a period, the
+  frame-mean reflection, the peak-to-peak and RMS phase flicker and the coherent fraction `|<R_aa>|^2 / <|R_aa|^2>`;
+  `relaxation_time_s` gives `gamma_1 d^2 / (K pi^2)`. `engine.to_frame_mean_phase_response` writes the frame-mean
+  reflection as a `TabulatedPhaseResponseV1` for the engine's static `LCOS_PHASE` model (same fields and options as
+  `to_phase_response`; any supported engine version). Not modelled: backflow, the pixel's electrical response, ions,
+  the temperature dependence of `gamma_1`; the time-dependent rest of the power is not carried to the engine
+  (docs/MODEL_BOUNDARIES.md). Every existing function, default and table is unchanged; a material without
+  `gamma1_pa_s` behaves as before.
+
 ## 0.3.0
 
 Whole reflection matrices and sub-pixel fields for os-optics 0.19, tables at the setup's angle and temperature, absorbing

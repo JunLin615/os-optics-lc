@@ -193,6 +193,42 @@ class _Energy:
         inner = slice(1, -1)
         return energy, grad[inner], hess[inner, inner], s_total, eps
 
+    def banded(self, interior: np.ndarray):
+        """The energy and gradient of :meth:`all`, with its Hessian as a tridiagonal part less a rank-one part:
+        ``hess = tridiag(off, diag, off) - weight * outer(u, u)`` (the same matrix :meth:`all` builds dense), for
+        ``O(n_z)`` solves (:mod:`os_optics_lc.temporal`). Returns ``energy, grad, diag, off, u, weight``."""
+
+        theta = self.full(interior)
+        _, d, s2, c2, k, eps = self._mid(theta)
+        a = 1.0 / (2 * self.h)
+        kp = (self.kappa - 1) * s2
+        kpp = 2 * (self.kappa - 1) * c2
+        ep = self.deps * s2
+        epp = 2 * self.deps * c2
+        s = 1.0 / eps
+        sp = -ep / eps**2
+        spp = -epp / eps**2 + 2 * ep**2 / eps**3
+        s_total = float(np.sum(self.h * s))
+        energy = float(a * np.sum(k * d * d) - 0.5 * self.beta / s_total)
+
+        n1 = self.n + 1
+        grad = np.zeros(n1)
+        grad[:-1] += a * (0.5 * kp * d * d - 2 * k * d)
+        grad[1:] += a * (0.5 * kp * d * d + 2 * k * d)
+        s_grad = np.zeros(n1)
+        s_grad[:-1] += 0.5 * self.h * sp
+        s_grad[1:] += 0.5 * self.h * sp
+        grad += 0.5 * self.beta / s_total**2 * s_grad
+
+        coef = 0.5 * self.beta / s_total**2
+        s_quarter = 0.25 * self.h * spp
+        diag = np.zeros(n1)
+        diag[:-1] += a * (0.25 * kpp * d * d - 2 * kp * d + 2 * k) + coef * s_quarter
+        diag[1:] += a * (0.25 * kpp * d * d + 2 * kp * d + 2 * k) + coef * s_quarter
+        off = a * (0.25 * kpp * d * d - 2 * k) + coef * s_quarter
+        inner = slice(1, -1)
+        return energy, grad[inner], diag[inner], off[1:-1], s_grad[inner], self.beta / s_total**3
+
 
 def _residual(grad: np.ndarray, h: float) -> float:
     return float(np.max(np.abs(grad)) / h) if grad.size else 0.0

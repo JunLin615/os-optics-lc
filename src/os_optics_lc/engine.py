@@ -8,6 +8,8 @@ os-optics, or one without the ``MODULATOR`` contract (os-optics < 0.15), raises 
 * :func:`to_modulator_model`: a complete ``LCOS_PHASE`` ``ModulatorModelV1`` payload carrying those tables.
 * :func:`subpixel_samples`, :func:`to_subpixel_field`, :func:`with_subpixel_fields`: a pattern's sub-pixel field
   (*Sub-pixel field* below), opt-in.
+* :func:`to_frame_mean_phase_response`: the table of a temporal (PWM / bit-plane) drive's frame-mean reflection
+  (*Frame-mean field* below), opt-in.
 * :func:`device_plane_field`: the reflected field at the pixel centres of an os-optics modulator model for a pattern
   and an incident field, with the engine's conventions (below), and its reflected / incident power on the pixel array
   (``reflected_power_ratio``, the fill factor applied). It is what the engine's ``MODULATOR_FIELD`` ``DEVICE_PLANE``
@@ -77,6 +79,15 @@ and later): both check the installed contract (:func:`missing_subpixel_support`)
 :class:`EngineSupportError` otherwise. A pattern given neither, and every model and table, is exactly as before.
 :func:`device_plane_field` takes ``subpixel=`` and then evaluates the field at the sample centres as the engine's
 ``MODULATOR_FIELD`` ``DEVICE_PLANE`` output does with such a field.
+
+Frame-mean field (issue #13). The engine's tables are static. :func:`to_frame_mean_phase_response` writes, for a
+:class:`~os_optics_lc.temporal.WaveformDrive`, each level's frame-mean reflection (:func:`os_optics_lc.temporal_table`:
+the time average over one period of the periodic steady state of the director under the level's waveform) as an
+ordinary ``TabulatedPhaseResponseV1``: the phase of the mean modulated element relative to the mean orthogonal one, and
+the mean element's modulus, which the flicker lowers. The engine then applies the field whose value is the frame average
+of the true field; the time-dependent rest of the power (``1 - coherent_fraction``) is not carried, and the ``source``
+states the largest flicker and the smallest coherent fraction. The payload has the same fields, grid and contract as
+:func:`to_phase_response`'s, so an engine of any supported version takes it; nothing else changes.
 """
 
 from __future__ import annotations
@@ -505,6 +516,78 @@ def to_modulator_model(
     }
     if validate:
         payload = _contract().ModulatorModelV1.model_validate(payload).model_dump(mode="json")
+    return payload
+
+
+def to_frame_mean_phase_response(
+    cell: Cell,
+    drive,
+    wavelength_nm: float,
+    *,
+    reference: TableReference = "ORTHOGONAL",
+    method: Method = "jones",
+    n_z: int = DEFAULT_N_Z,
+    tol: float = DEFAULT_TOL,
+    step_tol: float | None = None,
+    periodic_tol: float | None = None,
+    validate: bool = True,
+    polar_deg: float = 0.0,
+    azimuth_deg: float = 0.0,
+    amplitude_overshoot: AmplitudeOvershoot = "refuse",
+    coupling: Coupling = "omit",
+) -> dict:
+    """``TabulatedPhaseResponseV1`` payload of the frame-mean reflection of every level of ``drive`` (a
+    :class:`~os_optics_lc.temporal.WaveformDrive`) at ``wavelength_nm`` (module docstring, *Frame-mean field*). The
+    columns are written as by :func:`to_phase_response` (``reference``, the incidence, ``amplitude_overshoot``,
+    ``coupling`` and the ``1e-9`` grid alike) from :func:`os_optics_lc.temporal_table` (``step_tol``, ``periodic_tol``:
+    its defaults when ``None``); the ``source`` states the temporal model, ``gamma_1``, the largest peak-to-peak phase
+    flicker and the smallest coherent fraction. A drive of constant waveforms gives the columns of
+    :func:`to_phase_response` for its :meth:`~os_optics_lc.temporal.WaveformDrive.rms_drive`. Needs
+    :attr:`Material.gamma1_pa_s`. The cost is about one temporal response per level."""
+
+    from .temporal import DEFAULT_PERIODIC_TOL, DEFAULT_STEP_TOL, WaveformDrive, temporal_table
+
+    if not isinstance(drive, WaveformDrive):
+        raise ValueError("drive is a WaveformDrive (to_phase_response takes a DriveMap)")
+    if reference not in ("ORTHOGONAL", "LEVEL_0"):
+        raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
+    if amplitude_overshoot not in ("refuse", "clip"):
+        raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
+    if coupling not in ("omit", "include"):
+        raise ValueError("coupling is 'omit' or 'include'")
+    if coupling == "include":
+        if reference != "ORTHOGONAL":
+            raise ValueError("coupling='include' states phase_rad relative to the b-b element: reference='ORTHOGONAL'")
+        _require_jones_support()
+    incident = _incidence(cell, polar_deg, azimuth_deg)
+    table = temporal_table(cell, drive, wavelength_nm, incident=incident, method=method, n_z=n_z, tol=tol,
+                           step_tol=DEFAULT_STEP_TOL if step_tol is None else step_tol,
+                           periodic_tol=DEFAULT_PERIODIC_TOL if periodic_tol is None else periodic_tol)
+    if coupling == "include":
+        columns, clipped = _jones_columns(cell, table, amplitude_overshoot)
+    else:
+        columns, clipped = _scalar_columns(cell, table, reference, amplitude_overshoot)
+    payload = {
+        "kind": "TABLE",
+        "wavelength_nm": decimal_text(wavelength_nm),
+        "phase_rad": columns.pop("phase_rad"),
+        "amplitude": columns.pop("amplitude"),
+        "data_kind": "INDEPENDENTLY_COMPUTED",
+        "source": (
+            f"os-optics-lc {__version__} {method}; frame-mean field of declared drive waveforms (1D director dynamics "
+            f"without backflow, gamma1 {decimal_text(cell.material.gamma1_pa_s, 6)} Pa s), n_z {n_z}; "
+            f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
+            + ("" if incident is None else
+               f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
+            + ("" if coupling == "omit" else "; full reflection matrix in the (a_t, b_t) frame")
+            + f"; flicker up to {float(np.max(table.flicker_pp_rad)):.3g} rad p-p, coherent fraction down to "
+            f"{float(np.min(table.coherent_fraction)):.6f}"
+            + clipped
+        ),
+        **columns,
+    }
+    if validate:
+        payload = _contract().TabulatedPhaseResponseV1.model_validate(payload).model_dump(mode="json")
     return payload
 
 

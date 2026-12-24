@@ -42,8 +42,9 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 | `subpixel_field` | A level array's reflection sampled `s_x x s_y` times per pixel (1 to 16 per axis) on the pixels' active apertures, with a declared inter-pixel transition: the pixel RMS voltages smoothed by a Gaussian of standard deviation `fringing_um`, and the local 1D cell (director and round trip) at each sample's voltage. A uniform pattern, or `fringing_um=0`, gives the per-pixel field exactly. |
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
 | `Thermal`, `at_temperature`, `temperature_sensitivity` | A declared, linearised thermal model about a reference temperature (index shifts, relative elastic-constant and absolute permittivity coefficients, gap expansion, a valid range), the cell at a temperature, and the per-level phase-versus-temperature slope in rad/K (also per pixel of a pattern). The adapter takes `thermal=` / `temperature_c=` for tables at the os-optics Project's environment temperature. |
+| `Waveform`, `WaveformDrive`, `temporal_response`, `temporal_table`, `director_dynamics` | Opt-in temporal drive (#13): a periodic piecewise-constant voltage per level (PWM, binary bit planes, or declared segments) and the director's dynamic response (1D Ericksen-Leslie torque balance without flow, rotational viscosity `Material.gamma1_pa_s`). Gives the periodic steady state over one frame: time-resolved phase, the frame-mean reflection, the peak-to-peak and RMS phase flicker and the coherent fraction (*Temporal drive* below). |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
-| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, or at the samples of a sub-pixel field, and its reflected / incident power); opt-in, `subpixel_samples`, `to_subpixel_field` and `with_subpixel_fields` (a pattern's sub-pixel field, for an engine that carries one). |
+| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, or at the samples of a sub-pixel field, and its reflected / incident power); opt-in, `subpixel_samples`, `to_subpixel_field` and `with_subpixel_fields` (a pattern's sub-pixel field, for an engine that carries one) and `to_frame_mean_phase_response` (the table of a temporal drive's frame-mean reflection). |
 
 ```python
 from os_optics_lc import Cauchy, Cell, DriveMap, Material, lookup_table, pattern_field
@@ -285,6 +286,63 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
     are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals.
 
+## Temporal drive
+
+Opt-in (#13). A digital LCOS panel drives a gray level as a periodic pulse pattern, not a steady voltage, so the
+director and the phase ripple within each frame. `Waveform` declares one period of the voltage across the liquid
+crystal (`Waveform.pwm`, `Waveform.bit_planes` with binary-weighted planes and `repeats` per frame, or segments of
+your own); `WaveformDrive` maps levels to waveforms, and its `rms_drive()` is the `DriveMap` of the static model.
+
+```python
+from os_optics_lc import Cauchy, Cell, Material, Waveform, temporal_response
+
+material = Material(n_o=Cauchy(1.50, 0.005), n_e=Cauchy(1.68, 0.015), k11_pn=12.0, k33_pn=18.0,
+                    eps_par=15.0, eps_perp=5.0, gamma1_pa_s=0.1)
+cell = Cell(material, gap_um=3.0, mode="ECB", pretilt_deg=2.0)
+for hz in (60, 240, 960, 3840):
+    r = temporal_response(cell, Waveform.pwm(0.5, 1 / hz, 3.0), 633.0)
+    print(hz, r.flicker_pp_rad, r.flicker_rms_rad, r.coherent_fraction)
+```
+
+With this synthetic cell (`tau = gamma_1 d^2 / (K11 pi^2) = 7.6 ms`) one 3 V pulse of duty 0.5 per frame flickers by
+7.68, 3.05, 0.90 and 0.23 rad peak to peak (2.68, 0.90, 0.26 and 0.067 rad RMS) at 60, 240, 960 and 3840 Hz, and the
+frame-mean field keeps 0.18, 0.41, 0.93 and 0.995 of the reflected power (`coherent_fraction`). The usual rule holds:
+a higher refresh rate, or the same planes repeated within the frame (`repeats=4` at 240 Hz gives 0.90 rad), shrinks the
+ripple, about as `1 / f` once the frame is short against the director's response. More bits at the same frame rate do
+not by themselves: the most significant plane still lasts half the frame.
+
+The model (`os_optics_lc/temporal.py`):
+
+- **Director.** The static solver's 1D splay-bend energy and self-consistent field, relaxing by the torque balance
+  `gamma_1 dt/dt = -dF/dt` (Ericksen-Leslie without flow). The field follows the instantaneous voltage, held by a source
+  as in a digital (SRAM) pixel; the torque goes with `V^2`, so polarity inversion does not enter.
+- **Time integration.** An L-stable second-order SDIRK method with Newton stages and a filtered local error estimate
+  (`step_tol`, default `1e-5` rad of tilt); steps end on every voltage switch. The periodic steady state is solved by
+  shooting (Newton on the period map with its monodromy matrix) to `periodic_tol` (default `1e-10` rad), from the
+  static director at the RMS voltage. At the defaults the phases, the flicker and the coherent fraction are within
+  about `2e-5` of a run at `step_tol=1e-8` for the cell above; a level takes about 0.4 to 2.5 s.
+- **Optics.** Each sample is reflected as a static state (Jones or Berreman). Phases are carried continuously in time
+  from the quasi-static level's branch. Frame means are time averages over one period: `mean_jones`, the phase and
+  modulus of the mean modulated element (`mean_phase_rad`, `mean_amplitude`), and `coherent_fraction = |<R_aa>|^2 /
+  <|R_aa|^2>`.
+- **Checked limits** (`tests/test_temporal.py`): a 0 % or 100 % duty is the static level; a small tilt relaxes with
+  `tau = gamma_1 d^2 / (K pi^2)` (`K11` ECB, `K33` VA, `relaxation_time_s`) and grows above threshold with
+  `tau / ((V / V_th)^2 - 1)`; at a constant voltage the free energy falls by the dissipated `gamma_1 integral
+  (dt/dt)^2 dz`; a frame short against the response gives the RMS director (the mean phase tends to the quasi-static
+  phase as `T^2`, the ripple to its first-order prediction); a response fast against the frame gives the two-level
+  switch (duty-weighted mean phase, RMS ripple `|dphi| sqrt(D (1 - D))`); the frame mean of a passive cell is passive.
+
+For the engine, whose `LCOS_PHASE` tables are static, `to_frame_mean_phase_response(cell, wdrive, wavelength_nm)` writes
+each level's frame-mean reflection as an ordinary `TabulatedPhaseResponseV1` (same fields, grid, `reference`,
+incidence and `coupling` options as `to_phase_response`): the phase of the mean field and its modulus, lowered by the
+flicker. Its `source` states the largest flicker and the smallest coherent fraction. The engine then propagates the
+frame-averaged field; the time-dependent rest of the power (`1 - coherent_fraction`) is not carried, and where it goes in
+a diffraction pattern is not modelled. Not modelled either: backflow (which speeds switching and gives the optical
+bounce at turn-off), the pixel's electrical response (declare finer segments to approximate a finite rise), charge-held
+analog pixels, the frequency dependence of the permittivities, ions and flexoelectricity, and the temperature
+dependence of `gamma_1` (`at_temperature` keeps it: declare it at the temperature of use). Sub-pixel fields still use
+RMS voltages (docs/MODEL_BOUNDARIES.md).
+
 ## Limits
 
 The full list of what is and is not modelled, with the issue that would change each line, is
@@ -307,8 +365,9 @@ The full list of what is and is not modelled, with the issue that would change e
   interface, or oblique incidence off the planes of the two axes). `to_phase_response` refuses the second case, or
   with `amplitude_overshoot="clip"` writes those amplitudes as 1 and states it in the table's `source`.
   `phase_only_fidelity` measures what the first case, and the cross-coupling of oblique incidence, cost.
-- No temporal response, no drive electronics (gamma tables, bit depth) and no measured device data. The tests and
-  examples use synthetic numbers only.
+- The temporal drive model is opt-in, 1D and without backflow (*Temporal drive*); every static result, and the default
+  table, is for a steady RMS voltage. No drive electronics (gamma tables, the pixel circuit) and no measured device
+  data. The tests and examples use synthetic numbers only.
 
 ## Development
 

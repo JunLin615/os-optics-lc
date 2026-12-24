@@ -59,7 +59,12 @@ class Material:
     permittivities parallel and perpendicular to the director. ``eps_par > eps_perp`` is positive dielectric anisotropy
     (an ECB cell), ``eps_par < eps_perp`` negative (a VA cell). The optical anisotropy is positive (``n_e > n_o``, a
     calamitic nematic) in both: the indices depend on the wavelength, so :meth:`indices` refuses any other at the
-    wavelength it is asked for."""
+    wavelength it is asked for.
+
+    ``gamma1_pa_s`` (optional, default ``None``) is the rotational viscosity ``gamma_1`` (Pa s) at the temperature the
+    other values hold for. Only the temporal model (:mod:`os_optics_lc.temporal`) uses it, and it refuses a material
+    without it; every static result ignores it. :func:`~os_optics_lc.at_temperature` keeps it unchanged (the
+    declared thermal model has no viscosity coefficient), so declare it at the temperature of use."""
 
     n_o: Cauchy
     n_e: Cauchy
@@ -68,6 +73,7 @@ class Material:
     eps_par: float
     eps_perp: float
     name: str = "nematic"
+    gamma1_pa_s: float | None = None
 
     def __post_init__(self) -> None:
         for name in ("k11_pn", "k33_pn", "eps_par", "eps_perp"):
@@ -75,6 +81,10 @@ class Material:
             if value <= 0:
                 raise ValueError(f"{name} must be positive")
             object.__setattr__(self, name, value)
+        if self.gamma1_pa_s is not None:
+            if _finite("gamma1_pa_s", self.gamma1_pa_s) <= 0:
+                raise ValueError("gamma1_pa_s must be positive")
+            object.__setattr__(self, "gamma1_pa_s", float(self.gamma1_pa_s))
         if self.eps_par == self.eps_perp:
             raise ValueError("a nematic with eps_par == eps_perp does not couple to the field")
 
