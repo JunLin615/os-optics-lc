@@ -94,14 +94,16 @@ def test_a_steps_width_settles_and_its_plateaus_reach_the_local_1d_phases(cell, 
     assert last.smoothing_um == max(last.rising.smoothing_um, last.falling.smoothing_um)
 
 
-@pytest.mark.parametrize("cell", [_va(), _ecb()], ids=["VA", "ECB"])
-def test_a_blazes_efficiency_converges_to_the_local_1d_answer_as_the_pitch_grows(cell, drive):
-    # A P = 4 blaze (levels chosen for 0, pi/2, pi, 3 pi/2) on pitches of 6, 12 and 24 um at the same column spacing:
-    # the solved first order is below the local 1D one and the deficit falls about as 1 / pitch (by 1.6 to 3.5 per
-    # doubling), as does the shortfall of the overlap with the target; the local 1D answer does not depend on the pitch.
+@pytest.mark.parametrize("cell, nodes", [(_va(), 8), (_ecb(), 20)], ids=["VA", "ECB"])
+def test_a_blazes_efficiency_converges_to_the_local_1d_answer_as_the_pitch_grows(cell, nodes, drive):
+    # A P = 4 blaze (levels chosen for 0, pi/2, pi, 3 pi/2) on pitches of 6, 12 and 24 um at the same column spacing
+    # (0.75 um for VA; 0.3 um for ECB, whose 0 -> 6 V reset turns the round trip by up to a whole turn between 0.75 um
+    # columns, which pattern_efficiency refuses): the solved first order is below the local 1D one and the deficit falls
+    # about as 1 / pitch (by 1.6 to 3.5 per doubling), as does the shortfall of the overlap with the target; the local 1D
+    # answer does not depend on the pitch.
     deficits, shortfalls, local = [], [], []
     levels = None
-    for pitch, k in ((6.0, 8), (12.0, 16), (24.0, 32)):
+    for pitch, k in ((6.0, nodes), (12.0, 2 * nodes), (24.0, 4 * nodes)):
         result = pattern_efficiency(cell, drive, WAVELENGTH, pitch_um=pitch, target_phase_rad=BLAZE, levels=levels,
                                     fill_factor=0.95, director_2d=_grid(k))
         levels = result.levels
@@ -117,6 +119,16 @@ def test_a_blazes_efficiency_converges_to_the_local_1d_answer_as_the_pitch_grows
     assert deficits[-1] < 0.1
     # the column-sampled ideal step (module docstring): a little below sinc^2(1/4) = 0.8106 for a quantized blaze
     assert np.max(np.abs(np.diff(local))) < 3e-3 and 0.78 < local[-1] < 0.8106
+
+
+def test_columns_too_coarse_for_a_transition_are_refused(drive):
+    # #88: the ECB blaze's 0 -> 6 V reset at 6 um pitch on 0.5 um columns (12 per pixel) turns the liquid crystal's
+    # round trip by about 4.2 rad between two columns, while the sampled field's phase there moves by only about 2.7
+    # rad (the rest of the turn is lost between the samples): the orders alias. Refused, as the step functions refuse
+    # such columns; 0.3 um columns (the convergence test above) are accepted.
+    with pytest.raises(ValueError, match="too coarse .* orders alias; raise nodes_per_pixel"):
+        pattern_efficiency(_ecb(), drive, WAVELENGTH, pitch_um=6.0, target_phase_rad=BLAZE, fill_factor=0.95,
+                           director_2d=_grid(12))
 
 
 # ------------------------------------------------------------------------------------------------ 3. energy

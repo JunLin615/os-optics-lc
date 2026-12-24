@@ -227,6 +227,24 @@ def _unwrapped(field: np.ndarray) -> np.ndarray:
     return np.unwrap(np.angle(field))
 
 
+def _resolved(row: RowDirector, wavelength_nm: float, field: np.ndarray) -> None:
+    """Refuses a periodic row whose node columns are too coarse for its transitions, as the step functions do: where
+    the liquid crystal's round-trip phase (the Jones round trip of each column, continuous in its director, so whole
+    turns count) or the solved field's modulated phase changes by more than ``MAX_COLUMN_STEP_RAD`` between
+    neighbouring columns (the wrap-around included), the sampled field does not resolve the transition, and its orders
+    alias."""
+
+    incident = _incident(row.cell)
+    round_trip = np.array([_reflect(row.cell, wavelength_nm, director=row.column(i), incident=incident,
+                                    method="jones")[0].phase_rad for i in range(row.s_um.size)])
+    turned = np.abs(np.diff(np.append(round_trip, round_trip[0])))
+    jumps = np.abs(np.angle(np.roll(field, -1) / field))
+    worst = float(max(np.max(turned), np.max(jumps)))
+    if worst > MAX_COLUMN_STEP_RAD:
+        raise ValueError(f"the phase changes by {worst:.2f} rad between neighbouring node columns: the columns are too "
+                         "coarse for the pattern's transitions and its orders alias; raise nodes_per_pixel")
+
+
 def _edge(s: np.ndarray, field: np.ndarray, rising: bool) -> EdgeTransition:
     phase = _unwrapped(field)
     step = phase[-1] - phase[0]
@@ -479,7 +497,12 @@ def pattern_efficiency(
     overlap and the target's own orders). ``target_order``: default the target field's strongest order (ties: the
     smallest ``|m|``, then the positive one), or 1 without a target. ``max_order``: list the orders ``-max_order ..
     max_order`` (default ``P + 1``). ``parasitic``: how many of the strongest other orders to name. The electrode gap
-    and the grid follow :func:`step_crosstalk`; the row is one period with a periodic boundary."""
+    and the grid follow :func:`step_crosstalk`; the row is one period with a periodic boundary. As in the step
+    functions, a row whose liquid-crystal round-trip phase (whole turns counted) or solved modulated phase changes by
+    more than ``MAX_COLUMN_STEP_RAD`` between neighbouring node columns (the wrap-around included) raises and asks for
+    more ``nodes_per_pixel``: the columns are too coarse for the pattern's transitions, and the orders alias. That guard
+    catches under-resolution, not grid error: below it the efficiencies still converge with the grid (check a result
+    against a finer ``nodes_per_pixel`` and ``n_z``)."""
 
     options = _grid(director_2d)
     pitch = float(pitch_um)
@@ -504,6 +527,7 @@ def pattern_efficiency(
                              n_z=options.n_z, tol=options.tol, k22_pn=options.k22_pn)
     response = row_response(row, wavelength_nm, method=method)
     field = _modulated(response)
+    _resolved(row, wavelength_nm, field)
     k = options.nodes_per_pixel
     local = _local(cell, volts, wavelength_nm, options.n_z, options.tol, method)
     local_field = np.repeat(np.array([local[float(v)] for v in volts]), k)

@@ -36,7 +36,7 @@ from .cell import (EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, Mirror, M
 from .device import LookupTable, PatternField, PhaseBranchWarning, lookup_table, pattern_field
 from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
-from .director2d import Director2D, RowDirector, RowResponse, row_response, solve_director_row
+from .director2d import Director2D, RowDirector, RowResponse, UnresolvedGapWarning, row_response, solve_director_row
 from .crosstalk import (EdgeTransition, PatternEfficiency, StepCrosstalk, pattern_efficiency, step_crosstalk,
                         voltage_step_crosstalk)
 from .fit import StrokeFit, fit_stroke
@@ -78,6 +78,7 @@ __all__ = [
     "TemporalResponse",
     "TemporalTable",
     "Thermal",
+    "UnresolvedGapWarning",
     "Waveform",
     "WaveformDrive",
     "__version__",
