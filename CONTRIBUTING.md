@@ -15,9 +15,8 @@ External contributions retain maintainer review. Publication needs separate auth
 ### What runs when
 
 Request a run in Actions by choosing a workflow and the branch to check. For example,
-`gh workflow run ci.yml --ref my-branch` checks that ref once the workflow is available on
-the default branch. The result is advisory. Use heavy suites for owner-requested inspections
-and release qualification. Reuse relevant evidence and run focused examples locally as needed.
+`gh workflow run ci.yml --ref my-branch` checks that ref. The result is advisory. Use heavy suites
+for owner-requested inspections and release qualification. Reuse relevant evidence and run focused examples locally as needed.
 
 Select `engine-main`, `library`, `full`. For example, add `-f suite=library` to the dispatch command.
 

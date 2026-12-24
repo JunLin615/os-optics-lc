@@ -18,7 +18,8 @@ env:
 
 jobs:
   changes:
-    # Keep the path selection and gate scripts exercised by test_ci_selection.py.
+    # Selects the jobs of the requested suite. The path selection further down serves pull request events, which do not
+    # start this workflow; test_ci_selection.py keeps it and the gate exercised.
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -61,7 +62,7 @@ jobs:
           case "$EVENT/${ACTION:-}" in
             workflow_dispatch/*)
               case "${SUITE:-engine-main}" in
-                engine-main) engine=true ;;
+                engine-main) engine=true; echo "engine-main: the os-optics main entry" | tee -a "$GITHUB_STEP_SUMMARY" ;;
                 library) use test "library" ;;
                 full) use full "all matrices" ;;
                 *) echo "::error::Unknown suite"; exit 1 ;;
