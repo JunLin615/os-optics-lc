@@ -225,8 +225,8 @@ jobs:
           - python: "3.13"
             engine_ref: main
     env:
-      # JunLin615/os-optics at the 0.19.0 release commit.
-      OS_OPTICS_COMMIT: c5a44d0ac38bf717b65e3283c34b6fc349490b4a
+      # JunLin615/os-optics main at the 0.19.0 release commit (merge of #277).
+      OS_OPTICS_COMMIT: e3a0f7dc13b72c06d41ee3602e4062ba37318d71
       # The Engine build id of that commit (computed from the wheel's sources): another source gives another id.
       OS_OPTICS_BUILD_ID: 0.19.0+0c8f6196e11809df
       # Empty: the pinned commit above; "main": the head of os-optics main.
