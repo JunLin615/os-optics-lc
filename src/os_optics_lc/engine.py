@@ -5,6 +5,9 @@ os-optics, or one without the ``MODULATOR`` contract (os-optics < 0.15), raises 
 
 * :func:`to_phase_response`: a ``TabulatedPhaseResponseV1`` payload (``kind TABLE``, ``data_kind
   INDEPENDENTLY_COMPUTED``) of a cell + drive map at one wavelength, validated with the engine contract.
+* :func:`to_calibrated_phase_response`: that payload for a cell calibrated to measured curves
+  (:func:`os_optics_lc.fit_cell`), its uncertainty stated in the ``source`` and returned beside it (the contract has no
+  uncertainty field; *Calibrated table* below).
 * :func:`to_modulator_model`: a complete ``LCOS_PHASE`` ``ModulatorModelV1`` payload carrying those tables.
 * :func:`subpixel_samples`, :func:`to_subpixel_field`, :func:`with_subpixel_fields`: a pattern's sub-pixel field
   (*Sub-pixel field* below), opt-in.
@@ -82,6 +85,15 @@ and later): both check the installed contract (:func:`missing_subpixel_support`)
 :class:`EngineSupportError` otherwise. A pattern given neither, and every model and table, is exactly as before.
 :func:`device_plane_field` takes ``subpixel=`` and then evaluates the field at the sample centres as the engine's
 ``MODULATOR_FIELD`` ``DEVICE_PLANE`` output does with such a field.
+
+Calibrated table (issue #15). ``TabulatedPhaseResponseV1`` has a ``source`` text but no uncertainty field, and this
+adapter does not change the contract. :func:`to_calibrated_phase_response` writes :func:`to_phase_response`'s table of
+the calibrated cell and drive (the same columns, bit for bit) and appends to the ``source`` the number of measured
+phases, the largest and the median one-sigma uncertainty of the written ``phase_rad`` (the retardance for
+``reference="ORTHOGONAL"``, the phase relative to level 0 for ``"LEVEL_0"``), the largest one-sigma amplitude
+uncertainty, a covariance scaled by the misfit, and how many unconstrained parameter combinations leave the table
+unbounded (:func:`os_optics_lc.table_uncertainty`). The per-level sigmas and the covariances between levels are returned
+beside the payload. The engine applies the table as exact.
 
 Frame-mean field (issue #13). The engine's tables are static. :func:`to_frame_mean_phase_response` writes, for a
 :class:`~os_optics_lc.temporal.WaveformDrive`, each level's frame-mean reflection (:func:`os_optics_lc.temporal_table`:
@@ -302,6 +314,13 @@ def to_phase_response(
     (os-optics 0.19 and later), and raises :class:`EngineSupportError` otherwise, also with ``validate=False``. Its
     overshoot test is the level's largest singular value."""
 
+    return _phase_response(cell, drive, wavelength_nm, reference=reference, method=method, n_z=n_z, tol=tol,
+                           validate=validate, polar_deg=polar_deg, azimuth_deg=azimuth_deg,
+                           amplitude_overshoot=amplitude_overshoot, thermal=thermal, temperature_c=temperature_c,
+                           coupling=coupling)
+
+
+def _check_columns(reference: TableReference, amplitude_overshoot: AmplitudeOvershoot, coupling: Coupling) -> None:
     if reference not in ("ORTHOGONAL", "LEVEL_0"):
         raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
     if amplitude_overshoot not in ("refuse", "clip"):
@@ -312,6 +331,13 @@ def to_phase_response(
         if reference != "ORTHOGONAL":
             raise ValueError("coupling='include' states phase_rad relative to the b-b element: reference='ORTHOGONAL'")
         _require_jones_support()
+
+
+def _phase_response(cell: Cell, drive: DriveMap, wavelength_nm: float, *, reference, method, n_z, tol, validate,
+                    polar_deg, azimuth_deg, amplitude_overshoot, thermal, temperature_c, coupling, note: str = "") -> dict:
+    """:func:`to_phase_response`, with ``note`` appended to the ``source``."""
+
+    _check_columns(reference, amplitude_overshoot, coupling)
     if (thermal is None) != (temperature_c is None):
         raise ValueError("give both thermal and temperature_c, or neither")
     temperature = ""
@@ -339,12 +365,67 @@ def to_phase_response(
             + temperature
             + ("" if coupling == "omit" else "; full reflection matrix in the (a_t, b_t) frame")
             + clipped
+            + note
         ),
         **columns,
     }
     if validate:
         payload = _contract().TabulatedPhaseResponseV1.model_validate(payload).model_dump(mode="json")
     return payload
+
+
+def to_calibrated_phase_response(
+    calibration,
+    wavelength_nm: float,
+    *,
+    drive: DriveMap | None = None,
+    reference: TableReference = "ORTHOGONAL",
+    validate: bool = True,
+    polar_deg: float = 0.0,
+    azimuth_deg: float = 0.0,
+    amplitude_overshoot: AmplitudeOvershoot = "refuse",
+    thermal: Thermal | None = None,
+    temperature_c: float | None = None,
+    coupling: Coupling = "omit",
+    inconsistent: Literal["refuse", "scale"] = "refuse",
+):
+    """The ``TabulatedPhaseResponseV1`` payload of a calibrated cell (:func:`os_optics_lc.fit_cell`) at
+    ``wavelength_nm``, and the uncertainty of its entries (:func:`os_optics_lc.table_uncertainty`): ``(payload,
+    uncertainty)``.
+
+    The table is :func:`to_phase_response`'s for the calibrated cell and drive (``drive``: declared level voltages, by
+    default the calibration's, with the fitted drive scale and offset applied) with the calibration's ``method``,
+    ``n_z`` and ``tol``; every other argument is :func:`to_phase_response`'s (``thermal`` defaults to the
+    calibration's model when ``temperature_c`` is given). The engine contract has no uncertainty field, so the
+    ``source`` states the largest and the median one-sigma phase uncertainty of the written ``phase_rad`` (for
+    ``reference``), the largest amplitude uncertainty, a covariance scaled by the misfit and, where the data do not
+    bound the table, how many parameter combinations leave it unbounded; the returned
+    :class:`~os_optics_lc.calibrate.TableUncertainty` carries the per-level sigmas and covariances. ``data_kind`` stays
+    ``INDEPENDENTLY_COMPUTED``: the entries are the model's, calibrated to measurements, not measured values. The
+    uncertainty is that of the modulated axis' retardance (or phase relative to level 0) and amplitude; with
+    ``coupling="include"`` the other matrix elements carry none. ``inconsistent``: as for
+    :func:`~os_optics_lc.table_uncertainty`."""
+
+    from .calibrate import CellCalibration, table_uncertainty
+
+    if not isinstance(calibration, CellCalibration):
+        raise ValueError("calibration is the CellCalibration of os_optics_lc.fit_cell")
+    _check_columns(reference, amplitude_overshoot, coupling)
+    if temperature_c is not None and thermal is None:
+        thermal = calibration.thermal
+    if (thermal is None) != (temperature_c is None):
+        raise ValueError("give both thermal and temperature_c, or neither (thermal defaults to the calibration's model)")
+    cell = calibration.cell
+    uncertainty = table_uncertainty(calibration, wavelength_nm, drive=drive, incident=_incidence(cell, polar_deg,
+                                    azimuth_deg), thermal=thermal, temperature_c=temperature_c,
+                                    inconsistent=inconsistent)
+    table_drive = calibration.drive if drive is None else calibration.calibrated_drive(drive)
+    payload = _phase_response(cell, table_drive, wavelength_nm, reference=reference, method=calibration.method,
+                              n_z=calibration.n_z, tol=calibration.tol, validate=validate, polar_deg=polar_deg,
+                              azimuth_deg=azimuth_deg, amplitude_overshoot=amplitude_overshoot, thermal=thermal,
+                              temperature_c=temperature_c, coupling=coupling,
+                              note=uncertainty.source_note(reference))
+    return payload, uncertainty
 
 
 def _scalar_columns(cell: Cell, table, reference: TableReference, amplitude_overshoot: AmplitudeOvershoot):

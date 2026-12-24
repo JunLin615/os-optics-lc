@@ -13,6 +13,8 @@
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
   phase-versus-temperature slope per level.
 * :func:`fit_stroke`: birefringence dispersion and/or gap from full-stroke phases at several wavelengths.
+* :func:`fit_cell` / :func:`table_uncertainty`: a cell, its material and its drive calibrated to measured level curves
+  (:class:`PhaseCurve`), with what the data constrain, and the fit's uncertainty carried to a table's entries.
 * :mod:`~os_optics_lc.temporal` (opt-in): :class:`Waveform` / :class:`WaveformDrive` (PWM, bit planes),
   :func:`director_dynamics` (the director's transient), :func:`temporal_response` / :func:`temporal_table` (the periodic
   steady state: time-resolved phase, frame-mean reflection, phase flicker), :func:`relaxation_time_s`.
@@ -24,6 +26,7 @@ device frame, fields normalized to an ideal mirror at the reference plane.
 """
 
 from ._version import __version__
+from .calibrate import CellCalibration, PhaseCurve, TableUncertainty, fit_cell, table_uncertainty
 from .cell import (EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, Mirror, MirrorDispersionWarning,
                    freedericksz_threshold_v)
 from .device import LookupTable, PatternField, PhaseBranchWarning, lookup_table, pattern_field
@@ -40,6 +43,7 @@ __all__ = [
     "EPSILON_0",
     "Cauchy",
     "Cell",
+    "CellCalibration",
     "DirectorProfile",
     "DirectorTrajectory",
     "DriveMap",
@@ -51,10 +55,12 @@ __all__ = [
     "MirrorDispersionWarning",
     "PatternField",
     "PhaseBranchWarning",
+    "PhaseCurve",
     "PhaseOnlyFidelity",
     "ReflectionResult",
     "StrokeFit",
     "SubpixelField",
+    "TableUncertainty",
     "TemperatureSensitivity",
     "TemporalResponse",
     "TemporalTable",
@@ -67,6 +73,7 @@ __all__ = [
     "discrete_threshold_v",
     "engine_frame",
     "engine_reflection_matrix",
+    "fit_cell",
     "fit_stroke",
     "freedericksz_threshold_v",
     "lookup_table",
@@ -76,6 +83,7 @@ __all__ = [
     "relaxation_time_s",
     "solve_director",
     "subpixel_field",
+    "table_uncertainty",
     "temperature_sensitivity",
     "temporal_response",
     "temporal_table",

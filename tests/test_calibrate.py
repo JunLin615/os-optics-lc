@@ -1,0 +1,327 @@
+"""Calibration from measured level curves (fit_cell) and its uncertainty in the tables (table_uncertainty), on synthetic
+numbers (issue #15)."""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+
+import numpy as np
+import pytest
+from conftest import engine
+
+from os_optics_lc import (Cauchy, DriveMap, Layer, PhaseCurve, Thermal, at_temperature, fit_cell, fit_stroke,
+                          lookup_table, table_uncertainty)
+
+WAVELENGTHS = (450.0, 532.0, 650.0)
+
+
+def _curves(cell, drive, levels, sigma, rng=None, *, wavelengths=WAVELENGTHS, reference="RELATIVE", wrapped=False,
+            temperature_c=None, n_z=128, method="jones"):
+    """Synthetic measured curves of ``cell``: the table's phase relative to the first level (``"RELATIVE"``) or its
+    retardance (``"ORTHOGONAL"``), with Gaussian noise of ``sigma`` (none without ``rng``), wrapped if asked."""
+
+    out = []
+    for w in wavelengths:
+        table = lookup_table(cell, drive, w, levels=levels, n_z=n_z, method=method)
+        rows = table.index_of(np.asarray(levels))
+        q = (table.phase_rad - table.phase_rad[0] if reference == "RELATIVE" else table.retardance_rad)[rows]
+        if rng is not None:
+            q = q + rng.normal(0.0, sigma, len(q))
+        if wrapped:
+            q = np.mod(q, 2 * math.pi)
+        out.append(PhaseCurve(w, tuple(levels), tuple(q), sigma, reference=reference, wrapped=wrapped,
+                              temperature_c=temperature_c))
+    return out
+
+
+def _with(cell, *, n_e=None, gap_um=None, pretilt_deg=None, **material):
+    m = dataclasses.replace(cell.material, n_e=n_e or cell.material.n_e, **material)
+    return dataclasses.replace(cell, material=m, gap_um=gap_um or cell.gap_um,
+                               pretilt_deg=cell.pretilt_deg if pretilt_deg is None else pretilt_deg)
+
+
+@pytest.fixture
+def drive64():
+    return DriveMap.linear(64, 0.0, 5.0)
+
+
+LEVELS = tuple(range(0, 64, 4)) + (63,)
+
+
+def test_noisy_level_curves_recover_the_cell_within_the_stated_sigma(ecb_cell, drive64):
+    rng = np.random.default_rng(11)
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.02, rng)
+    start = _with(ecb_cell, n_e=Cauchy(1.66, 0.012), k11_pn=11.0, pretilt_deg=3.0)
+    fit = fit_cell(start, drive64, curves, fit=("ne_a", "ne_b_um2", "k11_pn", "pretilt_deg"))
+    truth = {"ne_a": 1.68, "ne_b_um2": 0.015, "k11_pn": 12.0, "pretilt_deg": 2.0}
+    assert fit.success and fit.consistent
+    for name, value in truth.items():
+        assert math.isfinite(fit.sigma[name]) and abs(fit.parameters[name] - value) < 3 * fit.sigma[name], name
+    assert len(fit.constrained) == 4 and not fit.unconstrained
+    assert fit.degrees_of_freedom == len(LEVELS) * 3 - 3 - 4
+    assert fit.covariance.shape == (4, 4) and np.allclose(fit.covariance, fit.covariance.T)
+    assert np.sqrt(np.diag(fit.covariance)) == pytest.approx([fit.sigma[n] for n in fit.names])
+    # the fitted cell fed to lookup_table reproduces the curves: the model is the table's own (bit for bit, Jones),
+    # within the declared band per point (chi2 per degree of freedom near 1)
+    for curve, model, offset, residual in zip(fit.curves, fit.model_rad, fit.offsets_rad, fit.residuals_rad):
+        table = lookup_table(fit.cell, fit.drive, curve.wavelength_nm, levels=curve.levels)
+        assert np.array_equal(model, table.phase_rad)
+        np.testing.assert_allclose(model - np.array(curve.phase_rad) - offset, residual, atol=1e-12)
+        assert np.max(np.abs(residual) / curve.sigmas) < 4
+    assert 0.5 < fit.reduced_chi2 < 1.6
+    assert "constrain 4 parameter combination(s)" in fit.statement and "chi2" in fit.statement
+
+
+def test_a_drive_scale_and_offset_are_recovered(va_cell):
+    declared = DriveMap.linear(32, 0.0, 6.0)
+    true_drive = DriveMap(tuple(0.95 * v + 0.2 for v in declared.voltages_v), declared.kind)
+    levels = tuple(range(0, 32, 2)) + (31,)
+    rng = np.random.default_rng(5)
+    curves = _curves(va_cell, true_drive, levels, 0.01, rng, wavelengths=(532.0, 650.0))
+    fit = fit_cell(va_cell, declared, curves, fit=("drive_scale", "drive_offset_v", "ne_a"))
+    assert fit.consistent and not fit.unconstrained
+    for name, value in (("drive_scale", 0.95), ("drive_offset_v", 0.2), ("ne_a", 1.60)):
+        assert abs(fit.parameters[name] - value) < 3 * fit.sigma[name], name
+    np.testing.assert_allclose(fit.drive.voltages_v, true_drive.voltages_v, atol=3e-2)
+    assert fit.calibrated_drive(declared).voltages_v == fit.drive.voltages_v
+
+
+def test_full_strokes_alone_give_fit_strokes_answer(ecb_cell):
+    # A full stroke is a RELATIVE curve of the first and last level (the stroke's sigma is that of the difference).
+    drive = DriveMap.linear(2, 0.0, 5.0)
+    data = [(w, abs(lookup_table(ecb_cell, drive, w).stroke_rad)) for w in (450.0, 532.0, 808.0)]
+    start = _with(ecb_cell, n_e=Cauchy(1.64, 0.008))
+    stroke = fit_stroke(start, drive, data)
+    curves = [PhaseCurve(w, (0, 1), (0.0, -s), 0.02 / math.sqrt(2)) for w, s in data]
+    cell = fit_cell(start, drive, curves)
+    for name in ("ne_a", "ne_b_um2"):
+        assert cell.parameters[name] == pytest.approx(stroke.parameters[name], abs=1e-10)
+    np.testing.assert_allclose(cell.uncertainties, stroke.uncertainties, rtol=1e-6)
+    assert cell.degrees_of_freedom == stroke.degrees_of_freedom == 1
+    assert len(cell.constrained) == len(stroke.constrained) == 2
+
+
+@pytest.mark.parametrize("data", [
+    [(450.0, 0.01), (532.0, 0.5), (650.0, 1.0)],
+    [(450.0, 0.05), (532.0, 1.0), (808.0, 2.0)],
+])
+def test_strokes_on_the_birefringence_limit_reach_fit_strokes_constrained_optimum(ecb_cell, data):
+    drive = DriveMap.linear(2, 0.0, 5.0)
+    stroke = fit_stroke(ecb_cell, drive, data)
+    cell = fit_cell(ecb_cell, drive, [PhaseCurve(w, (0, 1), (0.0, -s), 0.02 / math.sqrt(2)) for w, s in data])
+    for name in ("ne_a", "ne_b_um2"):
+        assert cell.parameters[name] == pytest.approx(stroke.parameters[name], abs=1e-7)
+    assert 0 < cell.cell.material.birefringence(450.0) < 1e-9
+    assert cell.rejected["birefringence"] > 0
+    assert "closed the birefringence" in cell.statement and "one-sided" in cell.statement
+
+
+def test_scaling_the_elastic_constants_and_permittivities_together_is_reported_and_shared_by_the_table(ecb_cell,
+                                                                                                    drive64):
+    rng = np.random.default_rng(2)
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.01, rng, wavelengths=(532.0,))
+    fit = fit_cell(ecb_cell, drive64, curves, fit=("k11_pn", "k33_pn", "eps_par", "eps_perp"))
+    assert len(fit.constrained) == 3 and len(fit.unconstrained) == 1
+    # the free direction is the common scaling: (K11, K33, eps_par, eps_perp) / their scale steps, normalized
+    free = fit.directions[-1] / fit.directions[-1][2]
+    expected = np.array([12.0 / 1, 18.0 / 1, 15.0 / 0.5, 5.0 / 0.5]) / 30.0
+    np.testing.assert_allclose(free, expected, atol=0.03)
+    assert all(math.isinf(fit.sigma[n]) for n in fit.names)
+    assert "K33 / K11, eps_par / eps_perp and drive_scale^2 * eps_perp / K11" in fit.statement
+    assert "Not constrained" in fit.statement
+    # a degeneracy of the director is one of every table: the table does not move along it
+    uncertainty = table_uncertainty(fit, 633.0, levels=LEVELS)
+    assert uncertainty.bounded
+    assert uncertainty.unconstrained[0][2] <= 1e-6
+    assert "shares that degeneracy" in uncertainty.statement
+
+
+def test_a_drive_scale_with_both_permittivities_is_degenerate(ecb_cell, drive64):
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.01, np.random.default_rng(3), wavelengths=(532.0,))
+    fit = fit_cell(ecb_cell, drive64, curves, fit=("eps_par", "eps_perp", "drive_scale"))
+    assert len(fit.unconstrained) == 1
+    free = fit.directions[-1] / fit.directions[-1][2]
+    # eps / s^2: d eps = -2 eps ds / s, in scale steps (0.5 for eps, 0.01 for the scale)
+    np.testing.assert_allclose(free, [-2 * 15.0 * 0.01 / 0.5, -2 * 5.0 * 0.01 / 0.5, 1.0], atol=0.03)
+
+
+def test_the_gap_with_the_birefringence_leaves_a_table_elsewhere_unbounded(ecb_cell, drive64):
+    # One curve fixes d * delta_n; at 0.05 rad it separates the gap from n_e (through n_eff's dependence on n_e beyond
+    # delta_n) by less than a scale step. (At 0.01 rad the same curve constrains both.)
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.05, np.random.default_rng(4), wavelengths=(532.0,))
+    fit = fit_cell(ecb_cell, drive64, curves, fit=("gap_um", "ne_a"))
+    assert len(fit.unconstrained) == 1 and "gap_um" in fit.unconstrained[0]
+    assert "second-order effects" in fit.statement
+    uncertainty = table_uncertainty(fit, 450.0, levels=LEVELS)
+    assert not uncertainty.bounded
+    assert uncertainty.unconstrained[0][2] > 1e-6
+    assert "do not bound it" in uncertainty.statement
+    assert "not bounded by the data along 1" in uncertainty.source_note()
+
+
+@pytest.mark.parametrize("reference", ["RELATIVE", "ORTHOGONAL"])
+def test_wrapped_curves_are_fitted_on_the_models_branch(ecb_cell, drive64, reference):
+    levels = tuple(range(0, 64, 2)) + (63,)
+    rng = np.random.default_rng(6)
+    clean = _curves(ecb_cell, drive64, levels, 0.02, None, wavelengths=(450.0, 532.0), reference=reference)
+    noise = [rng.normal(0.0, 0.02, len(levels)) for _ in clean]
+    wrapped = [dataclasses.replace(c, phase_rad=tuple(np.mod(np.array(c.phase_rad) + e, 2 * math.pi)), wrapped=True)
+               for c, e in zip(clean, noise)]
+    start = _with(ecb_cell, n_e=Cauchy(1.675, 0.014))
+    fit = fit_cell(start, drive64, wrapped)
+    assert fit.consistent
+    assert abs(fit.parameters["ne_a"] - 1.68) < 3 * fit.sigma["ne_a"]
+    for curve, clean_curve, e, unwrapped, offset in zip(wrapped, clean, noise, fit.unwrapped_rad, fit.offsets_rad):
+        # each wrapped phase is put back by whole turns onto the model's branch: the clean curve plus its noise, up to
+        # one constant number of turns for a RELATIVE curve (its offset carries them)
+        shift = unwrapped - (np.array(clean_curve.phase_rad) + e)
+        turns = shift / (2 * math.pi)
+        np.testing.assert_allclose(turns, np.round(turns), atol=1e-9)
+        assert len(set(np.round(turns).tolist())) == 1
+        if reference == "ORTHOGONAL":
+            assert np.all(np.round(turns) == 0) and offset == 0
+    # fine sampling: every step between measured levels below pi
+    assert fit.unresolved_branch == ((), ())
+
+
+def test_coarsely_sampled_wrapped_curves_state_where_the_branch_rests_on_the_model(ecb_cell, drive64):
+    levels = tuple(range(0, 64, 8)) + (63,)
+    curves = _curves(ecb_cell, drive64, levels, 0.02, np.random.default_rng(8), wavelengths=(450.0,), wrapped=True)
+    fit = fit_cell(_with(ecb_cell, n_e=Cauchy(1.679, 0.0149)), drive64, curves)
+    assert fit.unresolved_branch[0]
+    assert all(b > a for a, b in fit.unresolved_branch[0])
+    assert "do not tell the branch" in fit.statement
+
+
+def test_inconsistent_data_are_flagged_and_refused_by_the_table(ecb_cell, drive64):
+    # noise ten times the declared sigma
+    rng = np.random.default_rng(9)
+    curves = [dataclasses.replace(c, sigma_rad=0.005) for c in _curves(ecb_cell, drive64, LEVELS, 0.05, rng)]
+    fit = fit_cell(ecb_cell, drive64, curves)
+    assert not fit.consistent and fit.p_value < 1e-3
+    assert "not consistent with the model" in fit.statement
+    with pytest.raises(ValueError, match="not consistent"):
+        table_uncertainty(fit, 532.0, levels=LEVELS)
+    scaled = table_uncertainty(fit, 532.0, levels=LEVELS, inconsistent="scale")
+    assert scaled.covariance_scale == pytest.approx(fit.reduced_chi2)
+    assert "scaled by chi2 / dof" in scaled.statement
+
+
+def test_failing_data_raise_clear_errors(ecb_cell, drive64):
+    with pytest.raises(ValueError, match="two levels"):
+        PhaseCurve(532.0, (3,), (1.0,), 0.01)
+    with pytest.raises(ValueError, match="one measured phase per level"):
+        PhaseCurve(532.0, (0, 1), (1.0,), 0.01, reference="ORTHOGONAL")
+    with pytest.raises(ValueError, match="positive"):
+        PhaseCurve(532.0, (0, 1), (0.0, 1.0), 0.0)
+    with pytest.raises(ValueError, match="at least one"):
+        fit_cell(ecb_cell, drive64, [])
+    with pytest.raises(ValueError, match="parameters"):
+        fit_cell(ecb_cell, drive64, [PhaseCurve(532.0, (0, 1), (0.0, -1.0), 0.01)], fit=("n_o",))
+    with pytest.raises(ValueError, match="level 70"):
+        fit_cell(ecb_cell, drive64, [PhaseCurve(532.0, (0, 70), (0.0, -1.0), 0.01)])
+    with pytest.raises(ValueError, match="thermal"):
+        fit_cell(ecb_cell, drive64, [PhaseCurve(532.0, (0, 1), (0.0, -1.0), 0.01, temperature_c=30.0)])
+    closed = _with(ecb_cell, n_e=Cauchy(1.50, 0.005))
+    with pytest.raises(ValueError, match="starting point"):
+        fit_cell(closed, drive64, [PhaseCurve(532.0, (0, 1), (0.0, -1.0), 0.01)])
+
+
+def test_curves_at_several_temperatures_calibrate_the_cell_at_the_thermal_reference(ecb_cell, drive64):
+    thermal = Thermal(25.0, dn_o_dt=-2e-4, dn_e_dt=-8e-4, dk11_rel_dt=-0.01, valid_c=(10.0, 40.0))
+    rng = np.random.default_rng(12)
+    curves = []
+    for t in (15.0, 35.0):
+        curves += _curves(at_temperature(ecb_cell, thermal, t), drive64, LEVELS, 0.02, rng,
+                          wavelengths=(450.0, 650.0), temperature_c=t)
+    start = _with(ecb_cell, n_e=Cauchy(1.66, 0.012), k11_pn=11.0)
+    fit = fit_cell(start, drive64, curves, fit=("ne_a", "ne_b_um2", "k11_pn"), thermal=thermal)
+    assert fit.consistent and fit.thermal is thermal
+    for name, value in (("ne_a", 1.68), ("ne_b_um2", 0.015), ("k11_pn", 12.0)):
+        assert abs(fit.parameters[name] - value) < 3 * fit.sigma[name], name
+    assert "15, 35 C" in fit.statement
+    # a table at a third temperature carries the calibration through the thermal model
+    uncertainty = table_uncertainty(fit, 532.0, levels=LEVELS, temperature_c=25.0)
+    expected = lookup_table(fit.cell, drive64, 532.0, levels=LEVELS)
+    assert np.array_equal(uncertainty.table.retardance_rad, expected.retardance_rad)
+
+
+def test_a_berreman_calibration_uses_the_berreman_table(ecb_cell):
+    cell = dataclasses.replace(ecb_cell, cover_layers=(Layer(1.52, 0.5),), incident_index=1.52,
+                               mirror_reflectance=0.9)
+    drive = DriveMap.linear(16, 0.0, 5.0)
+    levels = tuple(range(0, 16, 3)) + (15,)  # level 15 twice: a repeated measurement
+    curves = _curves(cell, drive, levels, 0.02, np.random.default_rng(1), wavelengths=(532.0,), method="berreman")
+    fit = fit_cell(_with(cell, n_e=Cauchy(1.675, 0.015)), drive, curves, fit=("ne_a",), method="berreman")
+    assert abs(fit.parameters["ne_a"] - 1.68) < 3 * fit.sigma["ne_a"]
+    table = lookup_table(fit.cell, drive, 532.0, levels=levels, method="berreman")
+    np.testing.assert_array_equal(fit.model_rad[0], table.phase_rad[table.index_of(np.array(levels))])
+    uncertainty = table_uncertainty(fit, 532.0, levels=levels)
+    assert np.all(uncertainty.amplitude_sigma > 0)  # the interfaces make the amplitude depend on n_e
+
+
+def test_the_linear_propagation_matches_repeated_noisy_fits(ecb_cell):
+    # Monte Carlo: about 68 % of repeated fits lie within one stated sigma of the truth, and the spread of the fitted
+    # tables matches the propagated table sigma (a coarse director grid keeps this fast; it is the same in data and fit)
+    n_z, sigma, repeats = 32, 0.03, 80
+    drive = DriveMap.linear(9, 0.0, 5.0)
+    levels = tuple(range(9))
+    clean = _curves(ecb_cell, drive, levels, sigma, None, wavelengths=(450.0, 650.0), n_z=n_z)
+    truth = np.array([1.68, 0.015, 12.0])
+    names = ("ne_a", "ne_b_um2", "k11_pn")
+    rng = np.random.default_rng(2026)
+    within, mahalanobis, tables, reference = [], [], [], None
+    for _ in range(repeats):
+        noisy = [dataclasses.replace(c, phase_rad=tuple(np.array(c.phase_rad) + rng.normal(0, sigma, len(levels))))
+                 for c in clean]
+        fit = fit_cell(ecb_cell, drive, noisy, fit=names, n_z=n_z)
+        assert fit.success and not fit.unconstrained
+        error = np.array([fit.parameters[n] for n in names]) - truth
+        within.append(np.abs(error) <= np.array([fit.sigma[n] for n in names]))
+        mahalanobis.append(float(error @ np.linalg.solve(fit.covariance, error)))
+        tables.append(lookup_table(fit.cell, drive, 532.0, n_z=n_z).retardance_rad)
+        reference = reference or fit
+    coverage = np.mean(within, axis=0)
+    assert np.all((coverage > 0.55) & (coverage < 0.81)), coverage
+    assert abs(np.mean(mahalanobis) - 3) < 3 * math.sqrt(6 / repeats)  # chi2 with 3 degrees of freedom
+    uncertainty = table_uncertainty(reference, 532.0)
+    spread = np.std(tables, axis=0, ddof=1)
+    ratio = spread[1:] / uncertainty.retardance_sigma_rad[1:]
+    assert np.all((ratio > 0.8) & (ratio < 1.25)), ratio
+    assert np.max(uncertainty.second_order_rad / uncertainty.retardance_sigma_rad) < 0.1
+    assert "the linear propagation holds" in uncertainty.statement
+
+
+def test_the_level0_and_amplitude_uncertainties_follow_the_covariance(ecb_cell, drive64):
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.02, np.random.default_rng(13))
+    fit = fit_cell(ecb_cell, drive64, curves, fit=("ne_a", "ne_b_um2", "pretilt_deg"))
+    u = table_uncertainty(fit, 532.0, levels=LEVELS)
+    assert u.level0_sigma_rad[0] == 0
+    # the phase relative to level 0 and the retardance differ by a constant at normal incidence, so their
+    # covariances differ by the level-0 row and column
+    c = u.retardance_covariance
+    expected = c - c[0][None, :] - c[:, 0][:, None] + c[0, 0]
+    np.testing.assert_allclose(u.level0_covariance, expected, atol=1e-12)
+    np.testing.assert_allclose(u.amplitude_sigma, 0.0, atol=1e-12)  # Jones on an ideal mirror: amplitude 1
+    assert u.phase_sigma_rad("LEVEL_0") is u.level0_sigma_rad
+    with pytest.raises(ValueError, match="reference"):
+        u.phase_sigma_rad("MIRROR")
+
+
+@engine
+def test_a_calibrated_engine_table_states_its_uncertainty_in_its_source(ecb_cell, drive64):
+    from os_optics_lc.engine import to_calibrated_phase_response, to_phase_response
+
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.02, np.random.default_rng(14))
+    fit = fit_cell(_with(ecb_cell, n_e=Cauchy(1.67, 0.014)), drive64, curves, fit=("ne_a", "ne_b_um2"))
+    full = DriveMap.linear(128, 0.0, 5.0)
+    for reference in ("ORTHOGONAL", "LEVEL_0"):
+        payload, uncertainty = to_calibrated_phase_response(fit, 532.0, drive=full, reference=reference)
+        plain = to_phase_response(fit.cell, full, 532.0, reference=reference)
+        assert payload["phase_rad"] == plain["phase_rad"] and payload["amplitude"] == plain["amplitude"]
+        assert payload["data_kind"] == "INDEPENDENTLY_COMPUTED"
+        assert payload["source"] == plain["source"] + uncertainty.source_note(reference)
+        assert f"calibrated to {fit.data_count} measured phases" in payload["source"]
+        assert f"{float(np.max(uncertainty.phase_sigma_rad(reference))):.2g} rad" in payload["source"]
+        assert len(uncertainty.levels) == 128

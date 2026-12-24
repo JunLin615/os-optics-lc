@@ -44,7 +44,8 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 | `Thermal`, `at_temperature`, `temperature_sensitivity` | A declared, linearised thermal model about a reference temperature (index shifts, relative elastic-constant and absolute permittivity coefficients, gap expansion, a valid range), the cell at a temperature, and the per-level phase-versus-temperature slope in rad/K (also per pixel of a pattern). The adapter takes `thermal=` / `temperature_c=` for tables at the os-optics Project's environment temperature. |
 | `Waveform`, `WaveformDrive`, `temporal_response`, `temporal_table`, `director_dynamics` | Opt-in temporal drive (#13): a periodic piecewise-constant voltage per level (PWM, binary bit planes, or declared segments) and the director's dynamic response (1D Ericksen-Leslie torque balance without flow, rotational viscosity `Material.gamma1_pa_s`). Gives the periodic steady state over one frame: time-resolved phase, the frame-mean reflection, the peak-to-peak and RMS phase flicker and the coherent fraction (*Temporal drive* below). |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
-| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, or at the samples of a sub-pixel field, and its reflected / incident power); opt-in, `subpixel_samples`, `to_subpixel_field` and `with_subpixel_fields` (a pattern's sub-pixel field, for an engine that carries one) and `to_frame_mean_phase_response` (the table of a temporal drive's frame-mean reflection). |
+| `PhaseCurve`, `fit_cell`, `table_uncertainty` | Calibrates a cell to measured phase-versus-level curves (#15): any of the gap, the `n_e` Cauchy coefficients, the pretilt, `K11`, `K33`, `eps_par`, `eps_perp` and a drive scale and offset, from curves at one or more wavelengths and temperatures (relative phases or absolute retardance, unwrapped or modulo `2 pi`, with declared sigma). States the constrained and unconstrained parameter combinations, the covariance and a chi-square consistency test, and carries the covariance to a table's per-level phase and amplitude sigma (*Calibration* below). |
+| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_calibrated_phase_response` (the table of a calibrated cell, its uncertainty stated in the `source` and returned beside it), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, or at the samples of a sub-pixel field, and its reflected / incident power); opt-in, `subpixel_samples`, `to_subpixel_field` and `with_subpixel_fields` (a pattern's sub-pixel field, for an engine that carries one) and `to_frame_mean_phase_response` (the table of a temporal drive's frame-mean reflection). |
 
 ```python
 from os_optics_lc import Cauchy, Cell, DriveMap, Material, lookup_table, pattern_field
@@ -312,6 +313,70 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
     are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals. A fit
     that ends short of the limit, within one sigma of it, gets the same line: its uncertainties are cut off there.
+
+## Calibration
+
+`fit_cell` fits declared parameters of a cell and its drive to measured level curves; `table_uncertainty` carries the
+fit's uncertainty to a table (#15). Everything not named in `fit` stays as declared, and the user declares the mode.
+
+```python
+import numpy as np
+from os_optics_lc import Cauchy, Cell, DriveMap, Material, PhaseCurve, fit_cell, lookup_table, table_uncertainty
+
+material = Material(n_o=Cauchy(1.50, 0.005), n_e=Cauchy(1.68, 0.015), k11_pn=12.0, k33_pn=18.0,
+                    eps_par=15.0, eps_perp=5.0)
+drive = DriveMap.linear(64, 0.0, 5.0)
+levels = tuple(range(0, 64, 4)) + (63,)
+truth = Cell(material, gap_um=3.0, mode="ECB", pretilt_deg=2.0)
+rng = np.random.default_rng(1)
+curves = []
+for w in (450.0, 532.0, 650.0):  # synthetic "measurements": phase relative to level 0, 0.02 rad noise
+    phase = lookup_table(truth, drive, w, levels=levels).phase_rad
+    curves.append(PhaseCurve(w, levels, tuple(phase - phase[0] + rng.normal(0, 0.02, len(levels))), 0.02))
+start = Cell(Material(n_o=Cauchy(1.50, 0.005), n_e=Cauchy(1.66, 0.012), k11_pn=11.0, k33_pn=18.0,
+                      eps_par=15.0, eps_perp=5.0), gap_um=3.0, mode="ECB", pretilt_deg=3.0)
+fit = fit_cell(start, drive, curves, fit=("ne_a", "ne_b_um2", "k11_pn", "pretilt_deg"))
+print(fit.parameters, fit.sigma, fit.chi2, fit.degrees_of_freedom)
+u = table_uncertainty(fit, 532.0, drive=DriveMap.linear(256, 0.0, 5.0))
+print(u.retardance_sigma_rad.max(), u.statement)
+```
+
+- **Measurements.** A `PhaseCurve` holds measured phases of drive levels at one wavelength (and, with a declared
+  `Thermal` model, one temperature), each with a one-sigma uncertainty, in the library's sign convention (an ECB
+  cell's phase falls with voltage). `reference="RELATIVE"` (default) is the modulated-axis phase up to one constant per
+  curve (an interferometer, phases relative to one level): the constant is fitted with the curve and costs one degree
+  of freedom. `reference="ORTHOGONAL"` is the retardance relative to the orthogonal axis, absolute (a polarimeter),
+  the phase of the engine's default tables. A curve against voltage is a curve against the levels of
+  `DriveMap.table(voltages)`.
+- **Wrapped data.** `wrapped=True` declares phases known modulo `2 pi`: residuals are wrapped differences, so the data
+  need no unwrapping, and the fit returns each curve put on the fitted model's branch (`unwrapped_rad`). Whole turns
+  then rest on the model and the sampling: where the fitted phase moves by more than `pi` between levels neighbouring
+  in voltage, the statement names them (`unresolved_branch`). A wrapped least squares has one minimum per whole-turn
+  assignment, so start within half a turn of the stroke; a wrong one shows in the chi-square.
+- **What the data constrain.** The fit reports each right singular vector of the Jacobian of the weighted residuals
+  (in the scale steps of `CALIBRATION_SCALES`) with its one-sigma uncertainty, constrained when that is at most one
+  step. Exact degeneracies of the model appear there: the director depends on `K11`, `K33`, `eps_par`, `eps_perp`
+  and the drive scale only through `K33 / K11`, `eps_par / eps_perp` and `drive_scale^2 * eps_perp / K11`, and the
+  gap separates from `n_e` only at second order (one curve at 0.05 rad noise leaves `gap - n_e` unconstrained; at
+  0.01 rad it can constrain both). A parameter that takes part in an unconstrained combination has `sigma` `inf`.
+- **Statistics.** Least squares of the residuals over their declared sigma, with `fit_stroke`'s limit handling (a step
+  to `n_e <= n_o` or to a cell the library refuses is rejected; a fit that ends on `n_e = n_o` is continued on the
+  limit). `covariance` is the inverse of `J^T J` over the constrained combinations at the declared sigma, not scaled
+  by the misfit. The statement gives `chi2`, the degrees of freedom and the probability of a larger misfit; below
+  `1e-3` the fit is `consistent=False` and `table_uncertainty` refuses it unless `inconsistent="scale"` (the
+  covariance times `chi2 / dof`, said so).
+- **Propagation.** `table_uncertainty` evaluates the table at the fit and one sigma either way along each constrained
+  combination: the linear propagation with central differences at the one-sigma scale, its covariances between levels
+  (`retardance_covariance`, `level0_covariance`, `amplitude_covariance`) and a second-order term as a check of the
+  linearisation. Along each unconstrained combination it measures how far the table moves per scale step: a table that
+  does not move shares the degeneracy, one that moves is `bounded=False`, and the statement says by how much. A
+  Monte Carlo of repeated noisy fits in `tests/test_calibrate.py` checks the one-sigma coverage of the parameters and
+  the propagated table sigma.
+- **To the engine.** `TabulatedPhaseResponseV1` has no uncertainty field, so
+  `os_optics_lc.engine.to_calibrated_phase_response(fit, wavelength_nm, ...)` writes `to_phase_response`'s table of the
+  calibrated cell and drive, appends the largest and median one-sigma phase uncertainty (of the written phase, for the
+  table's `reference`), the largest amplitude uncertainty and any unbounded combination to its `source`, and returns
+  the `TableUncertainty` beside the payload. `data_kind` stays `INDEPENDENTLY_COMPUTED`.
 
 ## Temporal drive
 
