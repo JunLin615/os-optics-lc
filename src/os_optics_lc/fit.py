@@ -218,6 +218,13 @@ def fit_stroke(
         # solver variable bounded below by ``LIMIT_MARGIN`` (just above n_e = n_o): the fitted Cauchy coefficients, in
         # scale steps, are mapped linearly to those birefringences (per unit of their gradient) and an orthonormal
         # basis of the rest. With nothing bounded this is the solve in the fitted parameters themselves.
+        # Conditioning: with one bound ``transform`` is orthogonal (a unit normal and an orthonormal basis of its
+        # complement; condition number 1). With two or more its condition number is about 1 / the angle between their
+        # normals, large only for data wavelengths a fraction of a nanometre apart (for the three Cauchy coefficients
+        # at 450 nm about 8e2 at 1 nm, 8e3 at 0.1 nm, 8e4 at 0.01 nm), where the rounding of ``to_x`` reaches
+        # ``LIMIT_MARGIN`` (about 1e-12 in birefringence at 0.01 nm). A point the rounding takes across the limit is a
+        # rejected step like any other, and the caller keeps such a solve only if its end point is admissible and fits
+        # no worse, so the fit stays admissible either way.
         if not bounded:
             result = least_squares(
                 trial_residuals, start, jac=jacobian, x_scale=scales, bounds=(lower, np.inf), xtol=1e-14, ftol=1e-14,

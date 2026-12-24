@@ -304,7 +304,8 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`.
   - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
     has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
-    are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals.
+    are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals. A fit
+    that ends short of the limit, within one sigma of it, gets the same line: its uncertainties are cut off there.
 
 ## Temporal drive
 
