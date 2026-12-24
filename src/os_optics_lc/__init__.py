@@ -13,6 +13,9 @@
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
   phase-versus-temperature slope per level.
 * :func:`fit_stroke`: birefringence dispersion and/or gap from full-stroke phases at several wavelengths.
+* :mod:`~os_optics_lc.temporal` (opt-in): :class:`Waveform` / :class:`WaveformDrive` (PWM, bit planes),
+  :func:`director_dynamics` (the director's transient), :func:`temporal_response` / :func:`temporal_table` (the periodic
+  steady state: time-resolved phase, frame-mean reflection, phase flicker), :func:`relaxation_time_s`.
 * :mod:`os_optics_lc.engine` (optional, needs os-optics): os-optics ``MODULATOR`` response tables and device-plane fields.
 
 Conventions follow the os-optics ``MODULATOR`` model: device frame with +Z the outward normal of the active face,
@@ -28,6 +31,8 @@ from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .fit import StrokeFit, fit_stroke
 from .subpixel import SubpixelField, subpixel_field
 from .optics import Incident, ReflectionResult, reflect
+from .temporal import (DirectorTrajectory, TemporalResponse, TemporalTable, Waveform, WaveformDrive,
+                       director_dynamics, relaxation_time_s, temporal_response, temporal_table)
 from .thermal import TemperatureSensitivity, Thermal, at_temperature, temperature_sensitivity
 
 __all__ = [
@@ -35,6 +40,7 @@ __all__ = [
     "Cauchy",
     "Cell",
     "DirectorProfile",
+    "DirectorTrajectory",
     "DriveMap",
     "Incident",
     "Layer",
@@ -48,9 +54,14 @@ __all__ = [
     "StrokeFit",
     "SubpixelField",
     "TemperatureSensitivity",
+    "TemporalResponse",
+    "TemporalTable",
     "Thermal",
+    "Waveform",
+    "WaveformDrive",
     "__version__",
     "at_temperature",
+    "director_dynamics",
     "discrete_threshold_v",
     "engine_frame",
     "engine_reflection_matrix",
@@ -60,7 +71,10 @@ __all__ = [
     "pattern_field",
     "phase_only_fidelity",
     "reflect",
+    "relaxation_time_s",
     "solve_director",
     "subpixel_field",
     "temperature_sensitivity",
+    "temporal_response",
+    "temporal_table",
 ]
