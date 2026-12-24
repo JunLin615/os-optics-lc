@@ -7,7 +7,9 @@
   to 80 deg, short of total internal reflection in the stack).
 * :func:`lookup_table` / :func:`pattern_field`: per-level responses and pixel-pattern fields (local 1D approximation).
 * :func:`subpixel_field`: a pattern's reflection sampled finer than one pixel, with a declared inter-pixel transition
-  (a Gaussian smoothing of the RMS voltage) and the local 1D response at each sample.
+  (a Gaussian smoothing of the RMS voltage) and the local 1D response at each sample, or (opt-in, :class:`Director2D`)
+  the transition solved by :func:`solve_director_row`: the 2D x-z director and self-consistent field of a row of
+  pixels (lateral elasticity and fringing), with local-column optics (:func:`row_response`).
 * :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table;
   :func:`engine_reflection_matrix`: a table's whole per-level reflection matrix in the engine's ``(a_t, b_t)`` frame.
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
@@ -32,6 +34,7 @@ from .cell import (EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, Mirror, M
 from .device import LookupTable, PatternField, PhaseBranchWarning, lookup_table, pattern_field
 from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
+from .director2d import Director2D, RowDirector, RowResponse, row_response, solve_director_row
 from .fit import StrokeFit, fit_stroke
 from .subpixel import SubpixelField, subpixel_field
 from .optics import Incident, ReflectionResult, reflect
@@ -44,6 +47,7 @@ __all__ = [
     "Cauchy",
     "Cell",
     "CellCalibration",
+    "Director2D",
     "DirectorProfile",
     "DirectorTrajectory",
     "DriveMap",
@@ -58,6 +62,8 @@ __all__ = [
     "PhaseCurve",
     "PhaseOnlyFidelity",
     "ReflectionResult",
+    "RowDirector",
+    "RowResponse",
     "StrokeFit",
     "SubpixelField",
     "TableUncertainty",
@@ -81,7 +87,9 @@ __all__ = [
     "phase_only_fidelity",
     "reflect",
     "relaxation_time_s",
+    "row_response",
     "solve_director",
+    "solve_director_row",
     "subpixel_field",
     "table_uncertainty",
     "temperature_sensitivity",

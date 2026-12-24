@@ -38,6 +38,24 @@ Uniform patterns and ``fringing_um = 0`` are exact limits: every sample then tak
 computed by the same :func:`lookup_table` call as the per-pixel tables (``lookup_table(cell, drive, wavelength_nm)``,
 every level of the drive), so the sub-pixel field equals the per-pixel field bit for bit.
 
+Solved transition (opt-in, ``director_2d=``, a :class:`~os_optics_lc.Director2D`). In place of the declared Gaussian,
+:func:`~os_optics_lc.solve_director_row` solves the 2D x-z director and the self-consistent potential of the
+pattern's row of pixels (``director2d.py``: lateral splay-bend elasticity, the director-dependent dielectric tensor,
+electrodes with gaps, a common counter electrode), and each sample reflects as the uniform cell of its own column's
+tilt profile (linear between the solver's node columns): the local-column optical approximation, no lateral
+propagation inside the cell. The pattern must vary along one axis only (every row, or every column, the same); the
+row is extended at its ends (``boundary="edge"``) or taken as one period (``"periodic"``, which solves one repeat of
+a row that repeats itself). ``fringing_um`` is then 0 and ``voltage_step_v`` ``None``. The level rows of ``table``
+are as for the Gaussian; the solved samples follow as one row per sample along the axis, each with its column's
+bottom potential as its voltage and its modulated phase put within ``pi`` of its own pixel's level phase. A uniform
+pattern reproduces the per-pixel field within ``1e-8`` where the table and the row use the same ``n_z``; at the
+defaults (table ``n_z`` 128, :class:`~os_optics_lc.Director2D` ``n_z`` 32) they differ by the 1D discretization, about
+0.01 to 0.02 in the Jones elements for the test suite's synthetic VA and ECB cells. What this does not
+model: patterns that vary along both axes, twist and in-plane rotation of the azimuth (held at the alignment's; exact
+only where the pattern axis lies in the director's plane), weak anchoring, disclinations (the tilt is a smooth field,
+so a reverse-tilt wall is smoothed over the grid), the gaps' own reflection, lateral optics inside the cell
+(``docs/MODEL_BOUNDARIES.md``).
+
 Cost: one director solve per distinct local voltage (about 1 ms with the Jones method, ``n_z`` 128), plus one per drive
 level. A periodic pattern has few distinct voltages; a random one up to one per sample, which ``voltage_step_v``
 bounds by rounding the off-level local voltages to a grid.
@@ -55,6 +73,7 @@ from scipy.special import erf
 from .cell import Cell, DriveMap, _one_warning_per_call
 from .device import LookupTable, PhaseReference, _lookup_table, _Point, _solve_voltages
 from .director import DEFAULT_N_Z, DEFAULT_TOL
+from .director2d import Director2D, RowDirector, solve_director_row
 from .optics import Incident, Method, _reflect
 
 #: The most samples per pixel along either axis (the os-optics contract's ``MAX_SUBPIXEL_OVERSAMPLING``).
@@ -187,7 +206,9 @@ class SubpixelField:
     ``drive_levels`` rows are ``lookup_table(cell, drive, wavelength_nm, incident=...)`` (every level of the drive, in
     order), the rest the off-level local voltages in increasing order; ``table.levels`` numbers its rows. ``index[row,
     column]`` (shape ``(rows s_y, columns s_x)``) is each sample's row of ``table``, ``voltages_v`` its local voltage,
-    ``levels`` the pattern. ``x_mm`` / ``y_mm``: the sample centres (os-optics indexing, module docstring)."""
+    ``levels`` the pattern. ``x_mm`` / ``y_mm``: the sample centres (os-optics indexing, module docstring).
+    ``director_2d``: the solved row of a :class:`~os_optics_lc.Director2D` field (module docstring, *Solved
+    transition*; ``None`` for the Gaussian one)."""
 
     table: LookupTable
     drive_levels: int
@@ -202,6 +223,7 @@ class SubpixelField:
     y_mm: np.ndarray
     scope: str = ("local 1D per sample at a Gaussian-smoothed RMS voltage (a declared inter-pixel transition, not a "
                   "fringing-field solution)")
+    director_2d: RowDirector | None = None
 
     def jones(self, phase_reference: PhaseReference = "MIRROR") -> np.ndarray:
         """Each sample's reflection matrix (device frame, relative to an ideal mirror, ``sqrt(mirror_reflectance)``
@@ -244,6 +266,7 @@ def subpixel_field(
     n_z: int = DEFAULT_N_Z,
     tol: float = DEFAULT_TOL,
     voltage_step_v: float | None = None,
+    director_2d: Director2D | None = None,
 ) -> SubpixelField:
     """The per-sample reflection of the ``[row][column]`` level array ``gray_pattern`` at ``wavelength_nm`` (module
     docstring): ``oversampling`` ``(s_x, s_y)`` samples per pixel on the active apertures of a ``pitch_mm`` = ``(x, y)``
@@ -251,11 +274,15 @@ def subpixel_field(
     ``incident`` sets the incidence direction (default: normal incidence, polarized along the modulated axis, as
     :func:`lookup_table`). ``voltage_step_v``: round each local voltage that is not its own pixel's level voltage to
     this grid (V), so a non-periodic pattern needs at most ``(V_max - V_min) / voltage_step_v`` extra director solves;
-    samples at their level voltage stay exact."""
+    samples at their level voltage stay exact. ``director_2d``: solve the transition instead (module docstring,
+    *Solved transition*; ``fringing_um`` is then 0 and ``voltage_step_v`` ``None``)."""
 
     pattern = _levels(gray_pattern, drive)
     px, py, fill, sigma = _geometry(pitch_mm, fill_factor, fringing_um)
     sx, sy = _oversampling(oversampling)
+    if director_2d is not None:
+        return _solved_field(cell, drive, pattern, wavelength_nm, (px, py), fill, (sx, sy), sigma, incident, method,
+                             n_z, tol, voltage_step_v, director_2d)
     voltages = local_voltages(drive, pattern, pitch_mm=(px, py), fill_factor=fill, oversampling=(sx, sy), fringing_um=sigma)
     own_level = np.repeat(np.repeat(pattern, sy, axis=0), sx, axis=1)
     level_voltage = np.asarray(drive.voltages_v, dtype=float)[own_level]
@@ -293,6 +320,87 @@ def subpixel_field(
                          oversampling=(sx, sy), pitch_mm=(px, py), fill_factor=fill, fringing_um=sigma, x_mm=x_mm, y_mm=y_mm)
 
 
+def pattern_axis(gray_pattern: np.ndarray) -> str | None:
+    """``"X"`` where every row of the ``[row][column]`` pattern is the same (it varies along +X, or nowhere), ``"Y"``
+    where every column is (it varies along Y only), ``None`` where it varies along both."""
+
+    pattern = np.asarray(gray_pattern)
+    if np.all(pattern == pattern[:1, :]):
+        return "X"
+    if np.all(pattern == pattern[:, :1]):
+        return "Y"
+    return None
+
+
+def _solved_field(cell, drive, pattern, wavelength_nm, pitch, fill, oversampling, sigma, incident, method, n_z, tol,
+                  voltage_step_v, options: Director2D) -> SubpixelField:
+    """:func:`subpixel_field` with the transition solved by :func:`solve_director_row` (module docstring, *Solved
+    transition*)."""
+
+    if not isinstance(options, Director2D):
+        raise ValueError("director_2d is a Director2D")
+    if sigma != 0.0:
+        raise ValueError("director_2d solves the transition: leave fringing_um at 0 (no declared Gaussian)")
+    if voltage_step_v is not None:
+        raise ValueError("director_2d solves each sample's column: voltage_step_v does not apply")
+    axis = pattern_axis(pattern)
+    if axis is None:
+        raise ValueError("director_2d solves a row of pixels: the pattern must vary along one axis only (all its rows, "
+                         "or all its columns, the same)")
+    (px, py), (sx, sy) = pitch, oversampling
+    pitch_um = 1e3 * (px if axis == "X" else py)
+    gap = pitch_um * (1 - math.sqrt(fill)) if options.electrode_gap_um is None else float(options.electrode_gap_um)
+    # the row's pixels in increasing coordinate along the axis (os-optics: column 0 at -X, row 0 at +Y)
+    line = pattern[0, :] if axis == "X" else pattern[::-1, 0]
+    shift_um = 0.0
+    if options.boundary == "periodic":  # solve one period of a row that repeats itself
+        period = next(k for k in range(1, line.size + 1)
+                      if line.size % k == 0 and np.array_equal(line, np.roll(line, k)))
+        shift_um = 0.5 * (line.size - period) * pitch_um  # the full row's coordinate to the period's
+        line = line[:period]
+    voltages = np.asarray(drive.voltages_v, dtype=float)[line]
+    row = solve_director_row(cell, voltages, pitch_um=pitch_um, electrode_gap_um=gap,
+                             nodes_per_pixel=options.nodes_per_pixel, n_z=options.n_z, tol=options.tol,
+                             axis_azimuth_deg=0.0 if axis == "X" else 90.0, k22_pn=options.k22_pn,
+                             pad_pixels=options.pad_pixels(cell, pitch_um))
+
+    if incident is None:
+        a = math.radians(cell.alignment_azimuth_deg)
+        incident = Incident((math.cos(a), math.sin(a)))
+    levels_table, _, _ = _lookup_table(cell, drive, wavelength_nm, levels=None, incident=incident, method=method,
+                                       n_z=n_z, tol=tol)
+    rows, columns = pattern.shape
+    x_mm, y_mm = sample_centres_mm((columns, rows), (px, py), fill, (sx, sy))
+    along = x_mm if axis == "X" else y_mm  # one distinct response per sample along the axis
+    own = (pattern[0, np.arange(along.size) // sx] if axis == "X" else pattern[np.arange(along.size) // sy, 0])
+    profiles = [row.profile_at(1e3 * s + shift_um) for s in along]
+    results = [_reflect(cell, wavelength_nm, director=p, incident=incident, method=method)[0] for p in profiles]
+    raw = np.array([r.phase_rad for r in results])
+    # each row's modulated phase within pi of its own pixel's level (the 2D rows have no voltage to carry a branch in)
+    phase = raw + 2 * math.pi * np.round((levels_table.phase_rad[own] - raw) / (2 * math.pi))
+    ortho = np.array([r.orthogonal_phase_rad for r in results])
+    bottom = np.array([p.voltage_v for p in profiles])
+    branch = {**levels_table.sampling["phase_branch"], "director_2d": "within pi of the own pixel's level"}
+    table = _extend(levels_table, bottom, results, tuple(profiles), phase, ortho, branch)
+    table.sampling["director_2d"] = {
+        "axis": axis, "boundary": options.boundary, "pad_pixels": row.pixels.start, "electrode_gap_um": gap,
+        "nodes_per_pixel": row.nodes_per_pixel, "n_z": row.n_z, "tolerance": row.tolerance, "residual": row.residual,
+        "iterations": row.iterations, "min_eigenvalue": row.min_eigenvalue, "seconds": row.seconds,
+    }
+    k = drive.levels + np.arange(along.size)
+    index = np.broadcast_to(k[None, :], (rows * sy, columns * sx)) if axis == "X" else \
+        np.broadcast_to(k[:, None], (rows * sy, columns * sx))
+    voltages_v = bottom[None, :] if axis == "X" else bottom[:, None]
+    return SubpixelField(
+        table=table, drive_levels=drive.levels, index=np.array(index), voltages_v=np.array(
+            np.broadcast_to(voltages_v, (rows * sy, columns * sx))), levels=pattern, oversampling=(sx, sy),
+        pitch_mm=(px, py), fill_factor=fill, fringing_um=0.0, x_mm=x_mm, y_mm=y_mm,
+        scope=("2D x-z director with the self-consistent field across a row of pixels (lateral elasticity and "
+               "fringing solved), local-column optics per sample"),
+        director_2d=row,
+    )
+
+
 def _extend(table: LookupTable, voltages: np.ndarray, results, directors, phase: np.ndarray,
             ortho: np.ndarray, branch: dict) -> LookupTable:
     """``table`` with the responses at ``voltages`` appended as rows ``len(table.levels) ..``, their two phases
@@ -326,6 +434,7 @@ def _extend(table: LookupTable, voltages: np.ndarray, results, directors, phase:
 __all__ = [
     "MAX_OVERSAMPLING",
     "SubpixelField",
+    "pattern_axis",
     "local_voltages",
     "sample_centres_mm",
     "sample_offsets_mm",
