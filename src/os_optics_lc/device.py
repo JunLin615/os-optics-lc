@@ -141,7 +141,16 @@ class LookupTable:
     The regime between levels rests on sampling: the table sees the zero's argument and the anchor only at the voltages
     it solves. A ``"round_trip"`` or ``"centre"`` table can still be a whole turn off if the zero's argument or the
     anchor turns back and forth across a multiple of ``2 pi`` between samples, on a scale finer than the refinement
-    resolves (or the anchor moves by most of a turn between two samples unseen). Its phases never differ from
+    resolves (or the anchor moves by most of a turn between two samples unseen). In particular the midpoint and
+    monotonicity check of a step starts only where the zero's argument at the step's two ends comes within the reach
+    (``BRANCH_REACH_RAD``, or the step's own change of that argument if more) of a multiple of ``2 pi``: an excursion
+    inside one step that goes beyond both ends' values by more than that reach and back is never checked, so a
+    crossing of the positive real axis made and undone inside it is not seen (it changes the phase only where the zero
+    lies on different sides of ``|w| = 1`` at its two crossings). The seventh review of #54 found such excursions only
+    at grazing incidence from glass (the largest 0.23 rad beyond the reach, bare ECB at 73 deg) and no table they put
+    off. Cost: the sampling solves at least ``BRANCH_MIN_STEPS - 1`` voltages between the levels, and more where it
+    refines, so a table of 2 to 4 levels costs up to about 10 times as much as its levels alone (about 0.1 to 0.2 s
+    behind the strong absorber of the tests), while one of many levels adds few. Its phases never differ from
     :func:`~os_optics_lc.reflect`'s except by whole turns. The labels are a strong but not absolute indication. Near
     critical coupling (the zero close to ``|w| = 1``, a mirror reflectance close to the front's), check a coarse table
     against a finer one of the same cell. Nothing is assumed of the zero's modulus between the voltages the table

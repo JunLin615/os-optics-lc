@@ -7,7 +7,10 @@ import numpy as np
 import pytest
 from scipy.optimize import minimize_scalar
 
-from os_optics_lc import Cauchy, DriveMap, fit_stroke, lookup_table
+from os_optics_lc import (Cauchy, Cell, DriveMap, Layer, PhaseBranchWarning, fit_stroke, lookup_table, reflect,
+                          solve_director)
+
+from conftest import positive_material
 
 WAVELENGTHS = (450.0, 532.0, 808.0)
 
@@ -244,3 +247,56 @@ def test_at_a_bound_the_jacobians_flipped_step_is_scipys(x, lower, upper):
     solver = _Solver(residuals, 3, np.ones(2), lower, upper, lambda v: None, np.zeros((3, 2)), None)
     theirs = approx_derivative(residuals, x, method="2-point", bounds=(lower, upper))
     assert np.array_equal(solver.jacobian(x), theirs)
+
+
+# #66: with method="berreman" each end level's own reflect() phase can be whole turns off behind a strong absorber
+# (the modulated element follows its front reflection, "centre"): a stroke of 0.33 rad read as about 18.5. The fit now
+# takes each stroke on the branch of a two-level lookup_table, which is continuous in voltage.
+def _absorbed():
+    return Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0,
+                cover_layers=(Layer(1.52, 0.5, "glass"), Layer(1.9, 0.3, "absorber", extinction=0.3)),
+                incident_index=1.0)
+
+
+def test_a_berreman_stroke_behind_a_strong_absorber_is_on_the_tables_branch():
+    cell, drive = _absorbed(), DriveMap.linear(2, 0.0, 5.0)
+    tables = {w: lookup_table(cell, drive, w, method="berreman") for w in (532.0, 633.0, 780.0)}
+    assert [t.sampling["phase_branch"]["modulated"] for t in tables.values()] == ["centre", "round_trip", "centre"]
+    per_level = {w: reflect(cell, w, director=t.directors[1], method="berreman").phase_rad
+                 - reflect(cell, w, director=t.directors[0], method="berreman").phase_rad for w, t in tables.items()}
+    assert abs(per_level[532.0] - tables[532.0].stroke_rad) > 6  # reflect()'s per-level branches: whole turns off
+    data = [(w, abs(t.stroke_rad)) for w, t in tables.items()]
+    start = dataclasses.replace(cell, material=dataclasses.replace(cell.material, n_e=Cauchy(1.675, 0.015)))
+    fit = fit_stroke(start, drive, data, fit=("ne_a",), method="berreman")
+    assert fit.parameters["ne_a"] == pytest.approx(1.68, abs=1e-6) and fit.rms_rad < 1e-6
+    assert "not resolved" not in fit.statement
+    # the starting cell's own strokes are its tables' (the same end directors, so whole turns of reflect()'s phases)
+    same = fit_stroke(cell, drive, data, fit=("ne_a",), method="berreman")
+    np.testing.assert_allclose(same.model_rad, [d for _, d in data], rtol=0, atol=1e-9)
+
+
+def test_a_berreman_stroke_whose_branch_needs_no_turn_is_unchanged(ecb_cell):
+    # No absorber: the table's branch is each level's own, so the modelled strokes are |reflect(hi) - reflect(lo)| bit
+    # for bit, as before.
+    drive = DriveMap.linear(2, 0.0, 5.0)
+    data = [(w, 10.0) for w in (532.0, 633.0)]
+    fit = fit_stroke(ecb_cell, drive, data, fit=("ne_a",), method="berreman", n_z=64)
+    fitted = fit.cell
+    lo = solve_director(ecb_cell, 0.0, n_z=64).with_gap(fitted.gap_um)
+    hi = solve_director(ecb_cell, 5.0, n_z=64).with_gap(fitted.gap_um)
+    expected = [abs(reflect(fitted, w, director=hi, method="berreman").phase_rad
+                    - reflect(fitted, w, director=lo, method="berreman").phase_rad) for w, _ in data]
+    assert list(fit.model_rad) == expected
+
+
+def test_a_berreman_stroke_with_no_regime_keeps_reflects_branches_and_says_so():
+    # The 25 nm silver front near critical coupling (test_layers.REGIME_DIPS): a table of its end levels has no regime
+    # between them, so the ends keep reflect()'s per-level branches (as before), and the statement says so.
+    from test_layers import REGIME_DIPS
+
+    cell, drive = REGIME_DIPS["silver-25"][0], DriveMap.linear(2, 0.0, 5.0)
+    with pytest.warns(PhaseBranchWarning):
+        stroke = abs(lookup_table(cell, drive, 633.0, method="berreman").stroke_rad)
+    fit = fit_stroke(cell, drive, [(633.0, stroke)], fit=("ne_a",), method="berreman")
+    assert fit.model_rad[0] == pytest.approx(stroke, abs=1e-9)
+    assert "phase branch was not resolved at 633 nm" in fit.statement

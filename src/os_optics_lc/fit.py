@@ -49,8 +49,9 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from .cell import Cauchy, Cell, DriveMap, _one_warning_per_call
+from .device import _Branch
 from .director import DEFAULT_N_Z, DEFAULT_TOL, solve_director
-from .optics import Method, reflect
+from .optics import Incident, Method, reflect
 
 #: Fittable parameters and the scale a unit step of each means (for the scaled Jacobian and the solver).
 PARAMETER_SCALES = {"gap_um": 0.1, "ne_a": 0.01, "ne_b_um2": 0.001, "ne_c_um4": 0.0001}
@@ -274,6 +275,19 @@ class _Solver:
         return result, x_fit, evaluations
 
 
+def _branch_stroke(cell: Cell, wavelength_nm: float, first, last, n_z: int, tol: float) -> tuple[float, bool]:
+    """The Berreman stroke from the first to the last drive level (each ``(voltage, director)``) on the branch a
+    :func:`~os_optics_lc.lookup_table` of those two levels chooses (:class:`~os_optics_lc.LookupTable`, *Branch*): each
+    end's :func:`reflect` phase plus the whole turns that put it on one branch continuous in voltage, and whether that
+    branch was resolved (``False``: the per-level branches of :func:`reflect`, as before)."""
+
+    branch = _Branch(cell, float(wavelength_nm), Incident(), "berreman", n_z, tol)
+    points = [branch.point(float(v), d) for v, d in (first, last)]
+    turns, _ = branch.turns(points)
+    phases = [p.phase + 2 * math.pi * t for p, t in zip(points, turns)]
+    return phases[1] - phases[0], branch.modulated != "unresolved"
+
+
 @_one_warning_per_call
 def fit_stroke(
     cell: Cell,
@@ -289,7 +303,14 @@ def fit_stroke(
     """Least-squares fit of ``fit`` (names in ``PARAMETER_SCALES``) so that the strokes of ``cell`` driven by ``drive``
     match ``data`` = ``[(wavelength_nm, stroke_rad), ...]`` (strokes as positive magnitudes). The cell's values are the
     starting point; the director states at the first and last drive voltages are solved once (they depend on neither
-    the gap nor the optical indices). ``stroke_uncertainty_rad`` only sets the identifiability statement."""
+    the gap nor the optical indices). ``stroke_uncertainty_rad`` only sets the identifiability statement.
+
+    With ``method="berreman"`` each modelled stroke is taken on the phase branch that a two-level
+    :func:`~os_optics_lc.lookup_table` chooses (continuous in voltage where its check of the regime holds), not on each
+    end level's own :func:`~os_optics_lc.reflect` branch, which behind a strong absorber or a thin metal front can be
+    whole turns off. That solves the voltages the table's check samples for every evaluated cell and wavelength (about
+    10 times the two end levels' cost); where no regime holds, the ends keep :func:`~os_optics_lc.reflect`'s branches
+    and the statement says so. The Jones strokes are unchanged."""
 
     if not (math.isfinite(stroke_uncertainty_rad) and stroke_uncertainty_rad > 0):
         raise ValueError("stroke_uncertainty_rad is positive")
@@ -314,11 +335,20 @@ def fit_stroke(
     x0 = np.array([initial[n] for n in names])
     scales = np.array([PARAMETER_SCALES[n] for n in names])
 
+    unresolved: set[float] = set()  # data wavelengths where a Berreman stroke kept reflect()'s per-level branches
+
     def model(x: np.ndarray) -> np.ndarray:
         trial = _with_parameters(cell, dict(zip(names, x)))
         lo, hi = low.with_gap(trial.gap_um), high.with_gap(trial.gap_um)
         out = []
         for w in wavelengths:
+            if method == "berreman":
+                stroke, resolved = _branch_stroke(trial, w, (drive.voltages_v[0], lo), (drive.voltages_v[-1], hi),
+                                                  n_z, tol)
+                if not resolved:
+                    unresolved.add(float(w))
+                out.append(abs(stroke))
+                continue
             a = reflect(trial, w, director=lo, method=method).phase_rad
             b = reflect(trial, w, director=hi, method=method).phase_rad
             out.append(abs(b - a))
@@ -389,6 +419,13 @@ def fit_stroke(
             f"{where}: the model (a nematic of positive optical anisotropy) admits no less birefringence there, so the "
             "uncertainties of the combinations that change it are cut off by the limit, one-sided where the fit ends "
             "on it (they reach only towards more birefringence), not symmetric one-sigma intervals."
+        )
+    if unresolved:
+        lines.append(
+            "With method='berreman' the stroke's phase branch was not resolved at "
+            f"{', '.join(f'{w:g}' for w in sorted(unresolved))} nm for some evaluated cell (lookup_table, *Branch*: no "
+            "regime between the end levels, e.g. near critical coupling), so there each end level kept reflect()'s "
+            "per-level branch and the stroke can be whole turns off."
         )
     if "gap_um" in names and len(names) > 1:
         lines.append(
