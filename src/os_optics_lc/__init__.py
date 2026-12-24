@@ -9,7 +9,9 @@
 * :func:`subpixel_field`: a pattern's reflection sampled finer than one pixel, with a declared inter-pixel transition
   (a Gaussian smoothing of the RMS voltage) and the local 1D response at each sample, or (opt-in, :class:`Director2D`)
   the transition solved by :func:`solve_director_row`: the 2D x-z director and self-consistent field of a row of
-  pixels (lateral elasticity and fringing), with local-column optics (:func:`row_response`).
+  pixels (lateral elasticity and fringing), with local-column optics (:func:`row_response`); from it (opt-in,
+  :mod:`~os_optics_lc.crosstalk`) a step's cross-talk kernel and smoothing length (:func:`step_crosstalk`) and a
+  periodic row's diffraction efficiency against a target (:func:`pattern_efficiency`).
 * :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table;
   :func:`engine_reflection_matrix`: a table's whole per-level reflection matrix in the engine's ``(a_t, b_t)`` frame.
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
@@ -35,6 +37,8 @@ from .device import LookupTable, PatternField, PhaseBranchWarning, lookup_table,
 from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .director2d import Director2D, RowDirector, RowResponse, row_response, solve_director_row
+from .crosstalk import (EdgeTransition, PatternEfficiency, StepCrosstalk, pattern_efficiency, step_crosstalk,
+                        voltage_step_crosstalk)
 from .fit import StrokeFit, fit_stroke
 from .subpixel import SubpixelField, subpixel_field
 from .optics import Incident, ReflectionResult, reflect
@@ -51,12 +55,14 @@ __all__ = [
     "DirectorProfile",
     "DirectorTrajectory",
     "DriveMap",
+    "EdgeTransition",
     "Incident",
     "Layer",
     "LookupTable",
     "Material",
     "Mirror",
     "MirrorDispersionWarning",
+    "PatternEfficiency",
     "PatternField",
     "PhaseBranchWarning",
     "PhaseCurve",
@@ -64,6 +70,7 @@ __all__ = [
     "ReflectionResult",
     "RowDirector",
     "RowResponse",
+    "StepCrosstalk",
     "StrokeFit",
     "SubpixelField",
     "TableUncertainty",
@@ -83,6 +90,7 @@ __all__ = [
     "fit_stroke",
     "freedericksz_threshold_v",
     "lookup_table",
+    "pattern_efficiency",
     "pattern_field",
     "phase_only_fidelity",
     "reflect",
@@ -90,9 +98,11 @@ __all__ = [
     "row_response",
     "solve_director",
     "solve_director_row",
+    "step_crosstalk",
     "subpixel_field",
     "table_uncertainty",
     "temperature_sensitivity",
     "temporal_response",
     "temporal_table",
+    "voltage_step_crosstalk",
 ]

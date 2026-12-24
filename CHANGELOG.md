@@ -4,6 +4,21 @@
 
 ### Added
 
+- **Derived answers of the 2D row for patterns: a step's cross-talk kernel and smoothing length, a pattern's
+  efficiency against a target (#10).** `step_crosstalk(cell, drive, wavelength_nm, level_pairs, pitch_um=...)` (and
+  `voltage_step_crosstalk` for two voltages) solves a periodic row of two runs of pixels and reads, for the rising and
+  the falling step, the 10-90 % width, its centre against the electrodes' boundary, the cross-talk kernel `d share /
+  ds` and its RMS width, and an equivalent phase smoothing length (an error-function fit), with the share of the step a
+  lone pixel reaches and how close the run centres come to the local 1D phases (`StepCrosstalk`, `EdgeTransition`).
+  `pattern_efficiency(cell, drive, wavelength_nm, pitch_um=..., levels=... or target_phase_rad=...)` solves one period
+  of a periodic row and gives its diffraction efficiency into the target order, the main parasitic orders and the
+  overlap with the target field, beside the local 1D (ideal step) answer on the same columns (`PatternEfficiency`).
+  Both are opt-in and built on `solve_director_row` / `row_response` unchanged; nothing else changes (default paths,
+  tables, the engine export). Tests: an error-function step is read back; at large pitch against the gap a step's
+  width settles to a pitch-independent length, its plateaus and a lone pixel reach the local 1D phases, and a blaze's
+  first-order deficit falls about as `1 / pitch`; the orders of a lossless cell on an ideal mirror sum to 1 within
+  `1e-12`; the efficiencies equal a direct FFT of the solved sub-pixel field and of its engine export. Limits (normal
+  incidence, the modulated axis, rows only): `docs/MODEL_BOUNDARIES.md`.
 - **2D director of a row of pixels: lateral elasticity and the inter-pixel fringing field (#10).**
   `solve_director_row(cell, voltages_v, pitch_um=..., electrode_gap_um=...)` solves the x-z director and the
   self-consistent potential of a periodic row of pixels together (`os_optics_lc.director2d`): the Frank-Oseen
