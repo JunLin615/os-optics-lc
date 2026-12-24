@@ -93,7 +93,9 @@ phases, the largest and the median one-sigma uncertainty of the written ``phase_
 ``reference="ORTHOGONAL"``, the retardance relative to level 0 for ``"LEVEL_0"``), the largest one-sigma uncertainty of
 the written amplitude (after any clip), a covariance scaled by the misfit, the extrapolated change along weakly bounded
 parameter combinations, how many leave the table unbounded (and, for an exact degeneracy of the curves that the table's
-temperature breaks, its change per scale step), how many exact degeneracies the table does not depend on and whether a scale rests only on declared thermal slopes
+wavelength or temperature breaks, its change per scale step; a combination it could not be followed along, without a
+figure), how many exact degeneracies the table does not depend on and whether a scale rests only on declared thermal
+slopes
 (:func:`os_optics_lc.table_uncertainty`); where that would take the ``source`` past the contract's 500 characters, the
 same figures in fewer words. The per-level sigmas and the covariances between levels are returned beside the payload.
 The engine applies the table as exact.

@@ -365,9 +365,14 @@ print(u.retardance_sigma_rad.max(), u.statement)
   proportion to their values: a `Thermal` with `deps_par_dt` / `deps_perp_dt` shifts them by fixed amounts, so curves
   at several temperatures can then fix the common scale of the elastic constants and permittivities, but only through
   those declared slopes (not propagated). The fit names such combinations (`thermal_slope_combinations`) and states
-  that the absolute scale rests on the slopes. A parameter that takes part in an unconstrained combination has
-  `sigma` `inf`. `n_o` is not fitted: it is nearly degenerate with `ne_a`. A fit that ends on or within one sigma of a
-  limit (a pretilt of 0, the drive's 0 V for a fitted offset) is stated as such.
+  that the absolute scale rests on the slopes. The phases depend on the `n_e` Cauchy coefficients only through `n_e`
+  at the curves' wavelengths, so more fitted Cauchy terms than measured wavelengths (`ne_a` and `ne_b_um2` from one
+  wavelength) leave an exact degeneracy of the dispersion, which a table at another wavelength does not share. Exact
+  degeneracies have rounding singular values, so several of them mix in the SVD: the fit classifies the unconstrained
+  span as a whole (principal angles with the model's analytic exact null space, the director's and the dispersion's),
+  names the exact degeneracies in their own basis and the weak rest rediagonalized. A parameter that takes part in an
+  unconstrained combination has `sigma` `inf`. `n_o` is not fitted: it is nearly degenerate with `ne_a`. A fit that
+  ends on or within one sigma of a limit (a pretilt of 0, the drive's 0 V for a fitted offset) is stated as such.
 - **Statistics.** Least squares of the residuals over their declared sigma, with `fit_stroke`'s limit handling (a step
   to `n_e <= n_o` or to a cell the library refuses is rejected; a fit that ends on `n_e = n_o` is continued on the
   limit). `covariance` is the inverse of `J^T J` over the constrained combinations at the declared sigma, not scaled
@@ -384,12 +389,15 @@ print(u.retardance_sigma_rad.max(), u.statement)
   (`level0_sigma_rad`, the `reference="LEVEL_0"` column; off normal incidence it differs from the modulated-axis phase
   relative to level 0) and the amplitude. Along each unconstrained combination it measures how far the table moves
   per scale step: a table that does not move shares the degeneracy, one that moves is `bounded=False`, and the
-  statement says by how much (and, for a finite sigma, about how much at that sigma, extrapolated). An exact
-  degeneracy of the director at the curves' temperatures carries no information (its finite sigma is rounding, `inf`
-  in the table's `unconstrained`, `exact_degeneracies` marks it) and its valley is curved (`eps / s^2` against `s`),
-  so it is probed along the exact valley, not the straight combination: a table at those temperatures does not depend
-  on it (`bounded`, stated as a shared exact degeneracy); a table at another temperature under permittivity slopes
-  can, and then the statement gives the real change along the valley per scale step, never an extrapolation. A
+  statement says by how much (and, for a weak combination with a finite sigma, about how much at that sigma,
+  extrapolated). An exact degeneracy of the model at the curves' conditions (the director's at their temperatures,
+  the dispersion's at their wavelengths) carries no information (its finite sigma is rounding, `inf` in the table's
+  `unconstrained`, `exact_degeneracies` marks it) and its valley can be curved (`eps / s^2` against `s`), so it is
+  probed along the exact valley, not the straight combination: a table at those conditions does not depend on it
+  (`bounded`, stated as a shared exact degeneracy); a table at another wavelength (the dispersion's), or at another
+  temperature under permittivity slopes (the director's), can, and then the statement gives the real change along the
+  valley per scale step, never an extrapolation. A combination the table could not be followed along is stated as
+  such and unbounded, with no figure. A
   Monte Carlo of repeated noisy fits in `tests/test_calibrate.py` checks the one-sigma coverage of the parameters and
   the propagated table sigma.
 - **To the engine.** `TabulatedPhaseResponseV1` has no uncertainty field, so

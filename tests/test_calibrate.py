@@ -228,6 +228,9 @@ def test_an_exact_degeneracy_the_tables_temperature_breaks_is_stated_along_its_e
     assert math.isinf(sigma) and change > 1e-3
     assert "which the table's temperature (40 C, where the permittivity slopes" in broken.statement
     assert "breaks: along its exact valley the table moves by up to" in broken.statement
+    # a thermal model equal to the fit's (not the same object) is the fit's
+    same = table_uncertainty(fit, 633.0, levels=LEVELS, temperature_c=40.0, thermal=dataclasses.replace(sloped))
+    assert same.statement == broken.statement and "other than the fit's" not in same.statement
     assert "extrapolation" not in broken.statement
     note = broken.source_note()
     assert "rad more" not in note and "weak" not in note
@@ -266,6 +269,117 @@ def test_the_gap_with_the_birefringence_leaves_a_table_elsewhere_unbounded(ecb_c
     assert math.isfinite(sigma) and "weakly bounded along 1 parameter combination(s)" in note
     assert f"about {sigma * change:.2g} rad more at their 1-sigma" in note and "not bounded" not in note
     assert f"1 weak comb. ~{sigma * change:.2g} rad at 1-sigma" in uncertainty.source_note(compact=True)
+
+
+def _orthogonal_532(ecb_cell, drive64, seed):
+    table = lookup_table(ecb_cell, drive64, 532.0, levels=LEVELS)
+    q = table.retardance_rad[table.index_of(np.asarray(LEVELS))] + np.random.default_rng(seed).normal(0, 0.01,
+                                                                                                    len(LEVELS))
+    return [PhaseCurve(532.0, LEVELS, tuple(q), 0.01, reference="ORTHOGONAL")]
+
+
+#: The unit direction in (ne_a, ne_b_um2) scale steps (0.01, 0.001) that holds n_e at 532 nm.
+_CAUCHY_AT_532 = np.array([-0.001 / 0.532**2 / 0.01, 1.0]) / math.hypot(0.001 / 0.532**2 / 0.01, 1.0)
+
+
+def _cauchy_valley_change(fit, wavelength_nm, direction):
+    """Half the change of the retardance between one scale step either way along ``direction`` (scale steps of
+    ``ne_a``, ``ne_b_um2``): the dispersion's exact valley, which is straight (n_e at a wavelength is linear in the
+    Cauchy coefficients)."""
+
+    m = fit.cell.material
+
+    def table(sign):
+        da, db = sign * direction[0] * 0.01, sign * direction[1] * 0.001
+        n_e = Cauchy(m.n_e.a + da, m.n_e.b_um2 + db, m.n_e.c_um4)
+        cell = dataclasses.replace(fit.cell, material=dataclasses.replace(m, n_e=n_e))
+        return lookup_table(cell, fit.drive, wavelength_nm, levels=LEVELS).retardance_rad
+
+    return float(np.max(np.abs(table(1.0) - table(-1.0)))) / 2
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_rounding_level_free_directions_that_mix_are_classified_on_their_span(ecb_cell, drive64, seed):
+    # Regression (#15 review): (ne_a, ne_b, eps_par, eps_perp, drive_scale) from one 532 nm ORTHOGONAL curve leaves two
+    # exact degeneracies free, the director's (eps / s^2 against s) and the dispersion's (Cauchy a against b, exact at
+    # one wavelength). Their singular values are both rounding, so their singular vectors mix (the director's lay at
+    # 0.9983 of its null space for seed 1); a test of each vector alone probed it along a straight line and turned
+    # 8.5e-6 rad per step and a rounding sigma of 1.25e5 steps into "about 1.07 rad", bounded=False. Both exact maps
+    # leave the 532 nm table unchanged.
+    from os_optics_lc.engine import to_calibrated_phase_response
+
+    names = ("ne_a", "ne_b_um2", "eps_par", "eps_perp", "drive_scale")
+    fit = fit_cell(ecb_cell, drive64, _orthogonal_532(ecb_cell, drive64, seed), fit=names)
+    assert len(fit.constrained) == 3 and len(fit.unconstrained) == 2
+    assert all(math.isinf(fit.sigma[n]) for n in names)
+    assert fit.statement.count("an exact degeneracy of the director") == 1
+    assert "an exact degeneracy of the n_e dispersion at the measured wavelength(s)" in fit.statement
+    assert "weakly constrained" not in fit.statement
+    assert _exact_map_leaves_the_table(fit.cell, fit.drive, 532.0, eps=1 / 1.3**2, scale=1.3) < 1e-12
+    assert _cauchy_valley_change(fit, 532.0, _CAUCHY_AT_532) < 1e-12
+    uncertainty = table_uncertainty(fit, 532.0, levels=LEVELS)
+    assert uncertainty.bounded and uncertainty.exact_degeneracies == (True, True)
+    assert all(math.isinf(s) and c < 1e-10 and a < 1e-10 for _, s, c, a in uncertainty.unconstrained)
+    assert "exact degeneracy of the director" in uncertainty.statement
+    assert "exact degeneracy of the n_e dispersion at the curves' wavelength(s) (532 nm" in uncertainty.statement
+    assert "extrapolation" not in uncertainty.statement and "Not bounded" not in uncertainty.statement
+    note, compact = uncertainty.source_note(), uncertainty.source_note(compact=True)
+    assert "rad more" not in note and "weak" not in note and "not bounded" not in note
+    assert "2 exact degeneracy(ies) of the model, unconstrained by the data, that the table does not depend on" in note
+    assert "weak" not in compact and "unbounded" not in compact and "2 exact degen." in compact
+    payload, _ = to_calibrated_phase_response(fit, 532.0, validate=False)
+    assert "rad more" not in payload["source"] and "weak" not in payload["source"]
+    # at another wavelength the dispersion's degeneracy moves the table (stated with its real change along the valley,
+    # never extrapolated with a rounding sigma); the director's is still shared
+    away = table_uncertainty(fit, 800.0, levels=LEVELS)
+    assert not away.bounded and away.exact_degeneracies == (True, True)
+    (director, d_sigma, d_change, _), (dispersion, c_sigma, c_change, _) = away.unconstrained
+    assert "eps_par" in director and "ne_a" in dispersion and "eps_par" not in dispersion
+    assert math.isinf(d_sigma) and d_change < 1e-10 and math.isinf(c_sigma) and c_change > 1e-3
+    assert "which the table's wavelength (800 nm) breaks" in away.statement and "extrapolation" not in away.statement
+    compact = away.source_note(compact=True)
+    assert "weak" not in compact and "1 exact degen. table does not depend on" in compact
+    assert f"1 exact degen. broken here, unbounded, ~{c_change:.2g} rad/step" in compact
+
+
+def test_the_dispersion_at_one_wavelength_is_exact_and_a_table_at_another_is_unbounded(ecb_cell, drive64):
+    fit = fit_cell(ecb_cell, drive64, _orthogonal_532(ecb_cell, drive64, 1), fit=("ne_a", "ne_b_um2"))
+    assert len(fit.constrained) == 1
+    assert "an exact degeneracy of the n_e dispersion at the measured wavelength(s)" in fit.statement
+    assert "only through n_e at the 1 measured wavelength(s)" in fit.statement
+    shared = table_uncertainty(fit, 532.0, levels=LEVELS)
+    assert shared.bounded and shared.exact_degeneracies == (True,) and shared.unconstrained[0][2] < 1e-11
+    broken = table_uncertainty(fit, 800.0, levels=LEVELS)
+    assert not broken.bounded and broken.exact_degeneracies == (True,)
+    (combination, sigma, change, _), = broken.unconstrained
+    assert math.isinf(sigma) and change > 1e-3
+    # the change is that of the exact map: n_e at 532 nm held, one scale step either way
+    assert change == pytest.approx(_cauchy_valley_change(fit, 800.0, _CAUCHY_AT_532), rel=1e-6)
+    assert "which the table's wavelength (800 nm) breaks" in broken.statement
+    assert "fix a Cauchy coefficient of it, or measure at the table's wavelength" in broken.statement
+    assert "extrapolation" not in broken.statement and "one sigma would move" not in broken.statement
+    note, compact = broken.source_note(), broken.source_note(compact=True)
+    assert "rad more" not in note and "weak" not in note and "weak" not in compact
+    assert "not bounded by the data along 1 exact degeneracy(ies) of the curves" in note
+    assert f"up to {change:.2g} rad per scale step" in note
+    assert f"1 exact degen. broken here, unbounded, ~{change:.2g} rad/step" in compact
+
+
+def test_a_probe_that_cannot_be_followed_says_so(ecb_cell, drive64, monkeypatch):
+    from os_optics_lc import calibrate
+
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.01, np.random.default_rng(3), wavelengths=(532.0,))
+    fit = fit_cell(ecb_cell, drive64, curves, fit=("eps_par", "eps_perp", "drive_scale"))
+    monkeypatch.setattr(calibrate, "_valley_point", lambda *args, **kwargs: None)  # no Newton step converges
+    uncertainty = table_uncertainty(fit, 532.0, levels=LEVELS)
+    assert not uncertainty.bounded and uncertainty.exact_degeneracies == (True,)
+    assert math.isnan(uncertainty.unconstrained[0][2])
+    assert "the table could not be followed" in uncertainty.statement
+    note, compact = uncertainty.source_note(), uncertainty.source_note(compact=True)
+    for text in (uncertainty.statement, note, compact):
+        assert "inf rad" not in text and "nan" not in text
+    assert "1 unconstrained parameter combination(s) the table could not be followed along" in note
+    assert "1 comb. not followable, unbounded" in compact
 
 
 @pytest.mark.parametrize("reference", ["RELATIVE", "ORTHOGONAL"])

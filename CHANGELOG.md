@@ -22,8 +22,10 @@
   table's per-level retardance, retardance relative to level 0 (the engine's `LEVEL_0` column) and amplitude (sigma
   points on the covariance's principal axes: the linear propagation at the one-sigma scale, with the covariances between
   levels and a second-order check), says which unconstrained combinations the table moves along (`bounded`; an exact
-  degeneracy of the director at the curves' temperatures is probed along its exact, curved valley: shared by a table
-  at those temperatures, or stated with its real change where a table's temperature breaks it), and refuses
+  degeneracy of the model at the curves' conditions, the director's at their temperatures or the `n_e` dispersion's at
+  their wavelengths, found on the whole unconstrained span by its principal angles with the analytic null space, is
+  probed along its exact valley: shared by a table at those conditions, or stated with its real change where a table's
+  wavelength or temperature breaks it), and refuses
   a fit inconsistent with its declared sigma unless asked to scale the covariance.
   `os_optics_lc.engine.to_calibrated_phase_response` writes the calibrated table for the engine and states its
   uncertainty in the `source` (the contract has no uncertainty field), propagated through the columns as written
