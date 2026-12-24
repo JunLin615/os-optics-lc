@@ -97,7 +97,9 @@ wavelength or temperature breaks, its change per scale step; a combination it co
 figure), how many exact degeneracies the table does not depend on and whether a scale rests only on declared thermal
 slopes
 (:func:`os_optics_lc.table_uncertainty`); where that would take the ``source`` past the contract's 500 characters, the
-same figures in fewer words. The per-level sigmas and the covariances between levels are returned beside the payload.
+same figures in fewer words, and where even that would (Berreman at oblique incidence, a temperature, a clip and every
+flag), the largest sigmas and how many combinations leave the table unbounded. The per-level sigmas and the
+covariances between levels are returned beside the payload.
 The engine applies the table as exact.
 
 Frame-mean field (issue #13). The engine's tables are static. :func:`to_frame_mean_phase_response` writes, for a
@@ -453,7 +455,8 @@ def to_calibrated_phase_response(
                               azimuth_deg=azimuth_deg, amplitude_overshoot=amplitude_overshoot, thermal=thermal,
                               temperature_c=temperature_c, coupling=coupling,
                               note=(uncertainty.source_note(reference),
-                                    uncertainty.source_note(reference, compact=True)))
+                                    uncertainty.source_note(reference, compact=True),
+                                    uncertainty.source_note(reference, minimal=True)))
     return payload, uncertainty
 
 

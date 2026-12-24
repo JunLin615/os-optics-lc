@@ -108,6 +108,11 @@
   `1 / V` approach to `lambda / (2 delta_n)`, the analytic response-time edge, independent finite differences and the
   leakage `sin^2(2 delta) sin^2(Gamma / 2)` of a turned retarder (`tests/test_design.py`). Costs: about 50 ms per
   wavelength and evaluation (Jones, defaults). Every existing function, default and table is unchanged.
+- **`Targets(limits_over="drive")` (#77).** The leakage, coupling, field error and ripple limits (and those metrics)
+  can be taken over the operating range `[v_min, drive_v]` of a cell that reaches every stroke, from its own table
+  there (the budget's voltages below `drive_v` and `drive_v` itself), so feasibility and the `"conversion"` and
+  `"field_error"` ranks follow it. The default (`"budget"`) and its results are unchanged; `CellPerformance.sampling`
+  records `limits_over`.
 - **`Mirror.wavelength_nm` and `MirrorDispersionWarning` (#69).** A mirror may state the wavelength its indices hold at;
   a reflection, a table or `Mirror.reflection_coefficient` at another wavelength then warns, since the indices are not
   dispersive. `None` (default) checks nothing, and the reflection is unchanged either way.
@@ -137,6 +142,19 @@
   round-trip precision, so values that differ beyond ten significant digits no longer print alike. An equal copy of
   `table` that records no cell now reports `table`'s own labels in
   `inputs["engine_table"]` (its `method` could read otherwise).
+- **Calibration and design follow-ups (#77).** `fit_cell` projects the model's analytic exact null space out of the
+  finite-difference Jacobian before it splits constrained from unconstrained combinations: an exact degeneracy now has
+  singular value 0 (sigma `inf`) instead of a finite-difference one, which at a small declared sigma could exceed one
+  and count it as constrained (eps_par, eps_perp and the drive scale at sigma `1e-7` rad: 3 constrained, now 2), and a
+  constrained direction no longer carries a component along it. Constrained sigmas otherwise change only at the
+  finite-difference level. The texts no longer call those singular values rounding. `to_calibrated_phase_response`
+  falls back to a minimal note (`source_note(minimal=True)`, at most about 130 characters) where even the compact one
+  would take the `source` past 500 characters, instead of failing validation. A calibrated cell refused at another
+  wavelength, with more `n_e` Cauchy terms than measured wavelengths, says why. `tolerance_analysis` counts a sample
+  whose evaluation raises `ValueError` as invalid instead of aborting, and evaluates each sensitivity step once (it
+  evaluated it once per metric: `2 + 2 P + samples` evaluations, as documented; the results are unchanged). The docs
+  say that a yield over the stroke targets and `max_phase_error_rad` mixes the calibrated and uncalibrated scenarios,
+  and that the whole-budget limits are conservative only at the grid's voltages.
 
 ### Changed
 

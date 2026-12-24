@@ -280,3 +280,59 @@ def test_declarations_are_validated():
     with pytest.raises(ValueError, match="no declared pretilt"):
         candidate_cells([positive_material()], [60.0])
     assert PARAMETERS == ("gap_um", "pretilt_deg", "alignment_azimuth_deg", "ne_a", "temperature_c")
+
+
+# ------------------------------------------------------------------------------------------------ follow-ups of #75
+
+
+def test_a_sample_whose_evaluation_the_model_refuses_is_invalid_and_fails(monkeypatch):
+    # #77: a ValueError from a Monte Carlo sample's evaluation counts that sample as invalid instead of aborting.
+    from os_optics_lc import design
+
+    real, calls = design._evaluate, []
+
+    def refuse_one(cell, targets, settings, **kw):
+        calls.append(1)
+        if len(calls) == 6:  # nominal, reference, two sensitivities, then the second sample
+            raise ValueError("refused for the test")
+        return real(cell, targets, settings, **kw)
+
+    monkeypatch.setattr(design, "_evaluate", refuse_one)
+    result = tolerance_analysis(_ecb(), Targets((WAVELENGTH,), v_max=5.0), Tolerances(gap_um=0.02), samples=4,
+                                seed=1, voltage_steps=5)
+    np.testing.assert_array_equal(result.invalid, [False, True, False, False])
+    assert not result.passed[1] and np.all(np.isnan(result.values[1])) and result.passed[[0, 2, 3]].all()
+    assert result.evidence["invalid"] == 1 and "refused for the test" in result.statement
+    assert len(calls) == 2 + 2 * 1 + 4  # 2 + 2 P + samples evaluations: each sensitivity side evaluated once
+
+
+def test_limits_over_the_operating_range():
+    # #77: with limits_over="drive" the leakage and the other limits are taken over [v_min, drive_v] (the cell's own
+    # table there), not the whole budget; a small stroke reached early leaks less over its operating range.
+    from os_optics_lc import Incident, phase_only_fidelity
+
+    cell = _ecb()
+    a = math.radians(5.0)
+    incident = Incident((math.cos(a), math.sin(a)))  # 5 deg off the modulated axis: leakage
+    budget = Targets((WAVELENGTH,), v_max=5.0, stroke_rad=1.0, max_conversion=0.02)
+    drive = dataclasses.replace(budget, limits_over="drive")
+    whole = evaluate_cell(cell, budget, incident=incident, voltage_steps=9)
+    operating = evaluate_cell(cell, drive, incident=incident, voltage_steps=9)
+    assert whole.sampling["limits_over"] == "budget" and operating.sampling["limits_over"] == "drive"
+    assert operating.drive_v == whole.drive_v < 5.0
+    np.testing.assert_array_equal(operating.stroke_rad, whole.stroke_rad)
+    voltages = np.linspace(0.0, 5.0, 9)
+    table = lookup_table(cell, DriveMap.table(np.append(voltages[voltages < whole.drive_v], whole.drive_v)),
+                         WAVELENGTH, incident=incident)
+    expected = float(np.max(phase_only_fidelity(cell, table).conversion))
+    assert operating.conversion[0] == pytest.approx(expected, abs=1e-12)
+    assert operating.conversion[0] < 0.02 < whole.conversion[0]
+    assert operating.feasible and not whole.feasible
+    assert operating.margins["max_conversion"] == pytest.approx((0.02 - expected) / 0.02, abs=1e-10)
+    # a cell that does not reach the stroke keeps the budget's values
+    short = dataclasses.replace(drive, stroke_rad=100.0)
+    np.testing.assert_array_equal(evaluate_cell(cell, short, incident=incident, voltage_steps=9).conversion,
+                                  evaluate_cell(cell, dataclasses.replace(short, limits_over="budget"),
+                                                incident=incident, voltage_steps=9).conversion)
+    with pytest.raises(ValueError, match="limits_over"):
+        Targets((WAVELENGTH,), v_max=5.0, limits_over="levels")

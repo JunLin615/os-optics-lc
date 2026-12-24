@@ -24,9 +24,12 @@ field (default: normal incidence, polarized along the cell's modulated axis). Pe
   the incident one), ``coupling`` (``max(|R_ab|, |R_ba|)`` over ``sqrt(R_m)``, the axis coupling the engine's
   phase-only model drops), ``field_error`` (that model's relative field error for the incident polarization) and
   ``amplitude_ripple``: the largest of :func:`~os_optics_lc.phase_only_fidelity`'s per-level values over the whole
-  budget (conservative: a cell driven only to ``drive_v`` does no worse). ``field_error`` is that of the cell's own
-  phase-only table; what the nominal cell's table gets wrong for a fabricated cell is its ``phase_error_rad`` and its
-  ``conversion`` (*Tolerance*).
+  budget (conservative at the grid's voltages: a cell driven only to ``drive_v`` does no worse there; between them,
+  at ``drive_v`` itself say, the grid can miss a larger value), or with ``Targets(limits_over="drive")`` over the
+  operating range ``[v_min, drive_v]`` (a table of the budget's voltages below ``drive_v`` and ``drive_v`` itself: one
+  more table per wavelength), which the limits, feasibility and ranks then follow. ``field_error`` is that of the
+  cell's own phase-only table; what the nominal cell's table gets wrong for a fabricated cell is its
+  ``phase_error_rad`` and its ``conversion`` (*Tolerance*).
 * ``relaxation_time_s``: :func:`~os_optics_lc.relaxation_time_s`, ``gamma_1 d^2 / (K pi^2)`` (needs
   ``Material.gamma1_pa_s``; ``None`` without it): the small-angle response time, a proxy for the switching speed.
 
@@ -74,7 +77,10 @@ temperature outside the thermal model's range, a birefringence that closes) is c
   each wavelength: the largest change of the uncalibrated table phase (each level relative to ``v_min``, over the
   levels up to the nominal drive voltage) from the nominal cell's, what the table the engine holds gets wrong for that
   device. The yield is the share of samples that meet every target, with its binomial standard error and Wilson
-  interval; ``yield_at(n)`` gives it over the first ``n`` samples.
+  interval; ``yield_at(n)`` gives it over the first ``n`` samples. A sample the model refuses, in its cell or in its
+  evaluation (a ``ValueError``), is invalid and fails. A yield over the stroke targets and ``max_phase_error_rad``
+  together mixes two scenarios: the stroke is what each device's own calibrated look-up table can use, the phase error
+  what the nominal table gets wrong uncalibrated; ``target_yield`` gives each target's share on its own.
 
 Costs. One evaluation is, per wavelength, one :func:`~os_optics_lc.lookup_table` of ``voltage_steps`` levels, a Brent
 solve of the stroke voltage (about 5 director solves of about 1 ms, after a finer 9-level table of the bracket where the
@@ -131,6 +137,7 @@ LIMITS = {"max_conversion": "conversion", "max_coupling": "coupling", "max_field
           "max_amplitude_ripple": "amplitude_ripple", "max_phase_error_rad": "phase_error_rad"}
 
 Distribution = Literal["normal", "uniform"]
+LimitRange = Literal["budget", "drive"]
 
 
 def _finite(name: str, value: float) -> float:
@@ -158,7 +165,14 @@ class Targets:
     * ``max_relaxation_time_s``: optional limit on the small-angle relaxation time (the material must declare
       ``gamma1_pa_s``).
     * ``max_phase_error_rad``: optional limit on the uncalibrated phase error against a nominal cell; only
-      :func:`tolerance_analysis` evaluates it (a nominal cell has none).
+      :func:`tolerance_analysis` evaluates it (a nominal cell has none). A yield that combines it with the stroke
+      targets mixes two scenarios: the stroke counts what a calibrated look-up table of each device can use, the phase
+      error what the nominal cell's table, used uncalibrated, gets wrong (module docstring, *Tolerance*).
+    * ``limits_over``: the voltages the leakage, coupling, field error and ripple limits (and the metrics) are taken
+      over: ``"budget"`` (default) the whole budget ``[v_min, v_max]``, conservative; ``"drive"`` the operating range
+      ``[v_min, drive_v]`` of a cell that reaches every stroke (its own table on the budget's voltages below
+      ``drive_v`` and at ``drive_v``; a cell that does not reach one keeps the budget's), so feasibility and the
+      ``"conversion"`` and ``"field_error"`` ranks follow the operating range.
 
     Every limit is positive; ``None`` (default) does not constrain."""
 
@@ -172,8 +186,11 @@ class Targets:
     max_amplitude_ripple: float | None = None
     max_relaxation_time_s: float | None = None
     max_phase_error_rad: float | None = None
+    limits_over: LimitRange = "budget"
 
     def __post_init__(self) -> None:
+        if self.limits_over not in ("budget", "drive"):
+            raise ValueError("limits_over is 'budget' or 'drive'")
         waves = tuple(_finite("wavelengths_nm", w) for w in np.atleast_1d(self.wavelengths_nm))
         if not waves or any(w <= 0 for w in waves) or len(set(waves)) != len(waves):
             raise ValueError("wavelengths_nm holds at least one wavelength, each positive and distinct")
@@ -380,6 +397,17 @@ def _evaluate(cell: Cell, targets: Targets, settings: _Settings, *, incident: In
                      float(max(np.max(fid.cross_ab), np.max(fid.cross_ba))), fid.max_field_error,
                      float(np.max(fid.amplitude_ripple)), error))
     stroke, volts, conversion, coupling, field_error, ripple = (np.array(c, dtype=float) for c in list(zip(*rows))[:6])
+    drive_v = float("nan") if np.any(np.isnan(volts)) else float(np.max(volts))
+    if targets.limits_over == "drive" and not math.isnan(drive_v):
+        # the operating range [v_min, drive_v]: its own table (the ripple is relative to that table's peak)
+        operating = DriveMap.table(np.append(voltages[voltages < drive_v], drive_v))
+        for i, w in enumerate(targets.wavelengths_nm):
+            fid = phase_only_fidelity(cell, lookup_table(cell, operating, w, incident=incident,
+                                                         method=settings.method, n_z=settings.n_z, tol=settings.tol))
+            conversion[i] = float(np.max(fid.conversion))
+            coupling[i] = float(max(np.max(fid.cross_ab), np.max(fid.cross_ba)))
+            field_error[i] = fid.max_field_error
+            ripple[i] = float(np.max(fid.amplitude_ripple))
     errors = None if reference is None else np.array([r[6] for r in rows], dtype=float)
     has_gamma = cell.material.gamma1_pa_s is not None
     tau = relaxation_time_s(cell) if (has_gamma or targets.max_relaxation_time_s is not None) else None
@@ -397,7 +425,7 @@ def _evaluate(cell: Cell, targets: Targets, settings: _Settings, *, incident: In
         cell=cell, targets=targets, wavelengths_nm=np.array(targets.wavelengths_nm), stroke_rad=stroke,
         stroke_voltage_v=volts, conversion=conversion, coupling=coupling, field_error=field_error,
         amplitude_ripple=ripple, phase_error_rad=errors, relaxation_time_s=tau, margins=margins,
-        tables=tuple(tables), sampling={**settings.note(), "incident_used": {
+        tables=tuple(tables), sampling={**settings.note(), "limits_over": targets.limits_over, "incident_used": {
             "jones": [[v.real, v.imag] for v in incident.jones], "polar_deg": incident.polar_deg,
             "azimuth_deg": incident.azimuth_deg}},
     )
@@ -651,6 +679,8 @@ def _targets_text(targets: Targets) -> str:
         value = getattr(targets, name)
         if value is not None:
             parts.append(f"{name} {value:g}")
+    if targets.limits_over == "drive":
+        parts.append("limits over v_min to each cell's drive_v")
     return "; ".join(parts)
 
 
@@ -921,7 +951,7 @@ def tolerance_analysis(
     curvatures = np.zeros_like(slopes)
     for k, name in enumerate(parameters):
         h = chosen[name]
-        up, down = (np.array([run({name: s * h}).metrics()[n] for n in names]) for s in (1.0, -1.0))
+        up, down = (np.array([m[n] for n in names]) for m in (run({name: s * h}).metrics() for s in (1.0, -1.0)))
         slopes[:, k] = np.where(kinked, (up + down) / (2 * h), (up - down) / (2 * h))
         curvatures[:, k] = np.where(kinked, 0.0, (up - 2 * m0 + down) / (h * h))
     var1 = np.array([tolerances.variance(n)[0] for n in parameters])
@@ -949,12 +979,12 @@ def tolerance_analysis(
             sample = _perturbed(cell, dict(zip(parameters, deviations[i])), thermal, t_op)
             for w in targets.wavelengths_nm:
                 sample.material.indices(w)
-        except ValueError as error:
+            perf = _evaluate(sample, targets, settings, incident=fixed, reference=nominal)
+        except ValueError as error:  # the model refuses the sample's cell or its evaluation: invalid, and failing
             invalid[i] = True
             if len(refusals) < 3:
                 refusals.append(str(error))
             continue
-        perf = _evaluate(sample, targets, settings, incident=fixed, reference=nominal)
         metrics = perf.metrics()
         values[i] = [metrics[n] for n in names]
         for t in target_names:
