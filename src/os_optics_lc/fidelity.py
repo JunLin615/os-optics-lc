@@ -209,6 +209,13 @@ def _same_table(other: LookupTable, table: LookupTable) -> bool:
         and all(np.array_equal(getattr(other, name), getattr(table, name)) for name in _TABLE_ARRAYS))
 
 
+def _number(value: float) -> str:
+    """``value`` at round-trip precision (the shortest text that reads back as it), so two values the checks below
+    find unequal never print alike; a whole number without ``.0``."""
+
+    return repr(float(value)).removesuffix(".0")
+
+
 def _mirror_text(mirror: Mirror | None) -> str:
     return "the scalar mirror" if mirror is None else f"mirror {mirror.name!r}"
 
@@ -216,11 +223,11 @@ def _mirror_text(mirror: Mirror | None) -> str:
 def _substrate_text(mirror: Mirror) -> str:
     if mirror.substrate_index is None:
         return "a perfect conductor"
-    return f"{mirror.substrate_index:.10g} + {mirror.substrate_extinction:.10g}i"
+    return f"{_number(mirror.substrate_index)} + {_number(mirror.substrate_extinction)}i"
 
 
 def _layer_text(layer: Layer) -> str:
-    return f"{layer.index:.10g} + {layer.extinction:.10g}i, {layer.thickness_um:.10g} um"
+    return f"{_number(layer.index)} + {_number(layer.extinction)}i, {_number(layer.thickness_um)} um"
 
 
 def _mirror_difference(given: Mirror | None, own: Mirror | None) -> str:
@@ -281,10 +288,11 @@ def phase_only_fidelity(
     if given is not None:
         differ = []
         if given.alignment_azimuth_deg != cell.alignment_azimuth_deg:
-            differ.append(f"alignment azimuth ({given.alignment_azimuth_deg:.10g} deg, not "
-                          f"{cell.alignment_azimuth_deg:.10g})")
+            differ.append(f"alignment azimuth ({_number(given.alignment_azimuth_deg)} deg, not "
+                          f"{_number(cell.alignment_azimuth_deg)})")
         if given.mirror_reflectance != cell.mirror_reflectance:
-            differ.append(f"mirror reflectance ({given.mirror_reflectance:.10g}, not {cell.mirror_reflectance:.10g})")
+            differ.append(f"mirror reflectance ({_number(given.mirror_reflectance)}, not "
+                          f"{_number(cell.mirror_reflectance)})")
         # a declared mirror by what it reflects: its name and its layers' names are labels
         mine, theirs = (None if m is None else m._physical() for m in (cell.mirror, given.mirror))
         if mine != theirs:

@@ -384,6 +384,9 @@ def test_a_mirror_mismatch_names_what_differs_when_the_names_are_shared():
             r"mirror stack \(substrate 1\.37 \+ 7i, not 1\.37 \+ 7\.62i\)",
         Mirror((Layer(1.46, 0.1), Layer(2.35, 0.07))):
             r"mirror stack \(substrate a perfect conductor, not 1\.37 \+ 7\.62i\)",
+        # a difference beyond ten significant digits still prints two different values
+        Mirror((Layer(1.46, 0.1), Layer(2.35, 0.07 * (1 + 1e-12))), substrate_index=1.37, substrate_extinction=7.62):
+            r"layer 2 from the liquid crystal is 2\.35 \+ 0i, 0\.07000000000007 um, not 2\.35 \+ 0i, 0\.07 um\)",
     }
     for mirror, message in cases.items():
         assert mirror.name == base.mirror.name == "mirror"
@@ -523,6 +526,21 @@ def test_a_table_warns_of_a_declared_mirror_once_per_call_at_the_caller():
     with pytest.warns(MirrorDispersionWarning) as caught:
         reflect(cell, 532.0, voltage_v=1.0)
     assert len(caught) == 1 and caught[0].filename == __file__
+    # a fit reflects inside scipy's least_squares callback: its warnings are still the caller's, once per wavelength
+    from os_optics_lc import PhaseCurve, fit_cell, fit_stroke
+
+    small = DriveMap.linear(3, 0.0, 4.0)
+    data = [(w, 1.0) for w in (532.0, 808.0)]
+    fits = {
+        "fit_stroke": lambda: fit_stroke(cell, small, data, fit=("ne_a",)),
+        "fit_cell": lambda: fit_cell(cell, small, [PhaseCurve(w, (0, 2), (0.0, -s), 0.02) for w, s in data],
+                                     fit=("ne_a",)),
+    }
+    for name, call in fits.items():
+        with pytest.warns(MirrorDispersionWarning) as caught:
+            call()
+        assert sorted(str(w.message).split(" used at ")[1].split(" nm")[0] for w in caught) == ["532", "808"], name
+        assert [w.filename for w in caught] == [__file__] * 2, name
 
 
 def test_a_mirror_substrate_past_its_critical_angle_reflects_totally():

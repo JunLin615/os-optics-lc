@@ -19,6 +19,7 @@ import functools
 import math
 import os
 import sys
+import types
 import warnings
 from dataclasses import dataclass, field, replace
 from typing import Literal, Sequence
@@ -155,35 +156,59 @@ class MirrorDispersionWarning(UserWarning):
 #: The (mirror, wavelength) pairs that have warned in the current call of a public function
 #: (:func:`_one_warning_per_call`), so a table warns once per call, not once per level or sample. ``None`` outside one.
 _WARNED: contextvars.ContextVar[set | None] = contextvars.ContextVar("os_optics_lc_mirror_warned", default=None)
+#: The frame of the first caller outside this package of the outermost decorated call in progress, the one a
+#: :class:`MirrorDispersionWarning` is attributed to; ``None`` outside one. A reflection in a fit runs inside scipy's
+#: callback, so the first frame outside the package seen from the reflection is scipy's, not the user's.
+_CALLER: contextvars.ContextVar[types.FrameType | None] = contextvars.ContextVar("os_optics_lc_mirror_caller",
+                                                                                 default=None)
+_PACKAGE = os.path.dirname(__file__)
+
+
+def _outside_package(frame: types.FrameType | None) -> tuple[types.FrameType | None, int]:
+    """The first frame from ``frame`` back (``frame`` included) whose code is outside this package, and how many frames
+    back it is (``0``: ``frame`` itself)."""
+
+    steps = 0
+    while frame is not None and os.path.dirname(frame.f_code.co_filename) == _PACKAGE:
+        frame, steps = frame.f_back, steps + 1
+    return frame, steps
 
 
 def _one_warning_per_call(function):
     """Decorate a public function that reflects more than once (a table, a fit, a search): within one call, including
     the calls it makes to other decorated functions, a :class:`MirrorDispersionWarning` is given once per mirror and
-    wavelength."""
+    wavelength, and attributed to the outermost decorated call's first caller outside this package."""
 
     @functools.wraps(function)
     def wrapper(*args, **kwargs):
         if _WARNED.get() is not None:
             return function(*args, **kwargs)
         token = _WARNED.set(set())
+        caller = _CALLER.set(_outside_package(sys._getframe(1))[0])
         try:
             return function(*args, **kwargs)
         finally:
+            _CALLER.reset(caller)
             _WARNED.reset(token)
 
     return wrapper
 
 
 def _caller_stacklevel() -> int:
-    """The ``stacklevel`` (for a ``warnings.warn`` in the function that calls this) of the first caller outside this
-    package."""
+    """The ``stacklevel`` (for a ``warnings.warn`` in the function that calls this) of the caller a warning is
+    attributed to: within a decorated call (:func:`_one_warning_per_call`), that call's first caller outside this
+    package, whatever frames (a scipy optimizer's) lie between; otherwise the first caller outside this package."""
 
-    package = os.path.dirname(__file__)
-    frame, level = sys._getframe(1), 1
-    while frame is not None and os.path.dirname(frame.f_code.co_filename) == package:
-        frame, level = frame.f_back, level + 1
-    return level
+    frame = sys._getframe(1)
+    target = _CALLER.get()
+    if target is not None:
+        level = 1
+        while frame is not None and frame is not target:
+            frame, level = frame.f_back, level + 1
+        if frame is not None:
+            return level
+        frame = sys._getframe(1)  # not on this thread's stack (a worker thread that copied the context)
+    return 1 + _outside_package(frame)[1]
 
 
 @dataclass(frozen=True)

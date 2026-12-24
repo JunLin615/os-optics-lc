@@ -109,11 +109,14 @@
   `temporal_table` once per sample (about 240 warnings for a 3-level bit-plane table), and both attributed the warning
   to a line inside the package. A table, a fit, a search, `temperature_sensitivity` and the `engine` adapter's
   functions now warn once per call for each mirror and wavelength, at the first caller outside the package, as
-  `reflect` and `Mirror.reflection_coefficient` already did.
+  `reflect` and `Mirror.reflection_coefficient` already did. In a fit the reflections run inside scipy's
+  `least_squares` callback; the warning still goes to the caller of `fit_stroke` / `fit_cell`, not to scipy.
 - **A mirror mismatch says what differs when the names do not (#74).** Two stacks under one name made
   `phase_only_fidelity` refuse with "mirror 'mirror', not mirror 'mirror'". The error now states the first layer that
   differs (its index, extinction and thickness), the layer counts or the substrates, with the names only where they
-  differ. An equal copy of `table` that records no cell now reports `table`'s own labels in
+  differ. The values in this error (and in its alignment-azimuth and mirror-reflectance parts) are printed at
+  round-trip precision, so values that differ beyond ten significant digits no longer print alike. An equal copy of
+  `table` that records no cell now reports `table`'s own labels in
   `inputs["engine_table"]` (its `method` could read otherwise).
 
 ### Changed
