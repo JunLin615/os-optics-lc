@@ -104,11 +104,11 @@ class Selection(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "-m", "merge", "topic")
         return head
 
-    def run_step(self, event="pull_request", action="synchronize", head="", landed=""):
+    def run_step(self, event="pull_request", action="synchronize", head="", landed="", suite=""):
         output = self.bin.parent / "output"
         output.write_text("", encoding="utf-8")
         env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "EVENT": event, "ACTION": action,
-               "PR_HEAD": head, "LANDED": landed, "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(output),
+               "PR_HEAD": head, "LANDED": landed, "SUITE": suite, "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(output),
                "GITHUB_STEP_SUMMARY": str(self.bin.parent / "summary")}
         # GitHub runs a "shell: bash" step with these options.
         done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step_script()],
@@ -196,6 +196,16 @@ class Selection(unittest.TestCase):
             done, out = self.run_step(event=event, action="")
             self.assertEqual((done.returncode, out["test"], out["engine"]), (0, "false", "true"))
 
+    def test_manual_suites(self):
+        for suite, expected in {"library": TEST_ONLY, "full": FULL}.items():
+            with self.subTest(suite):
+                self.assertEqual(self.planned(event="workflow_dispatch", action="", suite=suite), expected)
+        done, out = self.run_step(event="workflow_dispatch", action="", suite="engine-main")
+        self.assertEqual((done.returncode, out["test"], out["engine"], out["full"]), (0, "false", "true", "false"))
+        done, out = self.run_step(event="workflow_dispatch", action="", suite="other")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(out, {})
+
     def test_an_unknown_event_fails(self):
         done, out = self.run_step(event="push", action="")
         self.assertNotEqual(done.returncode, 0)
@@ -213,7 +223,7 @@ class Gate(unittest.TestCase):
         (self.dir / "bin").mkdir()
 
     def gate(self, jobs=None, event="pull_request", changes="success", test=("true", "success", '["3.13"]'),
-             engine=("true", "success", '["3.11"]')):
+             engine=("true", "success", '["3.11"]'), suite=""):
         """Run the gate step; ``jobs`` is ``{name: conclusion}`` as the run's job list gives it, None: unreadable."""
 
         gh = self.dir / "bin" / "gh"
@@ -221,7 +231,8 @@ class Gate(unittest.TestCase):
         (self.dir / "jobs").write_text(listing, encoding="utf-8")
         gh.write_text("#!/bin/sh\n" + (f"cat '{self.dir / 'jobs'}'\n" if jobs is not None else "exit 1\n"), encoding="utf-8")
         gh.chmod(0o755)
-        env = {**os.environ, "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}", "EVENT": event, "CHANGES": changes,
+        env = {**os.environ, "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}", "EVENT": event, "SUITE": suite,
+               "CHANGES": changes,
                "TEST": test[0], "TEST_RESULT": test[1], "TEST_PYTHON": test[2], "ENGINE": engine[0],
                "ENGINE_RESULT": engine[1], "ENGINE_PYTHON": engine[2], "RUN_ID": "1", "GITHUB_REPOSITORY": "o/r",
                "GITHUB_STEP_SUMMARY": str(self.dir / "summary")}
@@ -260,6 +271,16 @@ class Gate(unittest.TestCase):
         test = ("false", "skipped", '["3.13"]')
         self.assertEqual(self.gate(jobs, event="workflow_dispatch", test=test), 0)
         self.assertEqual(self.gate({}, event="schedule", test=test), 1)
+
+    def test_full_manual_run_needs_the_pinned_entries_too(self):
+        both = ("true", "success", '["3.11", "3.13"]')
+        names = [f"{job} (Python {v})" for job in ("test", "engine") for v in BOTH]
+        jobs = {name: "success" for name in (*names, "engine (Python 3.13, os-optics main)")}
+        manual = dict(event="workflow_dispatch", suite="full", test=both, engine=both)
+        self.assertEqual(self.gate(jobs, **manual), 0)
+        for name in jobs:
+            with self.subTest(name):
+                self.assertEqual(self.gate({n: c for n, c in jobs.items() if n != name}, **manual), 1)
 
 
 if __name__ == "__main__":

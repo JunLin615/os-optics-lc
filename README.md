@@ -581,8 +581,8 @@ The full list of what is and is not modelled, with the issue that would change e
   implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable. `OS_OPTICS_LC_EVIDENCE=<file>` writes the
   figures the sub-pixel comparison tests assert (each with its bound) and the installed engine's version and build ID
   to that file as a Markdown table (`tests/conftest.py`).
-- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
-  It runs two jobs, on Python 3.11, 3.13 or both, when a change needs them (see *Choosing the checks*):
+- Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) runs on request only and is advisory.
+  It has two jobs, on Python 3.11, 3.13 or both, chosen by its `suite` (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
     the sdist and wheel build.
   - `engine`: builds os-optics from the public source commit pinned by `OS_OPTICS_COMMIT` in `ci.yml`, using that
@@ -593,8 +593,7 @@ The full list of what is and is not modelled, with the issue that would change e
     (`OS_OPTICS_LC_EVIDENCE`) to its step summary; a passing run that records none fails. A further entry, `engine (Python 3.13, os-optics
     main)`, does the same with the head of os-optics `main` at the time of the run, and writes the commit and build ID
     it built to its step summary. `main` of this repository tracks the engine's `main`, and a joint release pins the versions
-    against each other. A manual run of `ci` (*Run workflow*, `workflow_dispatch`) and a weekly scheduled run on `main`
-    run only that entry, without a pull request; they belong to no pull request, so they never decide one's checks.
+    against each other. The default suite, `engine-main`, runs only that entry.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a
   build-only release rehearsal and never publishes).
   See [RELEASING.md](https://github.com/JunLin615/os-optics-lc/blob/main/RELEASING.md) for release and documentation policy.
@@ -603,10 +602,10 @@ The full list of what is and is not modelled, with the issue that would change e
 
 ### Choosing the checks
 
-A change runs the checks that exercise what it changes and what reads it: none for prose, `test` for a part the engine
-does not reach, `test` and `engine` for the rest, on more Python versions the wider the change reaches. The `gate` job
-passes only when every job the change selected ran and succeeded; it is the one result to read. The rules, the CI time
-and cost targets and what to state when changing CI are in
+Developers choose the checks for a change, including none. Useful ones are none for prose, `uv run pytest` for a part the
+engine does not reach, and the suite with the engine for the rest. A manual run of `ci` (*Run workflow*) takes a suite:
+`engine-main`, `library` (the `test` job) or `full` (both jobs, with the pinned os-optics too). Its `gate` job passes only
+when every job of the suite ran and succeeded. The policy and the jobs of each suite are in
 [CONTRIBUTING.md](https://github.com/JunLin615/os-optics-lc/blob/main/CONTRIBUTING.md#ci-policy-and-budget).
 
 ## Acknowledgments

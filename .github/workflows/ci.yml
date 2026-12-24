@@ -1,40 +1,26 @@
 name: ci
 
-# Pull requests: opened, updated or reopened (the current head merged into its base), and closed. A closed pull
-# request is checked only when it was merged into main, at the commit that landed on main; the changes job's if: skips
-# every other close before a runner starts. main accepts direct pushes, so this workflow has no push trigger: a direct
-# push runs nothing.
-# A manual run (workflow_dispatch, on the branch it is started on) and the weekly scheduled run (on main) start only the
-# engine (Python 3.13, os-optics main) entry: the newest os-optics main against this repository, without a pull request
-# made for it (RELEASING.md). Such a run belongs to no pull request, so its result is never a pull request's check.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
-  schedule:
-    - cron: "17 4 * * 1"  # Mondays 04:17 UTC
+    inputs:
+      suite:
+        description: Engine main, standalone library, or both plus the pinned Engine matrix
+        type: choice
+        required: true
+        default: engine-main
+        options: [engine-main, library, full]
 
 permissions:
   contents: read
-
-# A newer revision of an open pull request cancels the run of the older one. Every other run (a merged pull request,
-# manual, scheduled) is a group of its own and is never cancelled.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
 
 env:
   UV_VERSION: "0.12.17"
 
 jobs:
   changes:
-    # Selects the jobs a change needs and their Python versions (CONTRIBUTING.md "What runs when"). An open pull request
-    # is compared with the base it merges into; a merged one with main before it landed. A base that cannot be found
-    # starts every job on every version.
+    # Selects the jobs of the requested suite. The path selection further down serves pull request events, which do not
+    # start this workflow; test_ci_selection.py keeps it and the gate exercised.
     name: changes
-    if: >-
-      github.event.action != 'closed'
-      || (github.event.pull_request.merged && github.event.pull_request.base.ref == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -45,8 +31,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # a merged pull request: the commit that landed on main (not its stale refs/pull merge ref)
-          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || '' }}
           persist-credentials: false
           fetch-depth: 0
       - name: Select the jobs
@@ -54,10 +38,7 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
-          LANDED: ${{ github.event.pull_request.merge_commit_sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          GH_TOKEN: ${{ github.token }}
+          SUITE: ${{ inputs.suite }}
         run: |
           test=false engine=false full=false
           use() {  # use test|both|full <reason>
@@ -78,9 +59,17 @@ jobs:
             echo "test: $test, engine: $engine, every job on every version: $full" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           }
-          case "$EVENT/$ACTION" in
-            workflow_dispatch/* | schedule/*)
-              # A manual or scheduled run: the engine job only, which then keeps only its os-optics main entry.
+          case "$EVENT/${ACTION:-}" in
+            workflow_dispatch/*)
+              case "${SUITE:-engine-main}" in
+                engine-main) engine=true; echo "engine-main: the os-optics main entry" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+                library) use test "library" ;;
+                full) use full "all matrices" ;;
+                *) echo "::error::Unknown suite"; exit 1 ;;
+              esac
+              finish ;;
+            schedule/*)
+              # A scheduled run: the engine job only, which then keeps only its os-optics main entry.
               engine=true
               echo "$EVENT: the engine job's os-optics main entry" | tee -a "$GITHUB_STEP_SUMMARY"
               finish ;;
@@ -180,7 +169,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || '' }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -206,8 +194,8 @@ jobs:
     # engine_subpixel tests must run, and a skip of theirs fails the job too (tests/conftest.py).
     # One more entry (os-optics main) builds the head of os-optics main at the time of the run instead of the pinned
     # commit: main of this repository accumulates changes against the engine's main, which a joint release later pins.
-    # That entry states the commit and build id it resolved; the pinned entries check theirs. A manual or scheduled run
-    # keeps only that entry (the exclude below drops the pinned ones; include adds its entry after exclude).
+    # That entry states the commit and build id it resolved; the pinned entries check theirs. The suite engine-main keeps
+    # only that entry (the exclude below drops the pinned ones; include adds its entry after exclude); full runs them all.
     name: engine (Python ${{ matrix.python }}${{ matrix.engine_ref && ', os-optics main' || '' }})
     needs: changes
     if: needs.changes.outputs.engine == 'true'
@@ -219,8 +207,7 @@ jobs:
         python: ${{ fromJSON(needs.changes.outputs.engine_python) }}
         engine_ref: [""]
         exclude:
-          # a pull request event matches nothing here; a manual or scheduled run drops the pinned entries
-          - engine_ref: ${{ github.event_name == 'pull_request' && 'none' || '' }}
+          - engine_ref: ${{ inputs.suite == 'full' && 'none' || '' }}
         include:
           - python: "3.13"
             engine_ref: main
@@ -234,7 +221,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || '' }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -344,10 +330,7 @@ jobs:
     # failure or a cancellation too (always()), so a stopped run never leaves it skipped.
     name: gate
     needs: [changes, test, engine]
-    if: >-
-      always()
-      && (github.event.action != 'closed'
-        || (github.event.pull_request.merged && github.event.pull_request.base.ref == 'main'))
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -357,6 +340,7 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          SUITE: ${{ inputs.suite }}
           CHANGES: ${{ needs.changes.result }}
           TEST: ${{ needs.changes.outputs.test }}
           TEST_RESULT: ${{ needs.test.result }}
@@ -384,7 +368,7 @@ jobs:
             for v in $(jq -r '.[]' <<<"$TEST_PYTHON"); do expected+=("test (Python $v)"); done
           fi
           if [ "$ENGINE" = true ]; then
-            if [ "$EVENT" = pull_request ]; then
+            if [ "$EVENT" = pull_request ] || [ "$SUITE" = full ]; then
               for v in $(jq -r '.[]' <<<"$ENGINE_PYTHON"); do expected+=("engine (Python $v)"); done
             fi
             expected+=("engine (Python 3.13, os-optics main)")
