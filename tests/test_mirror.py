@@ -7,6 +7,7 @@ from __future__ import annotations
 import cmath
 import dataclasses
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -351,9 +352,20 @@ def test_fidelity_reports_the_mirror_loss_the_engine_orthogonal_axis_misses():
     np.testing.assert_allclose(report.orthogonal_amplitude_error,
                                abs(ALUMINIUM.reflection_coefficient(WAVELENGTH, n_o)) - 1, atol=1e-12)
     other = dataclasses.replace(cell, mirror=ENHANCED)
-    with pytest.raises(ValueError, match="mirror"):
-        phase_only_fidelity(cell, lookup_table(cell, DriveMap.linear(6, 0.0, 5.0), WAVELENGTH),
-                            engine_table=lookup_table(other, DriveMap.linear(6, 0.0, 5.0), WAVELENGTH))
+    table = lookup_table(cell, DriveMap.linear(6, 0.0, 5.0), WAVELENGTH)
+    # the error names the mirror stack, not the alignment azimuth or the scalar reflectance
+    with pytest.raises(ValueError, match=r"another mirror stack \(mirror 'enhanced aluminium', not mirror "
+                                         r"'aluminium'") as refused:
+        phase_only_fidelity(cell, table, engine_table=lookup_table(other, DriveMap.linear(6, 0.0, 5.0), WAVELENGTH))
+    assert "azimuth" not in str(refused.value) and "reflectance" not in str(refused.value)
+    # the same stack under other names (its own and its layers') is the same mirror for the engine
+    renamed = dataclasses.replace(cell, mirror=dataclasses.replace(ALUMINIUM, name="Al electrode"))
+    held = lookup_table(renamed, DriveMap.linear(6, 0.0, 5.0), WAVELENGTH)
+    assert phase_only_fidelity(cell, table, engine_table=held).max_matrix_error == pytest.approx(
+        report.max_matrix_error, rel=0, abs=1e-12)
+    labelled = dataclasses.replace(ENHANCED, name="x", layers=tuple(dataclasses.replace(layer, name="coat")
+                                                                     for layer in ENHANCED.layers))
+    assert labelled._physical() == ENHANCED._physical() and labelled != ENHANCED
 
 
 def test_a_thermal_model_keeps_the_mirror():
@@ -390,6 +402,69 @@ def test_a_mirror_layer_beyond_floating_point_range_is_refused():
     for method in ("jones", "berreman"):
         with pytest.raises(ValueError, match="as the mirror's substrate"):
             reflect(cell, WAVELENGTH, voltage_v=1.0, method=method)
+
+
+def test_a_negative_zero_extinction_is_the_lossless_substrate_past_its_critical_angle():
+    # Mirror(..., substrate_extinction=-0.0) passes validation (-0.0 is not negative). Kept as -0.0 it made
+    # Im(N^2) = -0, and past the substrate's critical angle cmath.sqrt then took the growing root: the reflection came
+    # out as the conjugate of the lossless substrate's (#69). It is stored as +0.0, and the root is the decaying one
+    # regardless.
+    mirror = Mirror((Layer(1.46, 0.2),), substrate_index=1.2, substrate_extinction=-0.0)
+    assert math.copysign(1.0, mirror.substrate_extinction) == 1.0
+    assert math.copysign(1.0, Layer(1.5, 0.1, extinction=-0.0).extinction) == 1.0
+    lossless = Mirror((Layer(1.46, 0.2),), substrate_index=1.2)
+    material = positive_material()
+    cells = [Cell(material, gap_um=3.0, mode="ECB", pretilt_deg=0.0, alignment_azimuth_deg=ALIGNMENT_DEG,
+                  incident_index=1.7, mirror=m) for m in (lossless, mirror)]
+    for polar in (50.0, 60.0):  # 1.7 sin(polar) above 1.2 (past the critical angle, 44.9 deg) at both
+        assert 1.7 * math.sin(math.radians(polar)) > 1.2
+        incident = Incident((1.0, 0.0), polar_deg=polar, azimuth_deg=0.0)
+        expected, got = (reflect(c, WAVELENGTH, voltage_v=0.0, method="berreman", incident=incident) for c in cells)
+        np.testing.assert_allclose(got.jones_matrix, expected.jones_matrix, rtol=0, atol=1e-13)
+        assert abs(got.loss_ratio) < 1e-12
+
+    # the stack's own root choice, given an N^2 whose imaginary part is a negative zero (as before the fix)
+    from os_optics_lc.optics import _mirror_fields
+
+    xi = 1.7 * math.sin(math.radians(60.0))
+    raw = object.__new__(Mirror)
+    for name, value in (("layers", ()), ("substrate_index", 1.2), ("substrate_extinction", -0.0), ("name", "raw"),
+                        ("wavelength_nm", None)):
+        object.__setattr__(raw, name, value)
+    assert math.copysign(1.0, raw.substrate_complex_index.imag) == -1.0
+    fields, _ = _mirror_fields(raw, K0, xi)
+    q = fields[2, 1]  # eta_y of the s wave: q
+    assert q.imag > 0 and abs(q.real) < 1e-15  # evanescent, decaying into the substrate
+    good, _ = _mirror_fields(Mirror(substrate_index=1.2), K0, xi)
+    np.testing.assert_array_equal(fields, good)
+
+
+def test_a_mirror_declared_at_one_wavelength_warns_at_another():
+    from os_optics_lc import MirrorDispersionWarning
+
+    declared = dataclasses.replace(ALUMINIUM, wavelength_nm=WAVELENGTH)
+    assert declared.wavelength_nm == WAVELENGTH and ALUMINIUM.wavelength_nm is None
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=ALIGNMENT_DEG,
+                mirror=declared)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # at its own wavelength (and undeclared) nothing warns
+        declared.reflection_coefficient(WAVELENGTH, 1.5)
+        ALUMINIUM.reflection_coefficient(532.0, 1.5)
+        for method in ("jones", "berreman"):
+            reflect(cell, WAVELENGTH, voltage_v=2.0, method=method)
+    with pytest.warns(MirrorDispersionWarning, match=r"'aluminium' was declared at 633 nm and is used at 532 nm"):
+        declared.reflection_coefficient(532.0, 1.5)
+    for method in ("jones", "berreman"):
+        with pytest.warns(MirrorDispersionWarning) as caught:
+            result = reflect(cell, 532.0, voltage_v=2.0, method=method)
+        assert len(caught) == 1 and caught[0].filename == __file__  # once per reflection, at the caller
+        # the values are taken unchanged: the reflection is the undeclared mirror's
+        plain = reflect(dataclasses.replace(cell, mirror=ALUMINIUM), 532.0, voltage_v=2.0, method=method)
+        np.testing.assert_array_equal(result.jones_matrix, plain.jones_matrix)
+    with pytest.warns(MirrorDispersionWarning):
+        lookup_table(cell, DriveMap.linear(3, 0.0, 4.0), 532.0)
+    with pytest.raises(ValueError, match="wavelength_nm must be positive"):
+        dataclasses.replace(ALUMINIUM, wavelength_nm=0.0)
 
 
 def test_a_mirror_substrate_past_its_critical_angle_reflects_totally():

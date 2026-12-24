@@ -51,7 +51,10 @@ What the engine can take. The os-optics ``LCOS_PHASE`` table is static. The fram
 whose field is the time average of the true field: its phase is the phase a frame-integrating measurement of the field
 sees and its modulus is lowered by the flicker (:func:`os_optics_lc.engine.to_frame_mean_phase_response` writes it as a
 table). The flickering rest (``1 - coherent_fraction`` of the power) is time dependent: a static table cannot carry it,
-and its distribution in a diffraction pattern is not modelled (each level's samples are on its own time grid).
+and its distribution in a diffraction pattern is not modelled (each level's samples are on its own time grid). The
+frame mean is a coherent-field model, not a time-averaged intensity model: ``1 - coherent_fraction`` is power outside
+the frame-mean field, not lost power. Pixels that flicker in step (a uniform level, whose flicker only moves a piston)
+lose no power on an intensity detector, yet the frame-mean amplitude is lowered.
 
 Not modelled: backflow (flow coupling, which speeds switching and gives the optical bounce at turn-off) and inertia;
 twist and lateral variation (1D, as the static model); the electrical response of the pixel (the waveform is the
@@ -621,7 +624,8 @@ class TemporalResponse:
     the phase and modulus of the mean modulated element ``<R_aa>`` (the phase on the branch nearest
     ``time_mean_phase_rad``, the time mean of ``phase_rad``); ``mean_orthogonal_phase_rad`` the same for ``<R_bb>``;
     ``flicker_pp_rad`` (peak to peak of ``phase_rad``) and ``flicker_rms_rad`` (its RMS about its time mean);
-    ``coherent_fraction`` ``|<R_aa>|^2 / <|R_aa|^2>``.
+    ``coherent_fraction`` ``|<R_aa>|^2 / <|R_aa|^2>``, at most 1 (a share of the field's power, not a loss: module
+    docstring).
 
     Quasi-static comparison: ``rms_voltage_v`` and ``quasi_static_phase_rad`` / ``quasi_static_amplitude``, the static
     director's at the RMS voltage (on the branch the response's phases are carried from)."""
@@ -674,6 +678,16 @@ def _linear_square_mean(times: np.ndarray, values: np.ndarray) -> float:
     return float(np.sum(np.diff(times) * (a * a + a * b + b * b) / 3.0) / float(times[-1] - times[0]))
 
 
+def _coherent_fraction(mean: complex, mean_power: float) -> float:
+    """``|<R_aa>|^2 / <|R_aa|^2>``, at most 1. On each step the numerator's mean is the exact integral of the
+    log-linear element (:func:`_log_linear_mean`), and the trapezoidal mean of ``|R_aa|^2`` is at least the exact
+    integral of the same element's squared modulus (that modulus is an exponential in time, which the trapezoid
+    overestimates), so by Cauchy-Schwarz the ratio cannot exceed 1 but by rounding (a few ``1e-16``), which the clip
+    removes."""
+
+    return min(1.0, float(abs(mean) ** 2 / mean_power)) if mean_power > 0 else 1.0
+
+
 def _time_mean(times: np.ndarray, values: np.ndarray):
     dt = np.diff(times)
     values = np.asarray(values)
@@ -722,7 +736,7 @@ def _response(cell: Cell, waveform: Waveform, wavelength_nm: float, incident: In
         time_mean_phase_rad=time_mean_phase,
         flicker_pp_rad=float(np.max(phase) - np.min(phase)),
         flicker_rms_rad=math.sqrt(max(0.0, _linear_square_mean(times, phase - time_mean_phase))),
-        coherent_fraction=float(abs(mean_axes[0, 0]) ** 2 / mean_power) if mean_power > 0 else 1.0,
+        coherent_fraction=_coherent_fraction(mean_axes[0, 0], mean_power),
         rms_voltage_v=waveform.rms_v,
         quasi_static_phase_rad=float(static_phases[0]),
         quasi_static_amplitude=float(static_amplitude),

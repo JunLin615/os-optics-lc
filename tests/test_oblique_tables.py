@@ -83,8 +83,9 @@ def test_fidelity_checks_the_tables_belong_to_compatible_cells():
     assert table.sampling["cell"] == CELL
     with pytest.raises(ValueError, match="another cell"):
         phase_only_fidelity(dataclasses.replace(CELL, pretilt_deg=85.0), table)
-    for other in (dataclasses.replace(CELL, alignment_azimuth_deg=21.0), dataclasses.replace(CELL, mirror_reflectance=0.8)):
-        with pytest.raises(ValueError, match="alignment azimuth or mirror reflectance"):
+    for other, named in ((dataclasses.replace(CELL, alignment_azimuth_deg=21.0), "another alignment azimuth"),
+                         (dataclasses.replace(CELL, mirror_reflectance=0.8), "another mirror reflectance")):
+        with pytest.raises(ValueError, match=named):
             phase_only_fidelity(CELL, table, engine_table=lookup_table(other, DRIVE, 532.0, levels=[0, 3]))
     # another temperature (another material) is allowed: it is the error of a table computed elsewhere
     warmer = dataclasses.replace(CELL, gap_um=CELL.gap_um, material=dataclasses.replace(CELL.material, k33_pn=15.0))
