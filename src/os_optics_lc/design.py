@@ -326,7 +326,8 @@ def _stroke_voltage(cell: Cell, table: LookupTable, k: int, target: float, incid
         volts, directors = sub.voltages_v, sub.directors
         ret = sub.retardance_rad + (ra - sub.retardance_rad[0])
         reached = np.nonzero(np.abs(ret - base) >= target)[0]
-        k = int(reached[0]) if reached.size else len(volts) - 1
+        # never the first voltage, where the change is ra's own (short of the target): rounding cannot wrap k to -1
+        k = max(1, int(reached[0])) if reached.size else len(volts) - 1
     else:
         raise ValueError(f"the retardance changes by {abs(rb - ra):.3g} rad between {va:.10g} and {vb:.10g} V after "
                          f"{MAX_SUBDIVISIONS} subdivisions: the stroke voltage cannot be bracketed")
