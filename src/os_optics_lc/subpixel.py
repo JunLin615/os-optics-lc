@@ -48,7 +48,9 @@ row is extended at its ends (``boundary="edge"``) or taken as one period (``"per
 a row that repeats itself). ``fringing_um`` is then 0 and ``voltage_step_v`` ``None``. The level rows of ``table``
 are as for the Gaussian; the solved samples follow as one row per sample along the axis, each with its column's
 bottom potential as its voltage and its modulated phase put within ``pi`` of its own pixel's level phase. A uniform
-pattern reproduces the per-pixel field to the two director solvers' tolerances (not bit for bit). What this does not
+pattern reproduces the per-pixel field within ``1e-8`` where the table and the row use the same ``n_z``; at the
+defaults (table ``n_z`` 128, :class:`~os_optics_lc.Director2D` ``n_z`` 32) they differ by the 1D discretization, about
+0.01 to 0.02 in the Jones elements for the test suite's synthetic VA and ECB cells. What this does not
 model: patterns that vary along both axes, twist and in-plane rotation of the azimuth (held at the alignment's; exact
 only where the pattern axis lies in the director's plane), weak anchoring, disclinations (the tilt is a smooth field,
 so a reverse-tilt wall is smoothed over the grid), the gaps' own reflection, lateral optics inside the cell

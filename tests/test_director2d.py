@@ -203,6 +203,102 @@ def test_the_solution_is_a_minimum_with_the_potential_solving_gauss():
         assert (plus - minus) / 2e-6 == pytest.approx(grad[i], rel=1e-5, abs=1e-9)
 
 
+def _dense_spectrum(cell: Cell, row) -> np.ndarray:
+    """The reduced Hessian's eigenvalues of a returned row over ``h_s h_z`` (a dense eigensolve)."""
+
+    energy = _Row(cell, row.s_um.size, row.n_z, row.pitch_um / row.nodes_per_pixel / cell.gap_um,
+                  row.relative_azimuth_deg, row.k22_pn)
+    bottom = bottom_potential(row.s_um, row.pixel_centres_um, row.pixel_voltages_v, row.pitch_um,
+                              row.electrode_gap_um)
+    state = energy.state(row.tilt_rad.ravel()[energy.inner], bottom)
+    return np.linalg.eigvalsh(director2d._dense_hessian(state, energy.beta)) / (energy.hs * energy.hz)
+
+
+#: A high-contrast ECB grating at the default grid whose Newton iteration from the 1D seed ends on a saddle (one
+#: eigenvalue near -1440 against positive ones from about +20; the eigenvalues nearest zero are all positive).
+SADDLE_CASE = {"voltages_v": [1.0, 5.0], "pitch_um": 3.74, "electrode_gap_um": 3.74 * (1 - math.sqrt(0.9))}
+
+
+def test_a_saddle_is_left_for_a_minimum_and_the_smallest_eigenvalue_is_reported():
+    cell = _ecb()
+    row = solve_director_row(cell, **SADDLE_CASE)
+    spectrum = _dense_spectrum(cell, row)
+    assert spectrum[0] > 0 and row.min_eigenvalue == pytest.approx(spectrum[0], rel=1e-6)
+    assert row.residual < 1e-9
+
+
+def test_the_minimum_check_finds_a_negative_eigenvalue_far_from_zero(monkeypatch):
+    # Accept the first stationary point (what a check of the eigenvalues nearest zero did): it is a saddle, and the
+    # check reports its count of negative eigenvalues and its true smallest eigenvalue.
+    cell = _ecb()
+    real = director2d._stability
+    monkeypatch.setattr(director2d, "_stability", lambda st, beta, scale: (1.0, None, 0))
+    saddle = solve_director_row(cell, **SADDLE_CASE)
+    spectrum = _dense_spectrum(cell, saddle)
+    assert spectrum[0] < -1000 and np.sum(spectrum < 0) == 1 and np.min(np.abs(spectrum)) > 10
+    energy = _Row(cell, saddle.s_um.size, saddle.n_z, saddle.pitch_um / saddle.nodes_per_pixel / cell.gap_um, 0.0,
+                  None)
+    bottom = bottom_potential(saddle.s_um, saddle.pixel_centres_um, saddle.pixel_voltages_v, saddle.pitch_um,
+                              saddle.electrode_gap_um)
+    x = saddle.tilt_rad.ravel()[energy.inner]
+    state = energy.state(x, bottom)
+    value, mode, negatives = real(state, energy.beta, energy.hs * energy.hz)
+    assert negatives == 1 and value == pytest.approx(spectrum[0], rel=1e-6)
+    # the mode lowers G on both sides (negative curvature)
+    push = 1e-3 * mode / np.max(np.abs(mode))
+    for sign in (1.0, -1.0):
+        assert energy.state(x + sign * push, bottom, hessian=False)["value"] < state["value"]
+    # where Lanczos does not return the smallest eigenvalue, bisection on the inertia finds it
+    nearest = director2d._nearest
+
+    def missing(op, factor, n, shift, lanczos=True):
+        value, vector = nearest(op, factor, n, shift, lanczos)
+        return (value + 500.0 * energy.hs * energy.hz, vector) if lanczos else (value, vector)
+
+    monkeypatch.setattr(director2d, "_nearest", missing)
+    value, _, negatives = real(state, energy.beta, energy.hs * energy.hz)
+    assert negatives == 1 and value == pytest.approx(spectrum[0], rel=1e-6)
+    # where the inertia cannot be read, a dense eigensolve stands in, and a row too large for it raises
+    monkeypatch.setattr(director2d, "_inertia", lambda st, beta, shift: (None, None))
+    value, _, negatives = real(state, energy.beta, energy.hs * energy.hz)
+    assert negatives == 1 and value == pytest.approx(spectrum[0], rel=1e-9)
+    monkeypatch.setattr(director2d, "DENSE_STABILITY_LIMIT", 10)
+    with pytest.raises(RuntimeError, match="inertia"):
+        real(state, energy.beta, energy.hs * energy.hz)
+
+
+def test_a_row_left_at_a_saddle_raises(monkeypatch):
+    monkeypatch.setattr(director2d, "MAX_SADDLE_RESTARTS", 0)
+    with pytest.raises(RuntimeError, match="did not converge to a minimum"):
+        solve_director_row(_ecb(), **SADDLE_CASE)
+
+
+def test_the_exported_solved_transition_is_a_minimum():
+    # The binary ECB grating through subpixel_field at the default Director2D grid: the recorded smallest eigenvalue
+    # is the reduced Hessian's (dense, periodic: one period of 2 pixels; edge: Lanczos on the smallest algebraic
+    # eigenvalue, an independent method, on the padded row of 4960 tilts).
+    from scipy.sparse.linalg import eigsh
+
+    cell = _ecb()
+    drive = DriveMap.linear(5, 1.0, 5.0)
+    kw = {"pitch_mm": (0.00374, 0.00374), "fill_factor": 0.9, "oversampling": (4, 1), "fringing_um": 0.0, "n_z": 32}
+    periodic = subpixel_field(cell, drive, np.array([[0, 4] * 4]), WAVELENGTH,
+                              director_2d=Director2D(boundary="periodic"), **kw)
+    recorded = periodic.table.sampling["director_2d"]["min_eigenvalue"]
+    spectrum = _dense_spectrum(cell, periodic.director_2d)
+    assert spectrum[0] > 0 and recorded == pytest.approx(spectrum[0], rel=1e-6)
+    edge = subpixel_field(cell, drive, np.array([[0, 0, 4, 4]]), WAVELENGTH, director_2d=Director2D(), **kw)
+    row = edge.director_2d
+    energy = _Row(cell, row.s_um.size, row.n_z, row.pitch_um / row.nodes_per_pixel / cell.gap_um, 0.0, None)
+    bottom = bottom_potential(row.s_um, row.pixel_centres_um, row.pixel_voltages_v, row.pitch_um,
+                              row.electrode_gap_um)
+    state = energy.state(row.tilt_rad.ravel()[energy.inner], bottom)
+    op = director2d._reduced_hessian(state, energy.beta)
+    smallest = eigsh(op, k=1, which="SA", tol=1e-10, v0=np.linspace(1.0, 2.0, op.shape[0]))[0][0]
+    recorded = edge.table.sampling["director_2d"]["min_eigenvalue"]
+    assert recorded > 0 and recorded == pytest.approx(smallest / (energy.hs * energy.hz), rel=1e-6)
+
+
 def test_a_row_that_does_not_converge_raises(monkeypatch):
     monkeypatch.setattr(director2d, "MAX_ITERATIONS", 1)
     with pytest.raises(RuntimeError, match="did not converge"):

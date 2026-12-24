@@ -10,8 +10,9 @@
   splay-bend energy with lateral gradients (plus the twist term, with `k22_pn`, where the alignment azimuth is off the
   pattern axis; the azimuth is held fixed), Gauss's law with the director-dependent dielectric tensor, electrodes with
   gaps under a common counter electrode, strong anchoring. Damped Newton on the saddle-point system, convergence
-  stated (residual `1e-9` or a Newton step below `1e-9 / 8` rad), the result checked to be a minimum, and a row that
-  does not converge raises `RuntimeError`, as `solve_director` does. `row_response` gives each column's reflection in
+  stated (residual `1e-9` or a Newton step below `1e-9 / 8` rad), the result checked to be a minimum (the inertia of
+  the saddle-point matrix; a saddle is left along its unstable mode and minimized again), and a row that does not
+  converge to a minimum raises `RuntimeError`, as `solve_director` does. `row_response` gives each column's reflection in
   the local-column optical approximation and `RowResponse.order_efficiency` a periodic row's diffraction orders.
   `subpixel_field` and `os_optics_lc.engine.subpixel_samples` take `director_2d=Director2D(...)` to solve the
   inter-pixel transition instead of declaring a Gaussian (`fringing_um=0`), for patterns that vary along one axis;

@@ -54,10 +54,15 @@ solution of the symmetric indefinite saddle-point system in (tilt, potential), e
 ``H = H_el - eps0 Q_tt + eps0 Q_tp A^-1 Q_pt`` (sparse LU), shifted by ``mu I`` and limited to ``MAX_STEP_RAD`` per node
 where the full step does not lower ``G``. The seed is each column's 1D solution at its own electrode potential.
 Converged: the Euler-Lagrange residual ``max |dG/dt_i| / (h_s h_z K11)`` (dimensionless) below ``tol`` or a full
-Newton step below ``tol / 8`` rad, then polished by that step, as :func:`solve_director` does. The returned state is
-checked to be a minimum: the eigenvalues of ``H`` nearest zero (shift-invert Lanczos on the saddle-point
-factorization) must be positive; a saddle is left along its unstable mode, and a solve that does not converge raises
-``RuntimeError``.
+Newton step below ``tol / 8`` rad, then polished by that step, as :func:`solve_director` does. The polished state is
+checked to be a minimum: ``H`` must be positive definite, read from the inertia of the saddle-point matrix (``H`` is
+its Schur complement and ``-A / beta`` negative definite, so by Haynsworth's theorem ``H`` is positive definite if and
+only if that matrix has exactly as many negative eigenvalues as there are interior potentials; an ``L D L^T``
+factorization with diagonal pivots counts them, Sylvester's law). The smallest eigenvalue of ``H`` is then found by
+shift-invert Lanczos (at zero for a minimum, below a Gershgorin bound of the spectrum for a saddle) and confirmed by
+the inertia just below it. A saddle is left along its most unstable mode (to the side of lower ``G``) and minimized
+again, up to ``MAX_SADDLE_RESTARTS`` times; the solve returns a minimum or raises ``RuntimeError``, as it does when it
+does not converge. Where more than one minimum exists, it returns the one that its seed and these escapes lead to.
 
 Optics. :meth:`RowDirector.profile_at` gives the 1D tilt profile of the column at any ``s`` (linear between node
 columns), which :func:`~os_optics_lc.reflect` takes as a uniform cell: the *local-column* optical approximation (each
@@ -93,14 +98,22 @@ STEP_TOL_FACTOR = 0.125
 MAX_ITERATIONS = 200
 #: Largest tilt change (rad) of one damped Newton step.
 MAX_STEP_RAD = 0.3
-#: How many times a converged saddle is left along its unstable mode before the solve gives up.
-MAX_SADDLE_RESTARTS = 3
+#: How many times a converged saddle is left along an unstable mode before the solve gives up.
+MAX_SADDLE_RESTARTS = 8
 #: Amplitude (rad) of the push along an unstable mode.
 SADDLE_PUSH_RAD = 0.05
-#: How many eigenvalues of the reduced Hessian nearest zero are checked for the minimum (shift-invert Lanczos), and
-#: the inverse iterations that stand in where Lanczos does not converge.
-STABILITY_EIGENVALUES = 3
+#: Inverse iterations that stand in where Lanczos does not converge.
 INVERSE_ITERATIONS = 60
+#: The smallest eigenvalue is confirmed by the inertia just below it: no eigenvalue lies below ``lambda - delta``,
+#: ``delta = EIGENVALUE_BRACKET (|lambda| + 1e-6 max|B_ii|)``.
+EIGENVALUE_BRACKET = 1e-3
+#: The largest normwise backward error of the factor of the saddle-point matrix whose pivots are read for its inertia.
+INERTIA_BACKWARD_ERROR = 1e-10
+#: Rows up to this many interior tilts fall back to a dense eigensolve of the reduced Hessian where the inertia cannot
+#: be read (an off-diagonal pivot or an inaccurate factor); a larger row then raises.
+DENSE_STABILITY_LIMIT = 3000
+#: Bisection steps on the inertia where Lanczos does not return the smallest eigenvalue.
+BISECTION_STEPS = 60
 
 Boundary = Literal["periodic", "edge"]
 
@@ -108,6 +121,9 @@ Boundary = Literal["periodic", "edge"]
 #: than the default COLAMD here).
 _ORDERING = "MMD_AT_PLUS_A"
 _SYMMETRIC = {"SymmetricMode": True}
+#: SuperLU options of the inertia factor (:func:`_inertia`): symmetric mode without equilibration; with diagonal
+#: pivots only (``diag_pivot_thresh=0``) the permutation is symmetric.
+_INERTIA = {"SymmetricMode": True, "Equil": False}
 
 
 @dataclass(frozen=True)
@@ -119,8 +135,8 @@ class RowDirector:
     ``pixel_centres_um``: the row's pixels (padding included for ``boundary="edge"``; ``pixels`` selects the
     pattern's own). ``residual`` (of the returned state), ``step_rad`` (the polishing step), ``iterations``,
     ``tolerance``: as :class:`~os_optics_lc.DirectorProfile`. ``energy``: the reduced discrete ``G / K11`` per unit
-    length along ``s_perp`` (dimensionless). ``min_eigenvalue``: the smallest of the reduced Hessian's eigenvalues
-    nearest zero, over ``h_s h_z`` (positive: a minimum). ``seconds``: the wall time of the solve."""
+    length along ``s_perp`` (dimensionless). ``min_eigenvalue``: the smallest eigenvalue of the reduced Hessian, over
+    ``h_s h_z`` (positive: a minimum; module docstring, *Solve*). ``seconds``: the wall time of the solve."""
 
     cell: Cell
     pitch_um: float
@@ -411,14 +427,19 @@ class _Row:
         return float(np.max(np.abs(grad)) / (self.hs * self.hz)) if grad.size else 0.0
 
 
+def _saddle_matrix(st: dict, beta: float, shift: float) -> sp.csc_matrix:
+    """``K(shift) = [[B - shift I, C], [C^T, -A / beta]]``, whose Schur complement on the tilts is ``H - shift I``."""
+
+    n = st["B"].shape[0]
+    top = st["B"] - shift * sp.identity(n, format="csc") if shift else st["B"]
+    return sp.bmat([[top, st["C"]], [st["C"].T, -st["A"] / beta]], format="csc")
+
+
 def _newton_factor(st: dict, beta: float, mu: float):
     """The LU factor of the saddle-point system ``[[B + mu I, C], [C^T, -A / beta]]`` (``None`` where singular)."""
 
-    n = st["B"].shape[0]
-    top = st["B"] + mu * sp.identity(n, format="csc") if mu else st["B"]
-    kkt = sp.bmat([[top, st["C"]], [st["C"].T, -st["A"] / beta]], format="csc")
     try:
-        return splu(kkt, permc_spec=_ORDERING, options=_SYMMETRIC)
+        return splu(_saddle_matrix(st, beta, -mu), permc_spec=_ORDERING, options=_SYMMETRIC)
     except RuntimeError:  # exactly singular
         return None
 
@@ -440,32 +461,135 @@ def _reduced_hessian(st: dict, beta: float) -> LinearOperator:
     return LinearOperator((n, n), matvec=matvec, dtype=float)
 
 
-def _stability(st: dict, beta: float, scale: float) -> tuple[float, np.ndarray]:
-    """The smallest of the reduced Hessian's eigenvalues nearest zero (over ``scale``) and its eigenvector."""
+def _dense_hessian(st: dict, beta: float) -> np.ndarray:
+    """``H`` as a dense symmetric matrix (small rows only)."""
+
+    dense = _reduced_hessian(st, beta) @ np.eye(st["B"].shape[0])
+    return 0.5 * (dense + dense.T)
+
+
+def _inertia(st: dict, beta: float, shift: float):
+    """How many eigenvalues of the reduced Hessian ``H`` lie below ``shift``, and the factor of ``K(shift)``; ``(None,
+    None)`` where the factor does not show it.
+
+    ``-A / beta`` is negative definite (``A`` is the discrete Gauss energy's matrix on the interior: positive
+    definite), so by Haynsworth's inertia additivity ``K(shift)`` has ``n`` negative eigenvalues plus one for each
+    eigenvalue of ``H`` below ``shift``. The factor takes diagonal pivots only, under a symmetric permutation and
+    without equilibration: ``P K P^T = L U`` with ``L`` unit lower triangular, so ``U = D L^T`` and the signs of
+    ``U``'s diagonal are ``K``'s inertia (Sylvester's law). It is read only where the permutation is symmetric, no
+    pivot is zero and the factor's normwise backward error on a probe is below ``INERTIA_BACKWARD_ERROR``."""
+
+    n = st["B"].shape[0]
+    kkt = _saddle_matrix(st, beta, shift)
+    try:
+        lu = splu(kkt, permc_spec=_ORDERING, diag_pivot_thresh=0.0, options=_INERTIA)
+    except RuntimeError:  # exactly singular: shift is an eigenvalue
+        return None, None
+    if not np.array_equal(lu.perm_r, lu.perm_c):
+        return None, None
+    pivots = lu.U.diagonal()
+    if not np.all(np.isfinite(pivots)) or np.any(pivots == 0):
+        return None, None
+    probe = np.cos(np.arange(2 * n))
+    rhs = kkt @ probe
+    solved = lu.solve(rhs)
+    norm = float(np.max(np.asarray(abs(kkt).sum(axis=1))))
+    backward = float(np.max(np.abs(kkt @ solved - rhs))) / (norm * float(np.max(np.abs(solved)))
+                                                             + float(np.max(np.abs(rhs))))
+    below = int(np.count_nonzero(pivots < 0)) - n
+    if not backward <= INERTIA_BACKWARD_ERROR or below < 0:
+        return None, None
+    return below, lu
+
+
+def _spectrum_floor(st: dict) -> float:
+    """A lower bound on ``H``'s eigenvalues: ``H = B + beta C A^-1 C^T >= B`` (the second term is positive
+    semidefinite), and Gershgorin's bound on ``B``."""
+
+    b = st["B"]
+    diag = b.diagonal()
+    off = np.asarray(abs(b).sum(axis=1)).ravel() - np.abs(diag)
+    return float(np.min(diag - off))
+
+
+def _nearest(op: LinearOperator, factor, n: int, shift: float, lanczos: bool = True) -> tuple[float, np.ndarray]:
+    """The eigenvalue of ``op`` nearest ``shift`` and its unit eigenvector: shift-invert Lanczos with the factor of
+    ``K(shift)``, or inverse iteration where Lanczos does not converge (no dense matrix: rows can have 1e4 nodes)."""
+
+    inv = LinearOperator((n, n), matvec=lambda v: _newton_solve(factor, np.ravel(v)), dtype=float)
+    v = np.linspace(1.0, 2.0, n)
+    if lanczos and n > 1:
+        try:
+            values, vectors = eigsh(op, k=1, sigma=shift, which="LM", OPinv=inv, tol=1e-10, v0=v)
+            return float(values[0]), vectors[:, 0]
+        except (ArpackError, ArpackNoConvergence):
+            pass
+    v /= np.linalg.norm(v)
+    for _ in range(INVERSE_ITERATIONS):
+        v = inv @ v
+        v /= np.linalg.norm(v)
+    return float(v @ (op @ v)), v
+
+
+def _dense_stability(st: dict, beta: float, scale: float) -> tuple[float, np.ndarray, int]:
+    n = st["B"].shape[0]
+    if n > DENSE_STABILITY_LIMIT:
+        raise RuntimeError(
+            f"the minimum check of the 2D director solve could not read the inertia of the saddle-point matrix "
+            f"({n} interior tilts, above the dense fallback's {DENSE_STABILITY_LIMIT})"
+        )
+    dense = _dense_hessian(st, beta)
+    values, vectors = np.linalg.eigh(dense)
+    return float(values[0] / scale), vectors[:, 0], int(np.count_nonzero(values < 0))
+
+
+def _stability(st: dict, beta: float, scale: float) -> tuple[float, np.ndarray, int]:
+    """The reduced Hessian's smallest eigenvalue (over ``scale``), its eigenvector and how many of its eigenvalues are
+    negative (0: a minimum).
+
+    The count is the inertia of ``K(0)`` (:func:`_inertia`). With none negative, the eigenvalue nearest zero is the
+    smallest; otherwise the shift goes below the whole spectrum (:func:`_spectrum_floor`), where the nearest is again
+    the smallest. The value is then confirmed by the inertia just below it (``EIGENVALUE_BRACKET``): where an
+    eigenvalue lies below, the smallest is found by bisection on the inertia instead. Where the inertia cannot be
+    read, a dense eigensolve stands in (up to ``DENSE_STABILITY_LIMIT`` tilts; a larger row raises)."""
 
     n = st["B"].shape[0]
     if n == 0:
-        return math.inf, np.zeros(0)
-    factor = _newton_factor(st, beta, 0.0)
-    if factor is None:
-        return 0.0, np.ones(n) / math.sqrt(n)
+        return math.inf, np.zeros(0), 0
+    negatives, factor = _inertia(st, beta, 0.0)
+    if negatives is None:
+        return _dense_stability(st, beta, scale)
+    floor = 0.0
+    if negatives:
+        diag = float(np.max(np.abs(st["B"].diagonal()))) or 1.0
+        floor = min(_spectrum_floor(st), 0.0) - 1e-6 * diag
+        below, factor = _inertia(st, beta, floor)
+        if below != 0:
+            return _dense_stability(st, beta, scale)
     op = _reduced_hessian(st, beta)
-    inv = LinearOperator((n, n), matvec=lambda v: _newton_solve(factor, np.ravel(v)), dtype=float)
-    k = min(STABILITY_EIGENVALUES, n - 1)
-    try:
-        if k < 1:
-            raise ArpackError(0)
-        values, vectors = eigsh(op, k=k, sigma=0.0, which="LM", OPinv=inv, tol=1e-10,
-                                v0=np.linspace(1.0, 2.0, n))
-    except (ArpackError, ArpackNoConvergence):
-        # inverse iteration: the eigenvalue of smallest modulus (no dense matrix: rows can have 1e4 nodes)
-        v = np.linspace(1.0, 2.0, n)
-        for _ in range(INVERSE_ITERATIONS):
-            v = inv @ v
-            v /= np.linalg.norm(v)
-        values, vectors = np.array([float(v @ (op @ v))]), v[:, None]
-    j = int(np.argmin(values))
-    return float(values[j] / scale), vectors[:, j]
+    value, vector = _nearest(op, factor, n, floor)
+    delta = EIGENVALUE_BRACKET * (abs(value) + 1e-6 * (float(np.max(np.abs(st["B"].diagonal()))) or 1.0))
+    if (value < 0) != (negatives > 0):
+        return _dense_stability(st, beta, scale)
+    below, _ = _inertia(st, beta, value - delta)
+    if below is None:
+        return _dense_stability(st, beta, scale)
+    if below:  # Lanczos missed the smallest: bisect on the inertia between the floor and value - delta
+        low, high = floor, value - delta
+        for _ in range(BISECTION_STEPS):
+            middle = 0.5 * (low + high)
+            count, _ = _inertia(st, beta, middle)
+            if count is None:
+                return _dense_stability(st, beta, scale)
+            low, high = (middle, high) if count == 0 else (low, middle)
+            if high - low <= EIGENVALUE_BRACKET * abs(high):
+                break
+        _, factor = _inertia(st, beta, low)
+        if factor is None:
+            return _dense_stability(st, beta, scale)
+        value, vector = _nearest(op, factor, n, low, lanczos=False)
+        value = min(max(value, low), high)
+    return float(value / scale), vector, negatives
 
 
 def bottom_potential(s_um: np.ndarray, centres_um: np.ndarray, voltages_v: np.ndarray, pitch_um: float,
@@ -563,9 +687,9 @@ def solve_director_row(
     beta, step_tol = row.beta, STEP_TOL_FACTOR * tol
     st = row.state(x, bottom)
     mu, iterations, restarts = 0.0, 0, 0
-    converged, newton, newton_step = False, None, math.inf
+    converged, newton, newton_step, polish = False, None, math.inf, 0.0
     residual = row.residual(st["grad"])
-    min_eig = math.nan
+    min_eig, negatives = math.nan, -1
     while True:
         residual = row.residual(st["grad"])
         factor = _newton_factor(st, beta, 0.0)
@@ -576,18 +700,24 @@ def solve_director_row(
         else:
             newton, newton_step, descent = None, math.inf, False
         if residual < tol or (descent and newton_step <= step_tol):
-            min_eig, mode = _stability(st, beta, row.hs * row.hz)
-            if min_eig > 0:
+            polish = 0.0
+            if newton is not None:  # polish, as solve_director does; the polished state is checked and returned
+                x, polish = x + newton, newton_step
+                st = row.state(x, bottom)
+                residual = row.residual(st["grad"])
+            min_eig, mode, negatives = _stability(st, beta, row.hs * row.hz)
+            if negatives == 0:
                 converged = True
                 break
             if restarts >= MAX_SADDLE_RESTARTS or iterations >= MAX_ITERATIONS:
                 break
-            # a saddle: leave it along the unstable mode, the way the pixels' own tilt goes
+            # a saddle: leave it along its most unstable mode, to the side where G is lower, and minimize again
             restarts += 1
-            direction = 1.0 if cell.mode == "ECB" else -1.0
-            mode = mode * np.sign(np.sum(mode)) if np.sum(mode) != 0 else mode
-            x = x + direction * SADDLE_PUSH_RAD * mode / np.max(np.abs(mode))
-            st = row.state(x, bottom)
+            push = SADDLE_PUSH_RAD * mode / np.max(np.abs(mode))
+            sides = [row.state(x + sign * push, bottom) for sign in (1.0, -1.0)]
+            side = 0 if sides[0]["value"] <= sides[1]["value"] else 1
+            x, st = x + (1.0, -1.0)[side] * push, sides[side]
+            mu = 0.0
             iterations += 1
             continue
         if iterations >= MAX_ITERATIONS:
@@ -621,22 +751,23 @@ def solve_director_row(
         if not accepted:
             break
     if not converged:
+        if negatives > 0:
+            raise RuntimeError(
+                f"the 2D director solve did not converge to a minimum: the reduced Hessian keeps {negatives} negative "
+                f"eigenvalue(s) (smallest {min_eig:.3e}) after {restarts} pushes along an unstable mode and "
+                f"{iterations} iterations"
+            )
         raise RuntimeError(
             f"the 2D director solve did not converge (residual {residual:.3e} > tol {tol:.1e} and Newton step "
-            f"{newton_step:.3e} rad > {step_tol:.2e} rad, smallest eigenvalue {min_eig:.3e}, after {iterations} "
-            "iterations)"
+            f"{newton_step:.3e} rad > {step_tol:.2e} rad, after {iterations} iterations)"
         )
-    if newton is not None:  # polish, as solve_director does
-        x = x + newton
-        st = row.state(x, bottom, hessian=False)
-        residual = row.residual(st["grad"])
     theta = st["theta"].reshape(n_s, n_z + 1)
     phi = st["phi"].reshape(n_s, n_z + 1)
     return RowDirector(
         cell=cell, pitch_um=pitch, electrode_gap_um=gap, axis_azimuth_deg=float(axis_azimuth_deg), k22_pn=k22_pn,
         pixel_voltages_v=volts, pixel_centres_um=centres, pixels=slice(pad, pad + own), s_start_um=s_start, s_um=s_um,
         u=np.linspace(0.0, 1.0, n_z + 1), tilt_rad=theta, potential_v=phi, bottom_v=bottom, converged=True,
-        residual=residual, step_rad=newton_step if math.isfinite(newton_step) else 0.0, iterations=iterations,
+        residual=residual, step_rad=polish, iterations=iterations,
         tolerance=tol, energy=float(st["value"]), min_eigenvalue=min_eig, seconds=time.perf_counter() - started,
     )
 
