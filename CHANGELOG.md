@@ -4,14 +4,18 @@
 
 Whole reflection matrices and sub-pixel fields for os-optics 0.19, tables at the setup's angle and temperature, absorbing
 cover layers and a report of what the engine's phase-only model leaves out. Part of the OS Optics 1.2 joint release. A
-call that uses none of the new options writes the same table values as 0.2.0; only the version in a table's `source`
-changes. The fixes below to `phase_only_fidelity`, the thermal model and the sub-pixel field concern parts that this
-release introduces.
+call that uses none of the new options writes the same table values as 0.2.0 for a material with `n_e > n_o`; only the
+version in a table's `source` changes. The fixes below to `phase_only_fidelity`, the thermal model and the sub-pixel
+field concern parts that this release introduces.
+
+Two changes affect 0.2.0 calls. A material whose `n_e` does not exceed `n_o` at the wavelength asked for is refused with a
+`ValueError`; 0.2.0 computed it. A `fit_stroke` that 0.2.0 ended at `n_e < n_o` now ends on `n_e = n_o`, with other
+fitted parameters and a larger residual.
 
 `coupling="include"`, `to_subpixel_field` and `with_subpixel_fields` need os-optics 0.19 or newer and raise
 `EngineSupportError` on an older engine. Everything else works with os-optics 0.15 and newer.
 
-Known limit: behind a strongly absorbing cover layer (seen with `extinction` 0.5 and 1 at 0.3 um thickness) the phase of
+Known limit: behind a strongly absorbing cover layer (seen with `extinction` 0.5 at 0.3 um and 1 at 0.1 um) the phase of
 neighbouring levels in a Berreman `lookup_table` can jump by about `2 pi`, which also makes `stroke_rad` wrong by whole
 turns; the complex reflection of each level is not affected. Thin films such as ITO are smooth. Check the level phases of
 such a stack before using its stroke (#36).
@@ -92,8 +96,8 @@ such a stack before using its stroke (#36).
 - **Fidelity and fit follow-ups (#50).** `phase_only_fidelity` refuses an `engine_table` that records no cell
   (`sampling["cell"]`, which `lookup_table` records): its alignment azimuth and mirror reflectance, which set the
   engine model's axes and normalization, could not be checked. `fit_stroke` rejects a trial step that makes
-  `n_e <= n_o` at a data wavelength, so the trust region shrinks, instead of aborting with `Material.indices`'
-  `ValueError` (near-zero strokes the declared dispersion cannot meet could do this). Its finite-difference Jacobian
+  `n_e <= n_o` at a data wavelength, so the trust region shrinks; 0.2.0 accepted such a step and could return
+  `n_e < n_o` (near-zero strokes the declared dispersion cannot meet could do this). Its finite-difference Jacobian
   steps towards the admissible side, so a fit near the limit (a negative fitted `ne_b_um2` or `ne_c_um4`, whose
   difference step points to smaller birefringence) no longer differences into the rejected-step residual, which had
   corrupted its singular values and uncertainties; the probes are not counted as rejected steps. A trust region
