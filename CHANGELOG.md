@@ -203,6 +203,17 @@
 
 ### Changed
 
+- **`fit_stroke` takes Berreman strokes on the table's branch (#66).** With `method="berreman"` each modelled stroke
+  was the difference of the two end levels' own `reflect()` phases, which behind a strong absorber are whole turns
+  apart (an ECB cell behind a 0.3 um absorber, `k = 0.3`: 18.5 rad at 532 nm for a stroke of 0.33 rad, and a fit of
+  `n_e` Cauchy `a` from its three strokes ended at 1.548 instead of 1.680). Each stroke is now taken on the branch a
+  two-level `lookup_table` chooses, continuous in voltage; where that table finds no regime the ends keep
+  `reflect()`'s branches, as before, and the statement says so. A Berreman stroke whose branch needs no turn is
+  unchanged bit for bit; each Berreman fit evaluation now costs about 30 to 45 times as much (the table's sampled check solves at least 7 more directors; a 3-wavelength one-parameter fit went from 0.18 s to 7.3 s). Jones
+  fits (the default) are unchanged. The `LookupTable` docs and `docs/MODEL_BOUNDARIES.md` now say plainly that a
+  step's midpoint check starts only where the zero's argument at its ends comes within the reach of a multiple of
+  `2 pi`, so an excursion beyond both ends by more than that inside one step is not checked, and state the cost of a
+  2- to 4-level table (about 10 to 16 times its levels alone, 0.1 to 0.2 s).
 - **`phase_only_fidelity` accepts an equal copy of `table` as `engine_table` (#58).** An `engine_table` that records
   no cell is still refused, unless it is `table` itself or an equal copy of it (the same wavelength, incidence and
   per-level arrays, bit for bit), which is the same table to the report; the check was on identity, so a copy without
