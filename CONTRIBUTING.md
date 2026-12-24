@@ -4,6 +4,8 @@ How to set up, test and structure a change is in the README
 ([Test from source](README.md#test-from-source), [Development](README.md#development)); releases and the documentation
 rules are in [RELEASING.md](RELEASING.md). This file holds the CI policy.
 
+Owner-authorized Developers can [manage issues within their assignment](AGENTS.md#github-issues) without further approval.
+
 ## CI policy and budget
 
 Choose any useful checks, including none. An authorized Developer can merge their own focused PR
