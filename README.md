@@ -123,8 +123,9 @@ These are the conventions of the os-optics `MODULATOR` model.
   branch test covers the mirror's layers and its extraordinary reflection (`LookupTable`, *Branch*). The values hold at
   every wavelength (no dispersion): a metal's index changes across the visible, so declare a cell per wavelength.
   `Mirror(..., wavelength_nm=633.0)` records the wavelength the indices hold at; a reflection or a table at another
-  wavelength then warns (`MirrorDispersionWarning`). `name` is a label: `phase_only_fidelity` compares mirrors
-  without it.
+  wavelength then warns (`MirrorDispersionWarning`, once per call and wavelength, at the caller). `name` is a label:
+  `phase_only_fidelity` compares mirrors without it, and its error on a mismatch names the layer or substrate that
+  differs.
 
   ```python
   from os_optics_lc import Layer, Mirror

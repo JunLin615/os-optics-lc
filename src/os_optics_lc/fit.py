@@ -48,7 +48,7 @@ from typing import Sequence
 import numpy as np
 from scipy.optimize import least_squares
 
-from .cell import Cauchy, Cell, DriveMap
+from .cell import Cauchy, Cell, DriveMap, _one_warning_per_call
 from .director import DEFAULT_N_Z, DEFAULT_TOL, solve_director
 from .optics import Method, reflect
 
@@ -274,6 +274,7 @@ class _Solver:
         return result, x_fit, evaluations
 
 
+@_one_warning_per_call
 def fit_stroke(
     cell: Cell,
     drive: DriveMap,

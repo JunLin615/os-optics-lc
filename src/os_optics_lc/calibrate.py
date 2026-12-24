@@ -123,7 +123,7 @@ from typing import Literal, Sequence
 import numpy as np
 from scipy.stats import chi2 as _chi2
 
-from .cell import Cauchy, Cell, DriveMap
+from .cell import Cauchy, Cell, DriveMap, _one_warning_per_call
 from .device import LookupTable, _solve_voltages, lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .fit import _BIREFRINGENCE, PARAMETER_SCALES, _cauchy_slopes, _combination, _Solver
@@ -670,6 +670,7 @@ def _valley_point(model: _Model, x: np.ndarray, step: np.ndarray, scales: np.nda
     return None
 
 
+@_one_warning_per_call
 def fit_cell(
     cell: Cell,
     drive: DriveMap,
@@ -1083,6 +1084,7 @@ def _followed(entry: tuple[str, float, float, float]) -> bool:
     return math.isfinite(entry[2]) and math.isfinite(entry[3])
 
 
+@_one_warning_per_call
 def table_uncertainty(
     calibration: CellCalibration,
     wavelength_nm: float,

@@ -220,3 +220,27 @@ def test_away_from_the_limit_the_jacobian_is_scipys_own(ecb_cell, monkeypatch, s
     assert own.parameters == theirs.parameters and own.rms_rad == theirs.rms_rad
     assert own.evaluations == theirs.evaluations
     assert np.array_equal(own.singular_values, theirs.singular_values)
+
+
+@pytest.mark.parametrize(("x", "lower", "upper"), [
+    ((45.0 - 1e-7, 0.5), (0.0, -np.inf), (math.nextafter(45.0, 0.0), np.inf)),  # an ECB pretilt at its upper bound
+    ((-0.5, 2.0), (-0.5 - 1e-9, -np.inf), (np.inf, np.inf)),  # a negative coefficient at its lower bound
+    ((-0.5, 45.0 - 1e-7), (-0.5 - 1e-9, 0.0), (np.inf, math.nextafter(45.0, 0.0))),  # both at once
+])
+def test_at_a_bound_the_jacobians_flipped_step_is_scipys(x, lower, upper):
+    # #74: no fit reaches a bound within one forward step, so the Jacobian's flip there was never compared with scipy's.
+    # Where scipy's "2-point" step would cross a bound (and the box has room on the other side), both take it the other
+    # way: fit_stroke's / fit_cell's Jacobian is scipy's, bit for bit.
+    from scipy.optimize._numdiff import approx_derivative
+
+    from os_optics_lc.fit import _FORWARD_STEP, _Solver
+
+    def residuals(v):
+        return np.array([math.sin(3 * v[0]) + v[1] ** 2, math.exp(0.01 * v[0] * v[1]), v[0] ** 3 - math.cos(v[1])])
+
+    x, lower, upper = (np.array(v, dtype=float) for v in (x, lower, upper))
+    step = _FORWARD_STEP * np.where(x >= 0, 1.0, -1.0) * np.maximum(1.0, np.abs(x))
+    assert np.any((x + step < lower) | (x + step > upper))  # some coordinate's unflipped step crosses its bound
+    solver = _Solver(residuals, 3, np.ones(2), lower, upper, lambda v: None, np.zeros((3, 2)), None)
+    theirs = approx_derivative(residuals, x, method="2-point", bounds=(lower, upper))
+    assert np.array_equal(solver.jacobian(x), theirs)
