@@ -15,16 +15,19 @@
   uncertainty, names the model's exact degeneracies (at one temperature, or with permittivities that shift in proportion
   to their values, the director depends on `K11`, `K33`, the permittivities and the drive only through `K33 / K11`,
   `eps_par / eps_perp` and `drive_scale^2 * eps_perp / K11`, or `(drive_scale * V + drive_offset_v)^2 * eps_perp / K11`
-  with a fitted offset; curves at several temperatures under a `Thermal` with permittivity slopes fix the common scale
+  with a fitted offset, `eps_perp / K11` with neither; curves at several temperatures under a `Thermal` with permittivity slopes fix the common scale
   only through those declared slopes, which the fit names in `thermal_slope_combinations` and states), says where the
   fit ends on or near a limit of the model, and gives the covariance over the constrained combinations, `chi2`, the
   degrees of freedom and a consistency test. `table_uncertainty(fit, wavelength_nm, ...)` carries the covariance to a
   table's per-level retardance, retardance relative to level 0 (the engine's `LEVEL_0` column) and amplitude (sigma
   points on the covariance's principal axes: the linear propagation at the one-sigma scale, with the covariances between
-  levels and a second-order check), says which unconstrained combinations the table moves along (`bounded`), and refuses
+  levels and a second-order check), says which unconstrained combinations the table moves along (`bounded`; an exact
+  degeneracy of the director at the curves' temperatures is probed along its exact, curved valley: shared by a table
+  at those temperatures, or stated with its real change where a table's temperature breaks it), and refuses
   a fit inconsistent with its declared sigma unless asked to scale the covariance.
   `os_optics_lc.engine.to_calibrated_phase_response` writes the calibrated table for the engine and states its
-  uncertainty in the `source` (the contract has no uncertainty field). Tests recover synthetic cells from noisy curves,
+  uncertainty in the `source` (the contract has no uncertainty field), propagated through the columns as written
+  (after an amplitude clip). Tests recover synthetic cells from noisy curves,
   check the one-sigma coverage of repeated noisy fits and the propagated table sigma against their spread (Monte Carlo),
   the degeneracies, wrapped data, temperatures, Berreman curves, and that full strokes alone give `fit_stroke`'s answer,
   on and off the birefringence limit. `fit_stroke`'s solver is now shared with `fit_cell` (`fit._Solver`) and gives

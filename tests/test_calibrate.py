@@ -129,13 +129,16 @@ def test_scaling_the_elastic_constants_and_permittivities_together_is_reported_a
     expected = np.array([12.0 / 1, 18.0 / 1, 15.0 / 0.5, 5.0 / 0.5]) / 30.0
     np.testing.assert_allclose(free, expected, atol=0.03)
     assert all(math.isinf(fit.sigma[n]) for n in fit.names)
-    assert "K33 / K11, eps_par / eps_perp and drive_scale^2 * eps_perp / K11" in fit.statement
+    # no drive parameter is fitted: the third combination is eps_perp / K11 at the declared voltages
+    assert "K33 / K11, eps_par / eps_perp and eps_perp / K11 (the level voltages as declared)" in fit.statement
+    assert "drive_scale" not in fit.statement
     assert "Not constrained" in fit.statement
     # a degeneracy of the director is one of every table: the table does not move along it
     uncertainty = table_uncertainty(fit, 633.0, levels=LEVELS)
-    assert uncertainty.bounded
+    assert uncertainty.bounded and uncertainty.exact_degeneracies == (True,)
     assert uncertainty.unconstrained[0][2] <= 1e-6
-    assert "shares that degeneracy" in uncertainty.statement
+    assert "is an exact degeneracy of the director" in uncertainty.statement
+    assert "that the table shares" in uncertainty.statement
 
 
 def test_a_drive_scale_with_both_permittivities_is_degenerate(ecb_cell, drive64):
@@ -145,6 +148,105 @@ def test_a_drive_scale_with_both_permittivities_is_degenerate(ecb_cell, drive64)
     free = fit.directions[-1] / fit.directions[-1][2]
     # eps / s^2: d eps = -2 eps ds / s, in scale steps (0.5 for eps, 0.01 for the scale)
     np.testing.assert_allclose(free, [-2 * 15.0 * 0.01 / 0.5, -2 * 5.0 * 0.01 / 0.5, 1.0], atol=0.03)
+    assert "an exact degeneracy of the director" in fit.statement
+    assert "drive_scale^2 * eps_perp / K11 at each temperature" in fit.statement
+
+
+def _exact_map_leaves_the_table(cell, drive, wavelength_nm, *, k=1.0, eps=1.0, scale=1.0, thermal=None,
+                                temperature_c=None):
+    """The largest change of the retardance when K11 and K33 are multiplied by ``k``, both permittivities by ``eps``
+    and the level voltages by ``scale`` (an exact degeneracy of the director when ``scale^2 * eps / k == 1``)."""
+
+    m = cell.material
+    mapped = dataclasses.replace(cell, material=dataclasses.replace(
+        m, k11_pn=k * m.k11_pn, k33_pn=k * m.k33_pn, eps_par=eps * m.eps_par, eps_perp=eps * m.eps_perp))
+    scaled = DriveMap(tuple(scale * v for v in drive.voltages_v), drive.kind)
+    if temperature_c is not None:
+        cell, mapped = at_temperature(cell, thermal, temperature_c), at_temperature(mapped, thermal, temperature_c)
+    a = lookup_table(cell, drive, wavelength_nm, levels=LEVELS)
+    b = lookup_table(mapped, scaled, wavelength_nm, levels=LEVELS)
+    return float(np.max(np.abs(a.retardance_rad - b.retardance_rad)))
+
+
+def test_a_curved_exact_degeneracy_is_shared_by_the_table_not_extrapolated(ecb_cell, drive64):
+    # Regression (#15 review): the free direction of (eps_par, eps_perp, drive_scale) is the exact valley eps / s^2
+    # against s, curved in the parameters; a linear probe one scale step along it saw the curvature (about 1e-5 rad
+    # per step), which a rounding sigma of about 1e5 steps then turned into "about 1 rad" in the engine source.
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.01, np.random.default_rng(3), wavelengths=(532.0,))
+    fit = fit_cell(ecb_cell, drive64, curves, fit=("eps_par", "eps_perp", "drive_scale"))
+    # the valley is exact: permittivities over lambda^2 with the drive scale times lambda change no table
+    assert _exact_map_leaves_the_table(fit.cell, fit.drive, 633.0, eps=1 / 1.3**2, scale=1.3) < 1e-12
+    for wavelength in (532.0, 633.0):
+        uncertainty = table_uncertainty(fit, wavelength, levels=LEVELS)
+        assert uncertainty.bounded and uncertainty.exact_degeneracies == (True,)
+        (_, sigma, change, amplitude), = uncertainty.unconstrained
+        assert math.isinf(sigma) and change < 1e-11 and amplitude < 1e-11
+        assert "exact degeneracy of the director" in uncertainty.statement
+        assert "that the table shares" in uncertainty.statement and "does not depend on it" in uncertainty.statement
+        assert "extrapolation" not in uncertainty.statement and "Not bounded" not in uncertainty.statement
+        note, compact = uncertainty.source_note(), uncertainty.source_note(compact=True)
+        assert "weak" not in note and "not bounded" not in note and "rad more" not in note
+        assert ("1 exact degeneracy(ies) of the model, unconstrained by the data, that the table does not depend "
+                "on") in note
+        assert "weak" not in compact and "unbounded" not in compact and "1 exact degen." in compact
+
+
+def test_exact_degeneracies_across_temperatures_are_shared_by_the_table(ecb_cell, drive64):
+    # Regression (#15 review): K11, K33, both permittivities and the drive scale from curves at two temperatures with
+    # relative elastic slopes and no permittivity slopes: two exact degeneracies (the K-and-eps scale, eps / s^2), which
+    # every table of the thermal model shares; the linear probe had written "about 0.1 rad" for them.
+    names = ("k11_pn", "k33_pn", "eps_par", "eps_perp", "drive_scale")
+    relative = Thermal(30.0, dk11_rel_dt=-0.01, dk33_rel_dt=-0.008, valid_c=(0.0, 60.0))
+    fit = fit_cell(ecb_cell, drive64, _thermal_curves(ecb_cell, drive64, relative, (5.0, 55.0), 0.005,
+                                                      np.random.default_rng(2)), fit=names, thermal=relative)
+    assert len(fit.constrained) == 3 and fit.statement.count("an exact degeneracy of the director") == 2
+    for k, eps, scale in ((1.3, 1.3, 1.0), (1.0, 1 / 1.3**2, 1.3)):
+        assert _exact_map_leaves_the_table(fit.cell, fit.drive, 633.0, k=k, eps=eps, scale=scale, thermal=relative,
+                                           temperature_c=40.0) < 1e-12
+    for temperature in (None, 40.0):
+        uncertainty = table_uncertainty(fit, 633.0, levels=LEVELS, temperature_c=temperature)
+        assert uncertainty.bounded and uncertainty.exact_degeneracies == (True, True)
+        assert all(math.isinf(s) and c < 1e-10 for _, s, c, _ in uncertainty.unconstrained)
+        assert "rad more" not in uncertainty.source_note() and "weak" not in uncertainty.source_note(compact=True)
+        assert "2 exact degeneracy(ies)" in uncertainty.source_note()
+
+
+def test_an_exact_degeneracy_the_tables_temperature_breaks_is_stated_along_its_exact_valley(ecb_cell, drive64):
+    # At one temperature under permittivity slopes the K-and-eps(T) scale is exact; a table at another temperature,
+    # where the slopes shift the permittivities by fixed amounts, does not share it. Its change is measured along the
+    # exact valley and stated as unbounded, never extrapolated with the fit's rounding sigma.
+    names = ("k11_pn", "k33_pn", "eps_par", "eps_perp")
+    sloped = Thermal(30.0, deps_par_dt=-0.05, deps_perp_dt=-0.005, valid_c=(0.0, 60.0))
+    fit = fit_cell(ecb_cell, drive64, _thermal_curves(ecb_cell, drive64, sloped, (55.0,), 0.005,
+                                                      np.random.default_rng(2)), fit=names, thermal=sloped)
+    assert len(fit.constrained) == 3
+    shared = table_uncertainty(fit, 633.0, levels=LEVELS, temperature_c=55.0)
+    assert shared.bounded and shared.exact_degeneracies == (True,) and shared.unconstrained[0][2] < 1e-11
+    broken = table_uncertainty(fit, 633.0, levels=LEVELS, temperature_c=40.0)
+    assert not broken.bounded and broken.exact_degeneracies == (True,)
+    (_, sigma, change, _), = broken.unconstrained
+    assert math.isinf(sigma) and change > 1e-3
+    assert "which the table's temperature (40 C, where the permittivity slopes" in broken.statement
+    assert "breaks: along its exact valley the table moves by up to" in broken.statement
+    assert "extrapolation" not in broken.statement
+    note = broken.source_note()
+    assert "rad more" not in note and "weak" not in note
+    assert "not bounded by the data along 1 exact degeneracy(ies) of the curves" in note
+    assert f"up to {change:.2g} rad per scale step" in note
+    # the change is that of the exact map: eps(55 C) and K scaled together, one scale step either way
+    m, dt = fit.cell.material, 55.0 - 30.0
+    at = np.array([m.k11_pn, m.k33_pn, m.eps_par + sloped.deps_par_dt * dt, m.eps_perp + sloped.deps_perp_dt * dt])
+    lam = 1.0 / np.linalg.norm(at / np.array([1.0, 1.0, 0.5, 0.5]))  # one scale step along the valley
+
+    def mapped(factor):
+        material = dataclasses.replace(
+            m, k11_pn=factor * m.k11_pn, k33_pn=factor * m.k33_pn,
+            eps_par=factor * at[2] - sloped.deps_par_dt * dt, eps_perp=factor * at[3] - sloped.deps_perp_dt * dt)
+        cell = at_temperature(dataclasses.replace(fit.cell, material=material), sloped, 40.0)
+        return lookup_table(cell, fit.drive, 633.0, levels=LEVELS).retardance_rad
+
+    direct = float(np.max(np.abs(mapped(1 + lam) - mapped(1 - lam)))) / 2
+    assert change == pytest.approx(direct, rel=0.02)
 
 
 def test_the_gap_with_the_birefringence_leaves_a_table_elsewhere_unbounded(ecb_cell, drive64):
@@ -457,3 +559,23 @@ def test_the_level0_sigma_is_that_of_the_written_level0_column_at_oblique_incide
     # the modulated-axis phase relative to level 0 has another sigma there: the test tells the two apart
     other = np.sqrt(np.sum(np.array(phases) ** 2, axis=0))
     assert np.max(np.abs(other[1:] / direct[1:] - 1)) > 0.02
+
+
+@engine
+def test_the_amplitude_sigma_is_that_of_the_written_clipped_amplitude(va_cell):
+    # Over a lossy mirror the Berreman amplitude overshoots sqrt(mirror_reflectance) at every level; "clip" writes 1
+    # there, so the engine table's amplitude carries no uncertainty, while the unclipped amplitude has one.
+    from os_optics_lc.engine import to_calibrated_phase_response
+
+    cell = dataclasses.replace(va_cell, mirror_reflectance=0.9)
+    drive = DriveMap.linear(16, 0.0, 6.0)
+    curves = _curves(cell, drive, tuple(range(16)), 0.02, np.random.default_rng(1), wavelengths=(532.0,),
+                     method="berreman", n_z=48)
+    fit = fit_cell(_with(cell, n_e=Cauchy(1.597, cell.material.n_e.b_um2)), drive, curves, fit=("ne_a",),
+                   method="berreman", n_z=48)
+    unclipped = table_uncertainty(fit, 532.0)
+    assert np.all(unclipped.amplitude_sigma > 0)
+    payload, written = to_calibrated_phase_response(fit, 532.0, amplitude_overshoot="clip", validate=False)
+    assert payload["amplitude"] == ["1"] * 16 and "amplitude clipped to 1 at 16 levels" in payload["source"]
+    assert np.all(written.amplitude_sigma == 0) and "amplitude 1-sigma up to 0" in payload["source"]
+    np.testing.assert_array_equal(written.retardance_sigma_rad, unclipped.retardance_sigma_rad)

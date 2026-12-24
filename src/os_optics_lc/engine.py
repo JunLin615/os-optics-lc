@@ -90,9 +90,10 @@ Calibrated table (issue #15). ``TabulatedPhaseResponseV1`` has a ``source`` text
 adapter does not change the contract. :func:`to_calibrated_phase_response` writes :func:`to_phase_response`'s table of
 the calibrated cell and drive (the same columns, bit for bit) and appends to the ``source`` the number of measured
 phases, the largest and the median one-sigma uncertainty of the written ``phase_rad`` (the retardance for
-``reference="ORTHOGONAL"``, the retardance relative to level 0 for ``"LEVEL_0"``), the largest one-sigma amplitude
-uncertainty, a covariance scaled by the misfit, the extrapolated change along weakly bounded parameter combinations,
-how many leave the table unbounded and whether a scale rests only on declared thermal slopes
+``reference="ORTHOGONAL"``, the retardance relative to level 0 for ``"LEVEL_0"``), the largest one-sigma uncertainty of
+the written amplitude (after any clip), a covariance scaled by the misfit, the extrapolated change along weakly bounded
+parameter combinations, how many leave the table unbounded (and, for an exact degeneracy of the curves that the table's
+temperature breaks, its change per scale step), how many exact degeneracies the table does not depend on and whether a scale rests only on declared thermal slopes
 (:func:`os_optics_lc.table_uncertainty`); where that would take the ``source`` past the contract's 500 characters, the
 same figures in fewer words. The per-level sigmas and the covariances between levels are returned beside the payload.
 The engine applies the table as exact.
@@ -411,10 +412,13 @@ def to_calibrated_phase_response(
     :class:`~os_optics_lc.calibrate.TableUncertainty` carries the per-level sigmas and covariances. ``data_kind`` stays
     ``INDEPENDENTLY_COMPUTED``: the entries are the model's, calibrated to measurements, not measured values. The
     uncertainty is that of the written columns, the modulated axis' retardance (or retardance relative to level 0) and
-    amplitude; with ``coupling="include"`` the other matrix elements carry none. ``inconsistent``: as for
-    :func:`~os_optics_lc.table_uncertainty`."""
+    amplitude as written (after an ``amplitude_overshoot="clip"`` clip of the amplitude, or with ``coupling="include"``
+    the scaling of an overshooting matrix, at the fit and at every sigma point, so a level clipped at all of them
+    carries no amplitude uncertainty; at oblique incidence with ``coupling="include"`` the written ``phase_rad`` is
+    ``N_aa``'s, relative to the b-b element); with ``coupling="include"`` the other matrix elements carry none.
+    ``inconsistent``: as for :func:`~os_optics_lc.table_uncertainty`."""
 
-    from .calibrate import CellCalibration, table_uncertainty
+    from .calibrate import CellCalibration, _table_uncertainty
 
     if not isinstance(calibration, CellCalibration):
         raise ValueError("calibration is the CellCalibration of os_optics_lc.fit_cell")
@@ -424,9 +428,20 @@ def to_calibrated_phase_response(
     if (thermal is None) != (temperature_c is None):
         raise ValueError("give both thermal and temperature_c, or neither (thermal defaults to the calibration's model)")
     cell = calibration.cell
-    uncertainty = table_uncertainty(calibration, wavelength_nm, drive=drive, incident=_incidence(cell, polar_deg,
-                                    azimuth_deg), thermal=thermal, temperature_c=temperature_c,
-                                    inconsistent=inconsistent)
+
+    def written(table):
+        # the phase and amplitude columns exactly as written (at every sigma point too): after the clip of an
+        # overshooting amplitude, or the scaling of an overshooting matrix (as "clip"; a "refuse" table that is
+        # written at all has none to clip, beyond the slack, and writes the same values)
+        if coupling == "include":
+            _, phase, amplitude, _, _ = _jones_values(table.sampling["cell"], table, "clip")
+        else:
+            phase, amplitude, _ = _scalar_values(table.sampling["cell"], table, "ORTHOGONAL", "clip")
+        return phase, amplitude
+
+    uncertainty = _table_uncertainty(calibration, wavelength_nm, drive=drive, levels=None,
+                                     incident=_incidence(cell, polar_deg, azimuth_deg), thermal=thermal,
+                                     temperature_c=temperature_c, inconsistent=inconsistent, written=written)
     table_drive = calibration.drive if drive is None else calibration.calibrated_drive(drive)
     payload = _phase_response(cell, table_drive, wavelength_nm, reference=reference, method=calibration.method,
                               n_z=calibration.n_z, tol=calibration.tol, validate=validate, polar_deg=polar_deg,

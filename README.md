@@ -358,7 +358,8 @@ print(u.retardance_sigma_rad.max(), u.statement)
   (in the scale steps of `CALIBRATION_SCALES`) with its one-sigma uncertainty, constrained when that is at most one
   step. Exact degeneracies of the model appear there: at one temperature the director depends on `K11`, `K33`,
   `eps_par`, `eps_perp` and the drive only through `K33 / K11`, `eps_par / eps_perp` and `drive_scale^2 * eps_perp /
-  K11` (`(drive_scale * V + drive_offset_v)^2 * eps_perp / K11` with a fitted offset), and the gap separates from
+  K11` (`(drive_scale * V + drive_offset_v)^2 * eps_perp / K11` with a fitted offset, `eps_perp / K11` with neither;
+  the statement prints the form for the fitted set), and the gap separates from
   `n_e` only at second order (one curve at 0.05 rad noise leaves `gap - n_e` unconstrained; at 0.01 rad it can
   constrain both). The director's degeneracies stay exact across temperatures only while the permittivities shift in
   proportion to their values: a `Thermal` with `deps_par_dt` / `deps_perp_dt` shifts them by fixed amounts, so curves
@@ -383,13 +384,19 @@ print(u.retardance_sigma_rad.max(), u.statement)
   (`level0_sigma_rad`, the `reference="LEVEL_0"` column; off normal incidence it differs from the modulated-axis phase
   relative to level 0) and the amplitude. Along each unconstrained combination it measures how far the table moves
   per scale step: a table that does not move shares the degeneracy, one that moves is `bounded=False`, and the
-  statement says by how much (and, for a finite sigma, about how much at that sigma, extrapolated). A
+  statement says by how much (and, for a finite sigma, about how much at that sigma, extrapolated). An exact
+  degeneracy of the director at the curves' temperatures carries no information (its finite sigma is rounding, `inf`
+  in the table's `unconstrained`, `exact_degeneracies` marks it) and its valley is curved (`eps / s^2` against `s`),
+  so it is probed along the exact valley, not the straight combination: a table at those temperatures does not depend
+  on it (`bounded`, stated as a shared exact degeneracy); a table at another temperature under permittivity slopes
+  can, and then the statement gives the real change along the valley per scale step, never an extrapolation. A
   Monte Carlo of repeated noisy fits in `tests/test_calibrate.py` checks the one-sigma coverage of the parameters and
   the propagated table sigma.
 - **To the engine.** `TabulatedPhaseResponseV1` has no uncertainty field, so
   `os_optics_lc.engine.to_calibrated_phase_response(fit, wavelength_nm, ...)` writes `to_phase_response`'s table of the
   calibrated cell and drive, appends the largest and median one-sigma phase uncertainty (of the written column, for
-  the table's `reference`), the largest amplitude uncertainty, the extrapolated change along a weakly bounded
+  the table's `reference`), the largest amplitude uncertainty (of the written amplitude, after any clip), the
+  extrapolated change along a weakly bounded
   combination, any unbounded one and a scale fixed only by declared thermal slopes to its `source`, and returns
   the `TableUncertainty` beside the payload. `data_kind` stays `INDEPENDENTLY_COMPUTED`.
 

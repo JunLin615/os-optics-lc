@@ -47,7 +47,8 @@ degeneracies of the model show up there, so a fit may name more parameters than 
   (as for strokes): the gap and ``n_e`` separate only through second-order effects;
 * at one temperature the director depends on the elastic constants, the permittivities and the drive only through
   ``K33 / K11``, ``eps_par / eps_perp`` and ``(drive_scale * V + drive_offset_v)^2 * eps_perp / K11`` for every level
-  voltage ``V`` (the Frank-Oseen energy over ``K11``; ``drive_scale^2 * eps_perp / K11`` without a fitted offset):
+  voltage ``V`` (the Frank-Oseen energy over ``K11``; ``drive_scale^2 * eps_perp / K11`` without a fitted offset,
+  ``eps_perp / K11`` without either; the fit statement names the form for the fitted parameters):
   scaling ``K11``, ``K33``, ``eps_par`` and ``eps_perp`` together, or the permittivities by ``1 / s^2`` and the drive
   scale and offset by ``s``, changes no phase. This stays exact across temperatures when the thermal model shifts the
   permittivities in proportion to their values (no ``deps_par_dt`` / ``deps_perp_dt``; the elastic constants'
@@ -86,7 +87,16 @@ unconstrained combination the table is evaluated one scale step either way: a ta
 table shares, as at a measured wavelength) is unaffected, one that moves is not bounded by the data along it
 (``bounded=False``; the stated sigma leaves that combination out), and the statement says by how much it moves per scale
 step and, for a combination with a finite sigma, about how much at that sigma (a linear extrapolation; the engine
-table's ``source`` carries that figure too).
+table's ``source`` carries that figure too). A combination along an exact degeneracy of the director at the curves'
+temperatures (*What the data constrain*) carries no information at all (its finite sigma from the fit is rounding:
+``inf`` in the table's statement, never extrapolated), and its valley is curved (``eps / s^2`` against ``s``, say), so
+a step along the straight combination would leave it at second order and a linear probe would take that curvature for
+a change of the table. Such a combination is probed along its exact valley instead (the step moved back, by Newton
+iterations, onto the parameters where every invariant the director depends on at the curves' temperatures keeps its
+value): a table at those temperatures does not depend on it (unchanged to rounding: the statement says it shares that
+exact degeneracy, ``bounded`` holds), while a table at another temperature under permittivity slopes (or under another
+thermal model) can, and then the statement gives the real change along the valley per scale step and ``bounded`` is
+false.
 """
 
 from __future__ import annotations
@@ -491,6 +501,59 @@ def _thermal_degeneracy(model: _Model, x: np.ndarray, scales: np.ndarray):
     return exact, ratio, vt[: len(ratio) - len(exact)]
 
 
+def _director_invariants(model: _Model, x: np.ndarray, conditions) -> np.ndarray:
+    """What the curves' and tables' quantities depend on through the fitted parameters, at each ``(thermal,
+    temperature_c)`` of ``conditions`` (``temperature_c`` ``None``: the cell as declared): the fitted parameters the
+    director does not depend on, then per condition ``log(K33 / K11)``, ``log(eps_par / eps_perp)``, ``s * sqrt(eps_perp
+    / K11)`` and ``o * sqrt(eps_perp / K11)`` at that temperature (:func:`_degenerate_directions`). Two points with the
+    same invariants give the same director, and so the same table, at those conditions (to rounding)."""
+
+    values = model.values(x)
+    cell = model.cell_of(values)
+    s, o = values.get("drive_scale", 1.0), values.get("drive_offset_v", 0.0)
+    out = [values[n] for n in model.names if n not in _DIRECTOR]
+    for thermal, t in conditions:
+        m = (cell if t is None else at_temperature(cell, thermal, t)).material
+        if min(m.k11_pn, m.k33_pn, m.eps_par, m.eps_perp) <= 0:
+            raise ValueError("an elastic constant or permittivity is not positive")
+        root = math.sqrt(m.eps_perp / m.k11_pn)
+        out += [math.log(m.k33_pn / m.k11_pn), math.log(m.eps_par / m.eps_perp), s * root, o * root]
+    return np.array(out, dtype=float)
+
+
+#: Newton iterations that put a step back on an exact degeneracy's (curved) valley, and the invariants' tolerance there.
+_VALLEY_ITERATIONS = 30
+_VALLEY_RTOL = 1e-13
+
+
+def _valley_point(model: _Model, x: np.ndarray, step: np.ndarray, scales: np.ndarray, conditions) -> np.ndarray | None:
+    """``x + step`` moved back onto the exact valley through ``x`` along which the invariants of
+    :func:`_director_invariants` at ``conditions`` keep their values at ``x`` (the smallest correction in scale steps,
+    by Newton iterations): a point of the model's exact degeneracy, not of its linearisation. ``None`` where the
+    iterations leave the model or do not converge."""
+
+    try:
+        target = _director_invariants(model, x, conditions)
+        y = x + step
+        tolerance = _VALLEY_RTOL * (1.0 + np.abs(target))
+        for _ in range(_VALLEY_ITERATIONS):
+            r = _director_invariants(model, y, conditions) - target
+            if np.all(np.abs(r) <= tolerance):
+                return y
+            h = 1e-6
+            jac = np.empty((len(r), len(y)))
+            for j in range(len(y)):
+                e = np.zeros(len(y))
+                e[j] = h * scales[j]
+                jac[:, j] = (_director_invariants(model, y + e, conditions)
+                             - _director_invariants(model, y - e, conditions)) / (2 * h)
+            delta = np.linalg.lstsq(jac, -r, rcond=None)[0]
+            y = y + delta * scales
+    except ValueError:
+        return None
+    return None
+
+
 def fit_cell(
     cell: Cell,
     drive: DriveMap,
@@ -683,8 +746,14 @@ def _statement(model, names, values, cell, solver, uncertainties, vt, determined
                      "through second-order effects (the dispersion shape, n_eff nonlinearity, interface ripple).")
     director = [n for n in names if n in _DIRECTOR]
     if director:
-        drive_form = ("(drive_scale * V + drive_offset_v)^2 * eps_perp / K11" if "drive_offset_v" in names
-                      else "drive_scale^2 * eps_perp / K11")
+        drive_form = {  # the drive's form for the fitted drive parameters (V: each level's declared voltage)
+            (True, True): "(drive_scale * V + drive_offset_v)^2 * eps_perp / K11",
+            (True, False): "drive_scale^2 * eps_perp / K11",
+            (False, True): "(V + drive_offset_v)^2 * eps_perp / K11",
+            (False, False): "eps_perp / K11 (the level voltages as declared)",
+        }["drive_scale" in names, "drive_offset_v" in names]
+        if "drive_offset_v" in names:
+            drive_form += " for each level's declared voltage V"
         line = ("The director depends on K11, K33, eps_par, eps_perp and the drive only through K33 / K11, "
                 f"eps_par / eps_perp and {drive_form} at each temperature: ")
         if not slope_combinations:
@@ -764,7 +833,9 @@ class TableUncertainty:
       ``level0_sigma_rad``: of ``retardance_rad - retardance_rad[0]`` (the engine table's ``phase_rad`` with
       ``reference="LEVEL_0"``; at normal incidence, or in the planes of the two axes, also of ``phase_rad -
       phase_rad[0]``, since the orthogonal axis' phase then does not depend on the level); ``amplitude_sigma``: of
-      ``amplitude / sqrt(mirror_reflectance)`` (the engine's amplitude, before any clip);
+      ``amplitude / sqrt(mirror_reflectance)`` (the engine's amplitude, before any clip; the uncertainty that
+      :func:`os_optics_lc.engine.to_calibrated_phase_response` returns is that of the columns it writes, after its
+      clip or scaling);
     * ``retardance_covariance``, ``level0_covariance``, ``amplitude_covariance``: the levels x levels covariances (the
       entries are correlated: they share the fitted parameters);
     * ``second_order_rad`` (of the retardance): per level, the root sum square over the constrained combinations of
@@ -772,8 +843,11 @@ class TableUncertainty:
       combinations whose two sigma points were both taken (``one_sided`` counts the others; ``nan`` where none
       was);
     * ``unconstrained``: per unconstrained combination ``(combination, one sigma in scale steps, largest change of the
-      retardance per scale step, largest change of the amplitude per scale step)``; ``bounded``: whether every one of
-      them leaves the table within ``DEGENERATE_TABLE_CHANGE`` per scale step;
+      retardance per scale step, largest change of the amplitude per scale step)``; ``exact_degeneracies``: per
+      unconstrained combination, whether it is an exact degeneracy of the director at the curves' temperatures (its
+      sigma is then ``inf``, the data carry no information along it, and the changes are measured along its exact
+      valley); ``bounded``: whether every one of them leaves the table within ``DEGENERATE_TABLE_CHANGE`` per scale
+      step;
     * ``covariance_scale``: 1, or the ``chi2 / dof`` the covariance was scaled by (``inconsistent="scale"``);
     * ``one_sided``: how many constrained combinations reached the model's limit on one side;
     * ``thermal_slopes``: the calibration fixes a combination only through the declared permittivity slopes
@@ -797,6 +871,7 @@ class TableUncertainty:
     data_count: int
     statement: str
     thermal_slopes: bool = False
+    exact_degeneracies: tuple[bool, ...] = ()
 
     def phase_sigma_rad(self, reference: str = "ORTHOGONAL") -> np.ndarray:
         """The one-sigma uncertainty of the engine table's ``phase_rad`` for ``reference``."""
@@ -813,10 +888,15 @@ class TableUncertainty:
         note would take the ``source`` past the contract's 500 characters)."""
 
         phase = self.phase_sigma_rad(reference)
-        moving = [u for u in self.unconstrained if not _flat(u)]
+        flags = self.exact_degeneracies or (False,) * len(self.unconstrained)
+        # an exact degeneracy (infinite sigma: no extrapolation) is shared by the table or broken by its conditions
+        shared = sum(1 for u, e in zip(self.unconstrained, flags) if e and _flat(u))
+        broken = [u for u, e in zip(self.unconstrained, flags) if e and not _flat(u)]
+        moving = [u for u, e in zip(self.unconstrained, flags) if not e and not _flat(u)]
         weak = [u for u in moving if math.isfinite(u[1])]
         extrapolated = _figure(max(u[1] * u[2] for u in weak)) if weak else ""
         unbounded = len(moving) - len(weak)
+        per_step = _figure(max(u[2] for u in broken)) if broken else ""
         if compact:
             note = (f"; fit_cell, {self.data_count} phases: phase 1-sigma <= {_figure(np.max(phase))} rad (median "
                     f"{_figure(np.median(phase))}), amplitude <= {_figure(np.max(self.amplitude_sigma))}")
@@ -826,6 +906,10 @@ class TableUncertainty:
                 note += f", {len(weak)} weak comb. ~{extrapolated} rad at 1-sigma"
             if unbounded:
                 note += f", {unbounded} unbounded comb."
+            if shared:
+                note += f", {shared} exact degen. table does not depend on"
+            if broken:
+                note += f", {len(broken)} exact degen. broken here, unbounded, ~{per_step} rad/step"
             if self.thermal_slopes:
                 note += ", K/eps scale from thermal slopes"
             return note
@@ -839,6 +923,12 @@ class TableUncertainty:
                      "at their 1-sigma (extrapolated, not in the figures above)")
         if unbounded:
             note += f"; not bounded by the data along {unbounded} unconstrained parameter combination(s)"
+        if shared:
+            note += (f"; {shared} exact degeneracy(ies) of the model, unconstrained by the data, that the table does "
+                     "not depend on")
+        if broken:
+            note += (f"; not bounded by the data along {len(broken)} exact degeneracy(ies) of the curves that the "
+                     f"table's temperature or thermal model breaks (up to {per_step} rad per scale step along them)")
         if self.thermal_slopes:
             note += "; K and eps scale fixed only by the declared thermal slopes"
         return note
@@ -873,6 +963,16 @@ def table_uncertainty(
 
     A calibration whose data are not consistent with the model (``consistent=False``) is refused (``ValueError``)
     unless ``inconsistent="scale"``, which multiplies the covariance by ``chi2 / dof`` and says so."""
+
+    return _table_uncertainty(calibration, wavelength_nm, drive=drive, levels=levels, incident=incident,
+                              thermal=thermal, temperature_c=temperature_c, inconsistent=inconsistent)
+
+
+def _table_uncertainty(calibration, wavelength_nm, *, drive, levels, incident, thermal, temperature_c, inconsistent,
+                       written=None) -> TableUncertainty:
+    """:func:`table_uncertainty`; ``written``: a function of a table giving the columns as written, ``(phase relative
+    to the orthogonal axis, amplitude)`` (:func:`os_optics_lc.engine.to_calibrated_phase_response`: after its clip or
+    scaling), in place of the table's retardance and ``amplitude / sqrt(mirror_reflectance)``."""
 
     if inconsistent not in ("refuse", "scale"):
         raise ValueError("inconsistent is 'refuse' or 'scale'")
@@ -917,6 +1017,9 @@ def table_uncertainty(
                             method=calibration.method, n_z=calibration.n_z, tol=calibration.tol)
 
     def entries(table: LookupTable) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if written is not None:
+            phase, amplitude = written(table)
+            return phase, phase - phase[0], amplitude
         reflectance = math.sqrt(table.sampling["cell"].mirror_reflectance)
         # exactly the engine's columns (os_optics_lc.engine._scalar_values): the retardance, and the retardance
         # relative to level 0 (not the modulated-axis phase relative to level 0: the orthogonal axis' phase depends on
@@ -935,11 +1038,13 @@ def table_uncertainty(
     determined = [i for i in range(len(names)) if calibration.uncertainties[i] <= 1.0]
     free = [i for i in range(len(names)) if i not in determined]
 
-    def side(direction: np.ndarray, sign: float) -> tuple[float, tuple | None]:
+    def side(direction: np.ndarray, sign: float, valley=None) -> tuple[float, tuple | None]:
         h = 1.0
         for _ in range(SIGMA_POINT_HALVINGS + 1):
             x = x_fit + sign * h * direction
-            if admissible(x):
+            if valley is not None:  # back onto the exact valley of a degeneracy
+                x = _valley_point(model, x_fit, sign * h * direction, scales, valley)
+            if x is not None and admissible(x):
                 return h, entries(table_at(x))
             h *= 0.5
         return 0.0, None
@@ -974,33 +1079,50 @@ def table_uncertainty(
     # nan where it could not be checked: every constrained combination one-sided (no combination: no second order)
     second_order = (np.sqrt(np.sum(np.array(two_sided) ** 2, axis=0)) if two_sided else
                     np.full(n, np.nan) if second else np.zeros(n))
-    unconstrained = []
+    # The exact degeneracies of the director at the curves' temperatures: the data carry no information along them
+    # (a finite sigma there is rounding), so the table is probed along their exact (curved) valley, not along the
+    # linear direction, whose curvature a linear probe would take for a change of the table.
+    curve_conditions = tuple((model.thermal, t) for t in dict.fromkeys(c.temperature_c for c in model.curves))
+    exact = (_degenerate_directions(model, x_fit, scales, tuple(t for _, t in curve_conditions))
+             if any(n in _DIRECTOR for n in names) else np.zeros((0, len(names))))
+    unconstrained, degenerate = [], []
     for i in free:
-        step = calibration.directions[i] * scales
-        hp, tp = side(step, 1.0)
-        hm, tm = side(step, -1.0)
+        direction = calibration.directions[i]
+        along = exact @ direction if len(exact) else np.zeros(0)
+        is_exact = bool(len(exact)) and float(np.linalg.norm(along)) > 0.999
+        if is_exact:
+            projected = exact.T @ along
+            step = projected / np.linalg.norm(projected) * scales
+            hp, tp = side(step, 1.0, curve_conditions)
+            hm, tm = side(step, -1.0, curve_conditions)
+        else:
+            step = direction * scales
+            hp, tp = side(step, 1.0)
+            hm, tm = side(step, -1.0)
         if tp is None and tm is None:
             change = (math.inf, math.inf)
         else:
             parts = [((tp[q] - tm[q]) / (hp + hm) if tp is not None and tm is not None else
                       (tp[q] - t0[q]) / hp if tp is not None else (t0[q] - tm[q]) / hm) for q in (0, 2)]
             change = tuple(float(np.max(np.abs(p))) for p in parts)
-        unconstrained.append((_combination(calibration.directions[i], names, CALIBRATION_SCALES),
-                              float(calibration.uncertainties[i]), change[0], change[1]))
+        unconstrained.append((_combination(direction, names, CALIBRATION_SCALES),
+                              math.inf if is_exact else float(calibration.uncertainties[i]), change[0], change[1]))
+        degenerate.append(is_exact)
     bounded = all(_flat(u) for u in unconstrained)
-    statement = _table_statement(calibration, wavelength_nm, temperature_c, sigmas, second_order,
-                                 unconstrained, bounded, scale, one_sided)
+    statement = _table_statement(calibration, wavelength_nm, thermal, temperature_c, sigmas, second_order,
+                                 unconstrained, degenerate, bounded, scale, one_sided)
     return TableUncertainty(
         wavelength_nm=float(wavelength_nm), levels=centre.levels, table=centre, retardance_sigma_rad=sigmas[0],
         level0_sigma_rad=sigmas[1], amplitude_sigma=sigmas[2], retardance_covariance=cov[0], level0_covariance=cov[1],
         amplitude_covariance=cov[2], second_order_rad=second_order, unconstrained=tuple(unconstrained),
         bounded=bounded, covariance_scale=float(scale), one_sided=one_sided, data_count=calibration.data_count,
         statement=statement, thermal_slopes=bool(calibration.thermal_slope_combinations),
+        exact_degeneracies=tuple(degenerate),
     )
 
 
-def _table_statement(calibration, wavelength_nm, temperature_c, sigmas, second_order, unconstrained,
-                     bounded, scale, one_sided) -> str:
+def _table_statement(calibration, wavelength_nm, thermal, temperature_c, sigmas, second_order, unconstrained,
+                     degenerate, bounded, scale, one_sided) -> str:
     retardance, level0, amplitude = sigmas
     lines = [
         f"Table at {wavelength_nm:g} nm" + ("" if temperature_c is None else f" and {temperature_c:g} C")
@@ -1023,8 +1145,34 @@ def _table_statement(calibration, wavelength_nm, temperature_c, sigmas, second_o
     if one_sided:
         lines.append(f"{one_sided} combination(s) reach a limit of the model within one sigma on one side: their "
                      "contribution is a one-sided difference.")
-    for combination, sigma, change, amp in unconstrained:
+    curve_temperatures = {c.temperature_c for c in calibration.curves}
+    for (combination, sigma, change, amp), is_exact in zip(unconstrained, degenerate):
         reach = "no information" if math.isinf(sigma) else f"one sigma {sigma:.3g} scale steps"
+        if is_exact:
+            head = (f"The unconstrained combination {combination} is an exact degeneracy of the director at the "
+                    "curves' temperatures (the data carry no information along it; a finite sigma the fit gives it "
+                    "is rounding)")
+            if change <= DEGENERATE_TABLE_CHANGE and amp <= DEGENERATE_TABLE_CHANGE:
+                lines.append(f"{head} that the table shares: along its exact valley the table changes by at most "
+                             f"{_figure(change)} rad (amplitude {_figure(amp)}) per scale step, rounding, so the table "
+                             "does not depend on it.")
+            else:
+                other = thermal is not calibration.thermal
+                if temperature_c in curve_temperatures:
+                    why = "the table's thermal model (not the fit's)" if other else "the table's conditions"
+                else:
+                    t = (f"{temperature_c:g} C" if temperature_c is not None else
+                         "the declared cell's own temperature")
+                    slopes = thermal is not None and (thermal.deps_par_dt or thermal.deps_perp_dt)
+                    why = (f"the table's temperature ({t}" + (" under a thermal model other than the fit's" if other
+                                                             else "")
+                           + (", where the permittivity slopes shift the permittivities by fixed amounts" if slopes
+                              else "") + ")")
+                lines.append(f"{head}, which {why} breaks: along its exact valley the table moves by up to "
+                             f"{change:.3g} rad (amplitude {_figure(amp)}) per scale step, so the data do not bound it "
+                             "there and the stated sigma leaves it out; fix a parameter of it, or measure at the "
+                             "table's temperature.")
+            continue
         if change <= DEGENERATE_TABLE_CHANGE and amp <= DEGENERATE_TABLE_CHANGE:
             lines.append(f"The table does not move along the unconstrained combination {combination} ({reach}): it "
                          "shares that degeneracy.")
