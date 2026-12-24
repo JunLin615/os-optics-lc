@@ -233,7 +233,8 @@ def phase_only_fidelity(
                          "alignment azimuth and mirror reflectance, which set the engine model's axes and "
                          "normalization, cannot be checked")
     if given is not None and (given.alignment_azimuth_deg != cell.alignment_azimuth_deg
-                              or given.mirror_reflectance != cell.mirror_reflectance):
+                              or given.mirror_reflectance != cell.mirror_reflectance
+                              or given.mirror != cell.mirror):
         raise ValueError("engine_table belongs to a cell of another alignment azimuth or mirror reflectance: the engine "
                          "model's axes and normalization would differ")
     if engine_table is None:
@@ -302,6 +303,7 @@ def phase_only_fidelity(
             "alignment_azimuth_deg": cell.alignment_azimuth_deg,
             "mirror_reflectance": cell.mirror_reflectance,
             "cover_layers": len(cell.cover_layers),
+            "mirror": None if cell.mirror is None else cell.mirror.name,
             "incident_index": cell.incident_index_at(table.wavelength_nm),
             "n_z": table.directors[0].n_z if table.directors else None,
             "engine_table": {

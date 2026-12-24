@@ -1,6 +1,7 @@
 """os-optics-lc: liquid-crystal cell physics for reflective phase modulators (LCOS).
 
-* :mod:`~os_optics_lc.cell`: :class:`Material`, :class:`Cell`, :class:`DriveMap` (declared inputs).
+* :mod:`~os_optics_lc.cell`: :class:`Material`, :class:`Cell`, :class:`Layer`, :class:`Mirror`, :class:`DriveMap`
+  (declared inputs).
 * :func:`solve_director`: 1D Frank-Oseen director of an untwisted ECB / VA cell with the self-consistent field.
 * :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at polar angles up
   to 80 deg, short of total internal reflection in the stack).
@@ -20,7 +21,7 @@ device frame, fields normalized to an ideal mirror at the reference plane.
 """
 
 from ._version import __version__
-from .cell import EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, freedericksz_threshold_v
+from .cell import EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, Mirror, freedericksz_threshold_v
 from .device import LookupTable, PatternField, PhaseBranchWarning, lookup_table, pattern_field
 from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
@@ -39,6 +40,7 @@ __all__ = [
     "Layer",
     "LookupTable",
     "Material",
+    "Mirror",
     "PatternField",
     "PhaseBranchWarning",
     "PhaseOnlyFidelity",

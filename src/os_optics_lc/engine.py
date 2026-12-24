@@ -27,7 +27,10 @@ default): a pattern then reproduces the library's field up to the common factor 
 (:func:`os_optics_lc.pattern_field` with ``phase_reference="ORTHOGONAL"`` returns exactly that field).
 ``reference="LEVEL_0"`` subtracts the first level's value instead (phase 0 at level 0, like a ``LINEAR`` response); it
 loses the relative phase of the two axes. Amplitudes are ``|R_aa| / sqrt(mirror_reflectance)``, so the table's
-amplitude times the model's ``reflectance`` reproduces the reflected power.
+amplitude times the model's ``reflectance`` reproduces the reflected power. A cell with a declared multilayer mirror
+(``Cell.mirror``) keeps ``mirror_reflectance`` at 1: the model's ``reflectance`` is 1 and each table's amplitudes carry
+the stack's reflection at its own wavelength (the phase-only model then reflects the orthogonal axis without the
+mirror's loss: :func:`os_optics_lc.phase_only_fidelity` reports it, ``coupling="include"`` writes it).
 
 Table resolution. ``phase_rad`` (rad) and ``amplitude`` are written on a fixed decimal grid of
 :data:`TABLE_QUANTUM` = ``1e-9`` (round half to even of the exact binary value), not to 15 significant digits. The grid
