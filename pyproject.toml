@@ -39,6 +39,13 @@ dependencies = [
 engine = ["os-optics>=0.15,<0.20"]
 test = ["pytest>=8"]
 
+[project.urls]
+Homepage = "https://opensci-optics.com/"
+Documentation = "https://github.com/JunLin615/os-optics-lc#readme"
+Source = "https://github.com/JunLin615/os-optics-lc"
+Issues = "https://github.com/JunLin615/os-optics-lc/issues"
+Changelog = "https://github.com/JunLin615/os-optics-lc/blob/main/CHANGELOG.md"
+
 [tool.hatch.version]
 path = "src/os_optics_lc/_version.py"
 

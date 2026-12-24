@@ -113,6 +113,9 @@
   per-level arrays, bit for bit), which is the same table to the report; the check was on identity, so a copy without
   `sampling["cell"]` was refused. The 0.3.0 entry on `fit_stroke` now says that fits which never meet the limit keep
   their numbers, and that their statement gains the one-sided line where a birefringence is within one sigma of it.
+- **Project links in the package metadata (#78).** `pyproject.toml` declares `[project.urls]` (homepage,
+  documentation, source, issues and changelog, as os-optics-kit does), so the wheel's metadata carries `Project-URL`
+  entries and the next release's PyPI page links the repository, its issues and this changelog.
 
 ### Changed
 
