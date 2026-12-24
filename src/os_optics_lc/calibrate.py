@@ -65,13 +65,16 @@ degeneracies of the model show up there, so a fit may name more parameters than 
   degenerate with ``ne_a`` (declare it from a separate measurement). Nothing constrains the cell beyond the measured
   levels, wavelengths and temperatures but the model's form (the Cauchy dispersion, the declared thermal model).
 
-The singular values of exact degeneracies are rounding, so where there are several their singular vectors are
-arbitrary mixtures of them (the director's and the dispersion's, say), and no one of them need lie along either. The
-fit therefore classifies the span of the unconstrained singular vectors as a whole: the principal angles between it
-and the model's analytic exact null space (each kind: the director's at the curves' temperatures, the dispersion's at
-their wavelengths) give the exact degeneracies within it, named in the null space's own basis (no information: a
-finite sigma there is rounding); the rest of the span holds the weakly constrained combinations, rediagonalized on the
-Gauss-Newton matrix restricted to it.
+In the finite-difference Jacobian the singular values of exact degeneracies are not 0 but at the finite-difference
+or solver level (sigma of about ``1e4`` to ``1e7`` scale steps), and larger where the model is not smooth; their
+singular vectors can mix with each other (the director's and the dispersion's, say) and with constrained
+combinations, and at a very small declared sigma such a singular value can even exceed one. The fit therefore projects
+the model's analytic exact null space (each kind: the director's at the curves' temperatures, the dispersion's at
+their wavelengths) out of the Jacobian before it splits the parameter space: the SVD is taken on the null space's
+orthogonal complement, and the exact degeneracies are unconstrained with singular value 0 (sigma ``inf``). The span of
+the unconstrained directions is then classified as a whole: the principal angles between it and each kind of exact
+null space give the exact degeneracies within it, named in the null space's own basis (no information); the rest of
+the span holds the weakly constrained combinations, rediagonalized on the Gauss-Newton matrix restricted to it.
 
 A fit that ends on or within one sigma of a limit of the model (a parameter's bound in the solver, such as a pretilt
 of 0, or the drive's 0 V for a fitted scale or offset) is stated: the uncertainties there are cut off, not symmetric.
@@ -100,8 +103,8 @@ one scale step either way: a table that does not move (a degeneracy the table sh
 unaffected, one that moves is not bounded by the data along it (``bounded=False``; the stated sigma leaves that
 combination out), and the statement says by how much it moves per scale step and, for a weak combination with a finite
 sigma, about how much at that sigma (a linear extrapolation; the engine table's ``source`` carries that figure too).
-An exact degeneracy of the model at the curves' conditions carries no information at all (its finite sigma from the fit
-is rounding: ``inf`` in the table's statement, never extrapolated), and its valley can be curved (``eps / s^2`` against
+An exact degeneracy of the model at the curves' conditions carries no information at all (projected out of the
+Jacobian: sigma ``inf``, never extrapolated), and its valley can be curved (``eps / s^2`` against
 ``s``, say), so a step along the straight combination would leave it at second order and a linear probe would take that
 curvature for a change of the table. Such a combination is probed along its exact valley instead (the step moved back,
 by Newton iterations, onto the parameters where every invariant the curves depend on keeps its value: the director's
@@ -576,12 +579,13 @@ def _free_basis(model: _Model, x: np.ndarray, scales: np.ndarray, directions: np
     """A basis of the span of the unconstrained singular vectors ``directions[free]``: ``[(unit vector in scale steps,
     kind, one sigma in scale steps)]``, the genuinely weak combinations first, then the model's exact degeneracies.
 
-    Singular values at the rounding level are not separated by the SVD: their singular vectors are arbitrary mixtures
-    of the exact degeneracies they span (the director's and the dispersion's, say), so no single one need lie along
-    either. The span is therefore classified as a whole: the principal angles between it and each kind of exact null
-    space (:func:`_exact_null_space`) give the exact degeneracies within it, in the null space's own basis (kind
-    ``"director"`` or ``"dispersion"``, sigma ``inf``: the data carry no information along them, a finite singular value
-    there is rounding), and its complement within the span holds the weak combinations, rediagonalized on the
+    Small singular values (0 for the exact degeneracies :func:`_split` projected out, the finite-difference or solver
+    level for a direction near one) are not separated by the SVD: their singular vectors are arbitrary mixtures of the
+    directions they span (the director's and the dispersion's exact degeneracies, say), so no single one need lie
+    along either. The span is therefore classified as a whole: the principal angles between it and each kind of exact
+    null space (:func:`_exact_null_space`) give the exact degeneracies within it, in the null space's own basis (kind
+    ``"director"`` or ``"dispersion"``, sigma ``inf``: the data carry no information along them), and its complement
+    within the span holds the weak combinations, rediagonalized on the
     Gauss-Newton matrix restricted to it (kind ``None``; their sigma is that matrix's, ``inf`` where it vanishes). With
     no exact degeneracy in the span, the singular vectors themselves, with their sigma."""
 
@@ -730,6 +734,32 @@ def _initial_value(cell: Cell, name: str) -> float:
             "eps_perp": m.eps_perp, "drive_scale": 1.0, "drive_offset_v": 0.0}[name]
 
 
+def _split(jac: np.ndarray, null_space: list[tuple[str, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
+    """The singular values (one per parameter, descending) and right singular vectors (rows, scale steps) of the
+    finite-difference Jacobian ``jac`` (in scale steps) with the model's exact null space projected out first
+    (module docstring, *What the data constrain*): the SVD is taken on its orthogonal complement, and the exact
+    degeneracies follow as the last rows with singular value 0. In ``jac`` itself they are not exactly 0 but at the
+    finite-difference or solver level (and where the model is not smooth, larger), so they could mix with, or at a
+    small declared sigma pass for, constrained combinations."""
+
+    width = jac.shape[1]
+    rows = [r for _, r in null_space if len(r)]
+    null = np.vstack(rows) if rows else np.zeros((0, width))
+    if len(null):
+        _, _, basis = np.linalg.svd(null, full_matrices=True)
+        complement = basis[len(null):]
+    else:
+        complement = np.eye(width)
+    sing = np.zeros(width)
+    if len(complement):
+        _, values, w = np.linalg.svd(jac @ complement.T, full_matrices=True)
+        sing[: len(values)] = values
+        directions = w @ complement
+    else:
+        directions = np.zeros((0, width))
+    return sing, np.vstack([directions, null])
+
+
 def _calibration(model: _Model, solver: _Solver, names, initial, x_fit, result, evaluations, offsets) -> CellCalibration:
     scales = solver.scales
     values = model.values(x_fit)
@@ -737,9 +767,7 @@ def _calibration(model: _Model, solver: _Solver, names, initial, x_fit, result, 
     weighted, residuals, fitted_offsets, turns = model.fit_terms(quantities)
     chi2 = float(sum(np.sum(r**2) for r in weighted))
     jac = solver.jacobian(x_fit) * scales
-    _, sing, vt = np.linalg.svd(jac, full_matrices=True)
-    sing_all = np.zeros(len(names))
-    sing_all[: len(sing)] = sing
+    sing_all, vt = _split(jac, _exact_null_space(model, x_fit, scales))
     with np.errstate(divide="ignore"):
         uncertainties = np.where(sing_all > 0, 1.0 / np.where(sing_all > 0, sing_all, 1.0), np.inf)
     determined = [i for i in range(len(names)) if uncertainties[i] <= 1.0]
@@ -831,7 +859,7 @@ def _statement(model, names, values, cell, solver, uncertainties, vt, determined
     wavelengths = sorted({c.wavelength_nm for c in curves})
     temperatures = sorted({c.temperature_c for c in curves if c.temperature_c is not None})
     n_exact = len(exact)
-    # the free span in a basis of the model's exact degeneracies (no information: a finite sigma there is rounding)
+    # the free span in a basis of the model's exact degeneracies (no information: projected out of the Jacobian)
     # and the weakly constrained rest (fitted, so each takes up to one degree of freedom too)
     weak = sum(1 for _, kind, u in basis if kind is None and math.isfinite(u))
     lines = [
@@ -1008,10 +1036,13 @@ class TableUncertainty:
             return self.level0_sigma_rad
         raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
 
-    def source_note(self, reference: str = "ORTHOGONAL", *, compact: bool = False) -> str:
+    def source_note(self, reference: str = "ORTHOGONAL", *, compact: bool = False, minimal: bool = False) -> str:
         """A short statement of the uncertainty for an engine table's ``source`` (printable ASCII); ``compact``: the
         same figures in fewer words (:func:`os_optics_lc.engine.to_calibrated_phase_response` uses it where the full
-        note would take the ``source`` past the contract's 500 characters)."""
+        note would take the ``source`` past the contract's 500 characters; it can reach about 310 characters with
+        every flag); ``minimal``: where even that would, the largest phase and amplitude sigma, a scaled covariance,
+        the weak combinations' extrapolated change and how many combinations leave the table unbounded, in at most
+        about 130 characters."""
 
         phase = self.phase_sigma_rad(reference)
         flags = self.exact_degeneracies or (False,) * len(self.unconstrained)
@@ -1026,6 +1057,16 @@ class TableUncertainty:
         extrapolated = _figure(max(u[1] * u[2] for u in weak)) if weak else ""
         unbounded = len(moving) - len(weak)
         per_step = _figure(max(u[2] for u in broken)) if broken else ""
+        if minimal:
+            note = (f"; fit_cell: phase 1-sigma <= {_figure(np.max(phase))} rad, amplitude <= "
+                    f"{_figure(np.max(self.amplitude_sigma))}")
+            if self.covariance_scale != 1:
+                note += f", cov x{self.covariance_scale:.3g}"
+            if weak:
+                note += f", weak ~{extrapolated} rad"
+            if unbounded + len(broken) + unfollowed:
+                note += f", {unbounded + len(broken) + unfollowed} comb. unbounded"
+            return note
         if compact:
             note = (f"; fit_cell, {self.data_count} phases: phase 1-sigma <= {_figure(np.max(phase))} rad (median "
                     f"{_figure(np.median(phase))}), amplitude <= {_figure(np.max(self.amplitude_sigma))}")
@@ -1110,6 +1151,21 @@ def table_uncertainty(
                               thermal=thermal, temperature_c=temperature_c, inconsistent=inconsistent)
 
 
+def _dispersion_hint(model: _Model, x: np.ndarray, scales: np.ndarray, wavelength_nm: float) -> str:
+    """Why a calibrated cell can be refused away from the curves' wavelengths: with more fitted Cauchy terms of ``n_e``
+    than measured wavelengths, the data leave ``n_e`` free elsewhere (``""`` otherwise)."""
+
+    _, wavelengths = _data_conditions(model)
+    dispersion = dict(_exact_null_space(model, x, scales))["dispersion"]
+    if not len(dispersion) or wavelength_nm in wavelengths:
+        return ""
+    terms = sum(1 for n in model.names if n in _CAUCHY)
+    measured = ", ".join(f"{w:g}" for w in wavelengths)
+    return (f"; the fit has {terms} Cauchy terms of n_e for {len(wavelengths)} measured wavelength(s) ({measured} "
+            "nm), so the data fix n_e only there and the fitted dispersion can end anywhere along that exact "
+            "degeneracy: fit fewer Cauchy terms, or add curves at more wavelengths")
+
+
 def _table_uncertainty(calibration, wavelength_nm, *, drive, levels, incident, thermal, temperature_c, inconsistent,
                        written=None) -> TableUncertainty:
     """:func:`table_uncertainty`; ``written``: a function of a table giving the columns as written, ``(phase relative
@@ -1169,8 +1225,17 @@ def _table_uncertainty(calibration, wavelength_nm, *, drive, levels, incident, t
         return (table.retardance_rad, table.retardance_rad - table.retardance_rad[0], table.amplitude / reflectance)
 
     if not admissible(x_fit):
+        reason = ""
+        try:
+            cell = model.cell_of(model.values(x_fit))
+            if temperature_c is not None:
+                cell = at_temperature(cell, thermal, temperature_c)
+            cell.material.indices(wavelength_nm)
+        except ValueError as error:
+            reason = f" ({error})"
         raise ValueError(f"the calibrated cell is not admitted at {wavelength_nm:g} nm"
-                         + ("" if temperature_c is None else f" and {temperature_c:g} C"))
+                         + ("" if temperature_c is None else f" and {temperature_c:g} C") + reason
+                         + _dispersion_hint(model, x_fit, scales, wavelength_nm))
     centre = table_at(x_fit)
     t0 = entries(centre)
     n = len(t0[0])
@@ -1223,7 +1288,7 @@ def _table_uncertainty(calibration, wavelength_nm, *, drive, levels, incident, t
                     np.full(n, np.nan) if second else np.zeros(n))
     # The free span in a basis of the model's exact degeneracies at the curves' conditions (the director's at their
     # temperatures, the dispersion's at their wavelengths) and the weak rest (_free_basis): the data carry no
-    # information along an exact one (a finite sigma there is rounding), so it is probed along its exact (curved)
+    # information along an exact one (projected out of the Jacobian), so it is probed along its exact (curved)
     # valley, not along the straight direction, whose curvature a linear probe would take for a change of the table;
     # a weak one is probed along the straight direction.
     valley = _data_conditions(model)
@@ -1288,13 +1353,13 @@ def _table_statement(calibration, wavelength_nm, thermal, temperature_c, sigmas,
         reach = "no information" if math.isinf(sigma) else f"one sigma {sigma:.3g} scale steps"
         if kind == "director":
             head = (f"The unconstrained combination {combination} is an exact degeneracy of the director at the "
-                    "curves' temperatures (the data carry no information along it; a finite sigma the fit gives it "
-                    "is rounding)")
+                    "curves' temperatures (the data carry no information along it: it is projected out of the "
+                    "finite-difference Jacobian, where its singular value is only at the finite-difference level)")
         elif kind == "dispersion":
             head = (f"The unconstrained combination {combination} is an exact degeneracy of the n_e dispersion at the "
                     f"curves' wavelength(s) ({measured} nm: the phases depend on the fitted Cauchy coefficients only "
-                    "through n_e there; the data carry no information along it, a finite sigma the fit gives it is "
-                    "rounding)")
+                    "through n_e there; the data carry no information along it: it is projected out of the "
+                    "finite-difference Jacobian, where its singular value is only at the finite-difference level)")
         if not (math.isfinite(change) and math.isfinite(amp)):
             where = "its exact valley" if kind else "it"
             lines.append((head if kind else f"Along the unconstrained combination {combination} ({reach})")
@@ -1307,8 +1372,8 @@ def _table_statement(calibration, wavelength_nm, thermal, temperature_c, sigmas,
         if kind:
             if change <= DEGENERATE_TABLE_CHANGE and amp <= DEGENERATE_TABLE_CHANGE:
                 lines.append(f"{head} that the table shares: along its exact valley the table changes by at most "
-                             f"{_figure(change)} rad (amplitude {_figure(amp)}) per scale step, rounding, so the table "
-                             "does not depend on it.")
+                             f"{_figure(change)} rad (amplitude {_figure(amp)}) per scale step, solver level, so the "
+                             "table does not depend on it.")
                 continue
             if kind == "dispersion":
                 why = (f"the table's wavelength ({wavelength_nm:g} nm)" if wavelength_nm not in curve_wavelengths

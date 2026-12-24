@@ -264,7 +264,8 @@ pattern = with_subpixel_fields(pattern, [to_subpixel_field(samples, "field.npy")
 together, and its width should come from a measurement (a grating's efficiency) or a 2D cell calculation. For a
 pattern that varies along one axis, `subpixel_samples(..., fringing_um=0.0, director_2d=Director2D())` computes that
 calculation instead: the row's 2D x-z director and fringing field (`solve_director_row`), each sample reflecting as its
-own column (an 8-pixel row at the defaults takes under a second). `step_crosstalk(cell, drive, wavelength,
+own column (an 8-pixel row at the defaults takes about 0.5 to 4.5 s single-threaded on a 4-core cloud container,
+longest for high-contrast ECB gratings; see the model limits). `step_crosstalk(cell, drive, wavelength,
 [(from_level, to_level)], pitch_um=...)` reads how far that transition reaches (10-90 % width and a fitted phase
 smoothing length, about 2.7 um and 0.95 um for a 1 V to 5 V step of the synthetic VA cell at 3.74 um pitch) and
 `pattern_efficiency(cell, drive, wavelength, pitch_um=..., target_phase_rad=...)` a periodic row's efficiency into its
@@ -420,14 +421,15 @@ print(u.retardance_sigma_rad.max(), u.statement)
   relative to level 0) and the amplitude. Along each unconstrained combination it measures how far the table moves
   per scale step: a table that does not move shares the degeneracy, one that moves is `bounded=False`, and the
   statement says by how much (and, for a weak combination with a finite sigma, about how much at that sigma,
-  extrapolated). An exact degeneracy of the model at the curves' conditions (the director's at their temperatures,
-  the dispersion's at their wavelengths) carries no information (its finite sigma is rounding, `inf` in the table's
-  `unconstrained`, `exact_degeneracies` marks it) and its valley can be curved (`eps / s^2` against `s`), so it is
-  probed along the exact valley, not the straight combination: a table at those conditions does not depend on it
-  (`bounded`, stated as a shared exact degeneracy); a table at another wavelength (the dispersion's), or at another
-  temperature under permittivity slopes (the director's), can, and then the statement gives the real change along the
-  valley per scale step, never an extrapolation. A combination the table could not be followed along is stated as
-  such and unbounded, with no figure. A
+  extrapolated). An exact degeneracy of the model at the curves' conditions (the director's at their temperatures, the
+  dispersion's at their wavelengths) carries no information (it is projected out of the finite-difference Jacobian
+  before the constrained / unconstrained split, where its singular value is only at the finite-difference or solver
+  level: sigma `inf`, also in the table's `unconstrained`, `exact_degeneracies` marks it) and its valley can be curved
+  (`eps / s^2` against `s`), so it is probed along the exact valley, not the straight combination: a table at those
+  conditions does not depend on it (`bounded`, stated as a shared exact degeneracy); a table at another wavelength
+  (the dispersion's), or at another temperature under permittivity slopes (the director's), can, and then the
+  statement gives the real change along the valley per scale step, never an extrapolation. A combination the table
+  could not be followed along is stated as such and unbounded, with no figure. A
   Monte Carlo of repeated noisy fits in `tests/test_calibrate.py` checks the one-sigma coverage of the parameters and
   the propagated table sigma.
 - **To the engine.** `TabulatedPhaseResponseV1` has no uncertainty field, so
@@ -541,8 +543,11 @@ interval 0.680 to 0.800, about 30 s): the 633 nm stroke fails in 6.5 % of the ce
   that reaches the target (bracketed on the grid, then solved with the director at that voltage); `drive_v`, the
   largest over the wavelengths, and `drive()` give the drive to hand `to_modulator_model` with the cell. Leakage
   (`conversion`, the share of the reflected power in the polarization orthogonal to the incident one), axis coupling,
-  the phase-only field error and the amplitude ripple are maxima over the whole budget. Each target gives a relative
-  margin; a cell is feasible when none is negative.
+  the phase-only field error and the amplitude ripple are maxima over the whole budget, or with
+  `Targets(limits_over="drive")` over the operating range `[v_min, drive_v]` (the cell's own table of the budget's
+  voltages below `drive_v` and `drive_v` itself, one more table per wavelength), which feasibility and the
+  `"conversion"` and `"field_error"` ranks then follow. Each target gives a relative margin; a cell is feasible when
+  none is negative.
 - **Search** (`search_cells`). An enumeration, not an optimizer: every candidate at every gap of the grid, the edges
   of each feasible gap window refined (regula falsi on the smallest margin) to `gap_tol_um`, the feasible designs
   ranked by `rank` (default `"drive_v"`; also `"margin"`, `"relaxation_time_s"`, `"conversion"`, `"field_error"`). A
@@ -556,12 +561,15 @@ interval 0.680 to 0.800, about 30 s): the 633 nm stroke fails in 6.5 % of the ce
   (with a `Thermal` model). The incident polarization stays the nominal cell's, so an alignment error shows as
   leakage, which is quadratic in it: the sensitivities are central differences with their curvatures, and the
   predicted spread keeps the curvature term. A pretilt error across the substrate plane (ECB) or the normal (VA) is the
-  mirrored tilt with the azimuth turned by 180 deg, the same director; any other cell the model refuses is an invalid
-  sample and fails. The Monte Carlo draws with `numpy.random.default_rng(seed)`, so a run is reproduced by its seed and
-  its first `n` samples are those of a run of `n` (`yield_at(n)`); it reports the yield, its binomial standard error
-  and Wilson interval, the pass fraction per target, which parameter dominates each metric (`dominant`), and per sample
-  also the uncalibrated `phase_error_rad`: how far the nominal table's phases are off for that cell
-  (`Targets.max_phase_error_rad` can limit it).
+  mirrored tilt with the azimuth turned by 180 deg, the same director; any other cell the model refuses, or whose
+  evaluation it refuses (a `ValueError`), is an invalid sample and fails. The Monte Carlo draws with
+  `numpy.random.default_rng(seed)`, so a run is reproduced by its seed and its first `n` samples are those of a run of
+  `n` (`yield_at(n)`); it reports the yield, its binomial standard error and Wilson interval, the pass fraction per
+  target, which parameter dominates each metric (`dominant`), and per sample also the uncalibrated `phase_error_rad`:
+  how far the nominal table's phases are off for that cell (`Targets.max_phase_error_rad` can limit it). A yield over
+  both the stroke targets and `max_phase_error_rad` mixes two scenarios: the stroke counts what each device's own
+  calibrated look-up table can use, the phase error what the nominal table gets wrong uncalibrated (`target_yield`
+  gives each target's share on its own).
 - **Costs.** One evaluation is about 50 ms per wavelength with the Jones method at the defaults (80 to 160 ms with the
   Berreman method). A search costs one per candidate and grid gap plus about 2 to 15 per refined edge; a tolerance
   analysis `2 + 2 P + samples` for `P` declared parameters.

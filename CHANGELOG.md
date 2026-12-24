@@ -123,12 +123,30 @@
   `1 / V` approach to `lambda / (2 delta_n)`, the analytic response-time edge, independent finite differences and the
   leakage `sin^2(2 delta) sin^2(Gamma / 2)` of a turned retarder (`tests/test_design.py`). Costs: about 50 ms per
   wavelength and evaluation (Jones, defaults). Every existing function, default and table is unchanged.
+- **`Targets(limits_over="drive")` (#77).** The leakage, coupling, field error and ripple limits (and those metrics)
+  can be taken over the operating range `[v_min, drive_v]` of a cell that reaches every stroke, from its own table
+  there (the budget's voltages below `drive_v` and `drive_v` itself), so feasibility and the `"conversion"` and
+  `"field_error"` ranks follow it. The default (`"budget"`) and its results are unchanged; `CellPerformance.sampling`
+  records `limits_over`.
 - **`Mirror.wavelength_nm` and `MirrorDispersionWarning` (#69).** A mirror may state the wavelength its indices hold at;
   a reflection, a table or `Mirror.reflection_coefficient` at another wavelength then warns, since the indices are not
   dispersive. `None` (default) checks nothing, and the reflection is unchanged either way.
+- **`escapes="both"` for the 2D director (#84).** `solve_director_row(..., escapes="both")` and
+  `Director2D(escapes="both")` follow both sides of every saddle's unstable mode, minimize each and return the lower
+  minimum (one more minimization per saddle met). The high-contrast ECB grating of the tests (1 V / 5 V, 3.74 um) then
+  ends at `G / K11 = -254.857` instead of `-254.778`. The default (`"lower"`) and its results are unchanged; the
+  sub-pixel field records `escapes` in `sampling["director_2d"]`, and the engine `source` names `"both"`.
 
 ### Fixed
 
+- **2D director follow-ups (#84).** A row that reaches `MAX_ITERATIONS` after a saddle push now says it did not
+  converge (and how many pushes it made), not that it "keeps N negative eigenvalue(s)" of an earlier stationary point.
+  The polishing Newton step is kept only where it leaves the residual below `tol` or below the converged state's;
+  otherwise the converged state is returned (`step_rad` 0). The inertia factor is checked on two probe vectors instead
+  of one. The documented cost of an 8-pixel row is now a measured range (0.5 to 4.5 s single-threaded on a 4-core
+  container, not "about 0.6 s" or "under a second"), the uniform pattern's default-grid difference "up to about
+  0.023" (it reached 0.0229 for ECB), and `docs/MODEL_BOUNDARIES.md` says ECB gratings tilt both below 0 and past
+  90 deg in the gaps and that the minimum returned is not always the lowest. No default result changes.
 - **A negative-zero extinction no longer picks the growing root (#69).** `Mirror(..., substrate_extinction=-0.0)`
   passed validation and made `Im(N^2) = -0`; past a lossless substrate's critical angle `cmath.sqrt` then took the
   growing root and the reflection came out as the conjugate of the `k = 0` one. `Mirror` and `Layer` now store a
@@ -152,6 +170,19 @@
   round-trip precision, so values that differ beyond ten significant digits no longer print alike. An equal copy of
   `table` that records no cell now reports `table`'s own labels in
   `inputs["engine_table"]` (its `method` could read otherwise).
+- **Calibration and design follow-ups (#77).** `fit_cell` projects the model's analytic exact null space out of the
+  finite-difference Jacobian before it splits constrained from unconstrained combinations: an exact degeneracy now has
+  singular value 0 (sigma `inf`) instead of a finite-difference one, which at a small declared sigma could exceed one
+  and count it as constrained (eps_par, eps_perp and the drive scale at sigma `1e-7` rad: 3 constrained, now 2), and a
+  constrained direction no longer carries a component along it. Constrained sigmas otherwise change only at the
+  finite-difference level. The texts no longer call those singular values rounding. `to_calibrated_phase_response`
+  falls back to a minimal note (`source_note(minimal=True)`, at most about 130 characters) where even the compact one
+  would take the `source` past 500 characters, instead of failing validation. A calibrated cell refused at another
+  wavelength, with more `n_e` Cauchy terms than measured wavelengths, says why. `tolerance_analysis` counts a sample
+  whose evaluation raises `ValueError` as invalid instead of aborting, and evaluates each sensitivity step once (it
+  evaluated it once per metric: `2 + 2 P + samples` evaluations, as documented; the results are unchanged). The docs
+  say that a yield over the stroke targets and `max_phase_error_rad` mixes the calibrated and uncalibrated scenarios,
+  and that the whole-budget limits are conservative only at the grid's voltages.
 
 ### Changed
 

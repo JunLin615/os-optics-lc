@@ -693,3 +693,70 @@ def test_the_amplitude_sigma_is_that_of_the_written_clipped_amplitude(va_cell):
     assert payload["amplitude"] == ["1"] * 16 and "amplitude clipped to 1 at 16 levels" in payload["source"]
     assert np.all(written.amplitude_sigma == 0) and "amplitude 1-sigma up to 0" in payload["source"]
     np.testing.assert_array_equal(written.retardance_sigma_rad, unclipped.retardance_sigma_rad)
+
+
+# ------------------------------------------------------------------------------------------- follow-ups of #75 / #76
+
+
+def test_exact_degeneracies_are_projected_out_before_the_split_at_any_declared_sigma(ecb_cell, drive64):
+    # #77: eps_par, eps_perp and the drive scale from noiseless curves at one wavelength have one exact degeneracy of
+    # the director (eps / s^2). Its finite-difference singular value is not 0, and at a declared sigma of 1e-7 rad it
+    # came out above one, so the degeneracy was counted as constrained. Projected out first, it has singular value 0
+    # and stays unconstrained at every sigma.
+    from os_optics_lc.calibrate import CALIBRATION_SCALES, _exact_null_space
+
+    for sigma in (1e-2, 1e-7):
+        curves = _curves(ecb_cell, drive64, LEVELS, sigma, wavelengths=(532.0,))
+        fit = fit_cell(ecb_cell, drive64, curves, fit=("eps_par", "eps_perp", "drive_scale"))
+        assert len(fit.constrained) == 2 and len(fit.unconstrained) == 1
+        assert fit.singular_values[-1] == 0.0 and math.isinf(fit.uncertainties[-1])
+        assert fit.singular_values[1] > 1.0
+        scales = np.array([CALIBRATION_SCALES[n] for n in fit.names])
+        (null,) = dict(_exact_null_space(fit._model, fit._x(), scales))["director"]
+        assert abs(float(fit.directions[-1] @ null)) == pytest.approx(1.0, abs=1e-12)
+        assert np.max(np.abs(fit.directions[:2] @ null)) < 1e-12
+        assert "an exact degeneracy of the director" in fit.statement
+
+
+def test_a_source_with_every_flag_falls_back_to_the_minimal_note(ecb_cell, drive64):
+    # #77: the compact note can reach about 310 characters; with Berreman at oblique incidence and a temperature the
+    # source then passed 500 and validation raised. The minimal note keeps it within the contract.
+    from os_optics_lc.engine import SOURCE_MAX_CHARS, _phase_response
+
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.01, np.random.default_rng(3), wavelengths=(532.0,))
+    fit = fit_cell(ecb_cell, drive64, curves, fit=("eps_par", "eps_perp", "drive_scale"))
+    base = table_uncertainty(fit, 532.0, levels=LEVELS)
+    every = dataclasses.replace(
+        base, covariance_scale=12.3, thermal_slopes=True,
+        unconstrained=(("a", 0.5, 0.1, 0.1), ("b", math.inf, 0.1, 0.1), ("c", math.inf, 1e-9, 1e-9),
+                       ("d", math.inf, 0.1, 0.1), ("e", math.inf, math.nan, math.nan)),
+        exact_degeneracies=(False, False, True, True, False))
+    notes = tuple(every.source_note("LEVEL_0", **kw) for kw in ({}, {"compact": True}, {"minimal": True}))
+    assert len(notes[1]) > 300 and len(notes[2]) <= 130
+    assert notes[2].startswith("; fit_cell: phase 1-sigma <= ") and notes[2].endswith(", 3 comb. unbounded")
+    assert "cov x12.3" in notes[2] and "weak ~" in notes[2]
+    thermal = Thermal(25.0, dn_e_dt=-3e-4, valid_c=(0.0, 60.0))
+    kw = {"reference": "LEVEL_0", "method": "berreman", "n_z": 32, "tol": 1e-10, "validate": False,
+          "polar_deg": 12.345678, "azimuth_deg": 180.0, "amplitude_overshoot": "clip", "thermal": thermal,
+          "temperature_c": 31.123456, "coupling": "omit"}
+    plain = _phase_response(fit.cell, DriveMap.linear(8, 0.0, 5.0), 532.0, **kw)["source"]
+    assert len(plain) + len(notes[1]) > SOURCE_MAX_CHARS
+    source = _phase_response(fit.cell, DriveMap.linear(8, 0.0, 5.0), 532.0, note=notes, **kw)["source"]
+    assert source == plain + notes[2] and len(source) <= SOURCE_MAX_CHARS
+
+
+def test_a_cell_refused_away_from_the_measured_wavelength_says_why(ecb_cell, drive64):
+    # #77: two Cauchy terms of n_e from curves at one wavelength fix n_e only there; along that exact degeneracy the
+    # birefringence can close at another wavelength, and the refusal says so.
+    curves = _curves(ecb_cell, drive64, LEVELS, 0.01, np.random.default_rng(3), wavelengths=(532.0,))
+    fit = fit_cell(ecb_cell, drive64, curves, fit=("ne_a", "ne_b_um2"))
+    a, b = fit.parameters["ne_a"], fit.parameters["ne_b_um2"]
+    shift = -0.1 - b  # along the valley: n_e at 532 nm kept
+    moved = dataclasses.replace(fit, parameters={"ne_a": a - shift / 0.532**2, "ne_b_um2": b + shift})
+    n_e = fit._model.cell_of(moved.parameters).material.n_e
+    assert n_e.index(532.0) == pytest.approx(fit.cell.material.n_e.index(532.0), abs=1e-12)
+    assert n_e.index(400.0) < 1.5
+    with pytest.raises(ValueError, match="does not exceed n_o .* at 400") as error:
+        table_uncertainty(moved, 400.0, levels=LEVELS)
+    assert "2 Cauchy terms of n_e for 1 measured wavelength(s) (532 nm)" in str(error.value)
+    assert "fit fewer Cauchy terms, or add curves at more wavelengths" in str(error.value)

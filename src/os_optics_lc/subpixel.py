@@ -49,12 +49,12 @@ a row that repeats itself). ``fringing_um`` is then 0 and ``voltage_step_v`` ``N
 are as for the Gaussian; the solved samples follow as one row per sample along the axis, each with its column's
 bottom potential as its voltage and its modulated phase put within ``pi`` of its own pixel's level phase. A uniform
 pattern reproduces the per-pixel field within ``1e-8`` where the table and the row use the same ``n_z``; at the
-defaults (table ``n_z`` 128, :class:`~os_optics_lc.Director2D` ``n_z`` 32) they differ by the 1D discretization, about
-0.01 to 0.02 in the Jones elements for the test suite's synthetic VA and ECB cells. What this does not
-model: patterns that vary along both axes, twist and in-plane rotation of the azimuth (held at the alignment's; exact
-only where the pattern axis lies in the director's plane), weak anchoring, disclinations (the tilt is a smooth field,
-so a reverse-tilt wall is smoothed over the grid), the gaps' own reflection, lateral optics inside the cell
-(``docs/MODEL_BOUNDARIES.md``).
+defaults (table ``n_z`` 128, :class:`~os_optics_lc.Director2D` ``n_z`` 32) they differ by the 1D discretization, up
+to about 0.023 in the Jones elements for the test suite's synthetic VA and ECB cells (0.012 VA, 0.023 ECB). What this
+does not model: patterns that vary along both axes, twist and in-plane rotation of the azimuth (held at the
+alignment's; exact only where the pattern axis lies in the director's plane), weak anchoring, disclinations (the tilt
+is a smooth field, so a reverse-tilt wall is smoothed over the grid), the gaps' own reflection, lateral optics inside
+the cell (``docs/MODEL_BOUNDARIES.md``).
 
 Cost: one director solve per distinct local voltage (about 1 ms with the Jones method, ``n_z`` 128), plus one per drive
 level. A periodic pattern has few distinct voltages; a random one up to one per sample, which ``voltage_step_v``
@@ -362,7 +362,7 @@ def _solved_field(cell, drive, pattern, wavelength_nm, pitch, fill, oversampling
     row = solve_director_row(cell, voltages, pitch_um=pitch_um, electrode_gap_um=gap,
                              nodes_per_pixel=options.nodes_per_pixel, n_z=options.n_z, tol=options.tol,
                              axis_azimuth_deg=0.0 if axis == "X" else 90.0, k22_pn=options.k22_pn,
-                             pad_pixels=options.pad_pixels(cell, pitch_um))
+                             pad_pixels=options.pad_pixels(cell, pitch_um), escapes=options.escapes)
 
     if incident is None:
         a = math.radians(cell.alignment_azimuth_deg)
@@ -386,6 +386,7 @@ def _solved_field(cell, drive, pattern, wavelength_nm, pitch, fill, oversampling
         "axis": axis, "boundary": options.boundary, "pad_pixels": row.pixels.start, "electrode_gap_um": gap,
         "nodes_per_pixel": row.nodes_per_pixel, "n_z": row.n_z, "tolerance": row.tolerance, "residual": row.residual,
         "iterations": row.iterations, "min_eigenvalue": row.min_eigenvalue, "seconds": row.seconds,
+        "escapes": options.escapes,
     }
     k = drive.levels + np.arange(along.size)
     index = np.broadcast_to(k[None, :], (rows * sy, columns * sx)) if axis == "X" else \
