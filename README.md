@@ -342,8 +342,8 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   - **Ripple.** With `method="berreman"`, interface reflections add a ripple to every stroke that oscillates with the
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`. Each Berreman stroke is
     taken on the phase branch of a two-level `lookup_table` (continuous in voltage), not on each end level's own
-    `reflect()` branch, which behind a strong absorber can be whole turns off; this costs about 10 times the two end
-    levels per evaluation, and where that table finds no regime the ends keep `reflect()`'s branches and the
+    `reflect()` branch, which behind a strong absorber can be whole turns off; this costs about 30 to 45 times the two end
+    levels' reflections per evaluation (a small fit takes seconds), and where that table finds no regime the ends keep `reflect()`'s branches and the
     statement says so.
   - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
     has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties

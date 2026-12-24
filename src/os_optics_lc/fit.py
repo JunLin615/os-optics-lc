@@ -308,9 +308,10 @@ def fit_stroke(
     With ``method="berreman"`` each modelled stroke is taken on the phase branch that a two-level
     :func:`~os_optics_lc.lookup_table` chooses (continuous in voltage where its check of the regime holds), not on each
     end level's own :func:`~os_optics_lc.reflect` branch, which behind a strong absorber or a thin metal front can be
-    whole turns off. That solves the voltages the table's check samples for every evaluated cell and wavelength (about
-    10 times the two end levels' cost); where no regime holds, the ends keep :func:`~os_optics_lc.reflect`'s branches
-    and the statement says so. The Jones strokes are unchanged."""
+    whole turns off. That solves the voltages the table's check samples for every evaluated cell and wavelength (each
+    evaluation about 30 to 45 times the two end levels' reflections, so a small fit takes seconds); where no regime
+    holds, the ends keep :func:`~os_optics_lc.reflect`'s branches and the statement says so. The Jones strokes are
+    unchanged."""
 
     if not (math.isfinite(stroke_uncertainty_rad) and stroke_uncertainty_rad > 0):
         raise ValueError("stroke_uncertainty_rad is positive")
