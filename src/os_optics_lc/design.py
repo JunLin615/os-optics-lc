@@ -97,7 +97,7 @@ import numpy as np
 from scipy.optimize import brentq
 
 from ._version import __version__
-from .cell import Cauchy, Cell, DriveMap, Material
+from .cell import Cauchy, Cell, DriveMap, Material, _one_warning_per_call
 from .device import LookupTable, lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL, solve_director
 from .fidelity import phase_only_fidelity
@@ -403,6 +403,7 @@ def _evaluate(cell: Cell, targets: Targets, settings: _Settings, *, incident: In
     )
 
 
+@_one_warning_per_call
 def evaluate_cell(
     cell: Cell,
     targets: Targets,
@@ -558,6 +559,7 @@ def _edge(evaluate, inside: CellPerformance, outside: CellPerformance, gap_tol: 
     return a, b, steps
 
 
+@_one_warning_per_call
 def search_cells(
     candidates: Sequence[Cell],
     targets: Targets,
@@ -857,6 +859,7 @@ class ToleranceAnalysis:
                              for m in range(valid.shape[1])])
 
 
+@_one_warning_per_call
 def tolerance_analysis(
     cell: Cell,
     targets: Targets,

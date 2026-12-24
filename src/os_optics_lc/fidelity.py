@@ -76,7 +76,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ._version import __version__
-from .cell import Cell
+from .cell import Cell, Layer, Mirror
 from .device import LookupTable
 
 
@@ -209,6 +209,36 @@ def _same_table(other: LookupTable, table: LookupTable) -> bool:
         and all(np.array_equal(getattr(other, name), getattr(table, name)) for name in _TABLE_ARRAYS))
 
 
+def _mirror_text(mirror: Mirror | None) -> str:
+    return "the scalar mirror" if mirror is None else f"mirror {mirror.name!r}"
+
+
+def _substrate_text(mirror: Mirror) -> str:
+    if mirror.substrate_index is None:
+        return "a perfect conductor"
+    return f"{mirror.substrate_index:.10g} + {mirror.substrate_extinction:.10g}i"
+
+
+def _layer_text(layer: Layer) -> str:
+    return f"{layer.index:.10g} + {layer.extinction:.10g}i, {layer.thickness_um:.10g} um"
+
+
+def _mirror_difference(given: Mirror | None, own: Mirror | None) -> str:
+    """What differs between ``given`` (the engine table's mirror) and ``own`` (the cell's), which reflect differently:
+    the kind of mirror, the number of layers, the first layer that differs or the substrate, with the values (the names
+    are labels and may be equal)."""
+
+    if given is None or own is None:
+        return f"{_mirror_text(given)}, not {_mirror_text(own)}"
+    names = (f"{_mirror_text(given)}, not {_mirror_text(own)}: " if given.name != own.name else "")
+    if len(given.layers) != len(own.layers):
+        return f"{names}{len(given.layers)} layer(s), not {len(own.layers)}"
+    for i, (a, b) in enumerate(zip(given.layers, own.layers)):
+        if (a.index, a.extinction, a.thickness_um) != (b.index, b.extinction, b.thickness_um):
+            return f"{names}layer {i + 1} from the liquid crystal is {_layer_text(a)}, not {_layer_text(b)}"
+    return f"{names}substrate {_substrate_text(given)}, not {_substrate_text(own)}"
+
+
 def phase_only_fidelity(
     cell: Cell,
     table: LookupTable,
@@ -258,14 +288,12 @@ def phase_only_fidelity(
         # a declared mirror by what it reflects: its name and its layers' names are labels
         mine, theirs = (None if m is None else m._physical() for m in (cell.mirror, given.mirror))
         if mine != theirs:
-            describe = (lambda m: "the scalar mirror" if m is None else f"mirror {m.name!r}")
-            differ.append(f"mirror stack ({describe(given.mirror)}, not {describe(cell.mirror)}: their layers or "
-                          "substrate differ)")
+            differ.append(f"mirror stack ({_mirror_difference(given.mirror, cell.mirror)})")
         if differ:
             raise ValueError("engine_table belongs to a cell of another " + " and ".join(differ) + ": the engine "
                              "model's axes and normalization would differ")
-    if engine_table is None:
-        engine_table = table
+    if engine_table is None or given is None:
+        engine_table = table  # an equal copy that records no cell is table itself to this report, its labels included
     elif not (np.array_equal(engine_table.levels, table.levels)
               and abs(engine_table.wavelength_nm - table.wavelength_nm) <= 1e-12 * table.wavelength_nm):
         raise ValueError("engine_table holds other levels or another wavelength than table")

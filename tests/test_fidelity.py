@@ -179,6 +179,10 @@ def test_refuses_an_engine_table_without_its_cell():
         copied = phase_only_fidelity(cell, table, engine_table=engine_table)
         assert np.array_equal(copied.engine_matrix, report.engine_matrix)
         assert copied.max_matrix_error == report.max_matrix_error
+    # ... its labels included (#74): a copy whose sampling names another method reports the table's own
+    relabelled = dataclasses.replace(own, sampling=own.sampling | {"method": "relabelled"})
+    assert phase_only_fidelity(cell, table, engine_table=relabelled).inputs["engine_table"] == \
+        report.inputs["engine_table"]
     assert phase_only_fidelity(cell, own, engine_table=table).max_matrix_error < 1e-12
     for name, changed in (("amplitude", own.amplitude * (1 - 1e-12)), ("jones", own.jones * np.exp(1e-12j))):
         with pytest.raises(ValueError, match="records no cell"):

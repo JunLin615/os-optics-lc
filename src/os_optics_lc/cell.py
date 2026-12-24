@@ -14,7 +14,11 @@ incident medium fills ``z > 0``. The director lies in the plane spanned by +Z an
 from __future__ import annotations
 
 import cmath
+import contextvars
+import functools
 import math
+import os
+import sys
 import warnings
 from dataclasses import dataclass, field, replace
 from typing import Literal, Sequence
@@ -148,6 +152,40 @@ class MirrorDispersionWarning(UserWarning):
     dispersive, so the reflection there is that of the declared values."""
 
 
+#: The (mirror, wavelength) pairs that have warned in the current call of a public function
+#: (:func:`_one_warning_per_call`), so a table warns once per call, not once per level or sample. ``None`` outside one.
+_WARNED: contextvars.ContextVar[set | None] = contextvars.ContextVar("os_optics_lc_mirror_warned", default=None)
+
+
+def _one_warning_per_call(function):
+    """Decorate a public function that reflects more than once (a table, a fit, a search): within one call, including
+    the calls it makes to other decorated functions, a :class:`MirrorDispersionWarning` is given once per mirror and
+    wavelength."""
+
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        if _WARNED.get() is not None:
+            return function(*args, **kwargs)
+        token = _WARNED.set(set())
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _WARNED.reset(token)
+
+    return wrapper
+
+
+def _caller_stacklevel() -> int:
+    """The ``stacklevel`` (for a ``warnings.warn`` in the function that calls this) of the first caller outside this
+    package."""
+
+    package = os.path.dirname(__file__)
+    frame, level = sys._getframe(1), 1
+    while frame is not None and os.path.dirname(frame.f_code.co_filename) == package:
+        frame, level = frame.f_back, level + 1
+    return level
+
+
 @dataclass(frozen=True)
 class Mirror:
     """A multilayer pixel mirror below the liquid crystal, in place of the scalar ``Cell.mirror_reflectance``: plain
@@ -167,7 +205,8 @@ class Mirror:
 
     * ``wavelength_nm`` (optional): the wavelength the indices were declared at. When it is given, a reflection at
       another wavelength (:func:`~os_optics_lc.reflect`, a table, :meth:`reflection_coefficient`) warns with
-      :class:`MirrorDispersionWarning`, since the indices are not carried to it. ``None`` (default): not checked.
+      :class:`MirrorDispersionWarning` (once per call and wavelength, at the caller), since the indices are not
+      carried to it. ``None`` (default): not checked.
 
     ``name`` is a label: it does not change the reflection, and :func:`~os_optics_lc.phase_only_fidelity` compares
     mirrors without it."""
@@ -198,14 +237,22 @@ class Mirror:
                 raise ValueError("a mirror's wavelength_nm must be positive")
             object.__setattr__(self, "wavelength_nm", float(self.wavelength_nm))
 
-    def _check_wavelength(self, wavelength_nm: float, stacklevel: int) -> None:
+    def _check_wavelength(self, wavelength_nm: float) -> None:
         """Warn (:class:`MirrorDispersionWarning`) when the mirror declares its wavelength and ``wavelength_nm`` is
-        another (beyond ``1e-9`` relative)."""
+        another (beyond ``1e-9`` relative): at the first caller outside this package, and within a call of a function
+        decorated with :func:`_one_warning_per_call` once per mirror and wavelength."""
 
-        if self.wavelength_nm is not None and abs(wavelength_nm - self.wavelength_nm) > 1e-9 * self.wavelength_nm:
-            warnings.warn(f"the mirror {self.name!r} was declared at {self.wavelength_nm:.10g} nm and is used at "
-                          f"{wavelength_nm:.10g} nm: its indices are not dispersive, so they are taken unchanged "
-                          "(declare a mirror per wavelength)", MirrorDispersionWarning, stacklevel=stacklevel + 1)
+        if self.wavelength_nm is None or abs(wavelength_nm - self.wavelength_nm) <= 1e-9 * self.wavelength_nm:
+            return
+        warned = _WARNED.get()
+        if warned is not None:
+            key = (self, float(wavelength_nm))
+            if key in warned:
+                return
+            warned.add(key)
+        warnings.warn(f"the mirror {self.name!r} was declared at {self.wavelength_nm:.10g} nm and is used at "
+                      f"{wavelength_nm:.10g} nm: its indices are not dispersive, so they are taken unchanged "
+                      "(declare a mirror per wavelength)", MirrorDispersionWarning, stacklevel=_caller_stacklevel())
 
     def _physical(self) -> Mirror:
         """This mirror with its own and its layers' names (labels) and its declared wavelength cleared: two mirrors
@@ -232,7 +279,7 @@ class Mirror:
         lam = _finite("wavelength_nm", wavelength_nm)
         if lam <= 0:
             raise ValueError("wavelength_nm must be positive")
-        self._check_wavelength(lam, stacklevel=2)
+        self._check_wavelength(lam)
         return self._reflection_coefficient(lam, medium_index)
 
     def _reflection_coefficient(self, lam: float, medium_index: float) -> complex:

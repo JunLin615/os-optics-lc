@@ -316,6 +316,25 @@ def test_step_tolerance_converges():
     assert coarse.sampling["max_error_estimate"] <= 1e-5
 
 
+def test_a_temporal_table_warns_of_a_declared_mirror_once_per_call_at_the_caller():
+    # #74: temporal_table reflected through reflect() once per sample and level, and each warned. One check per call
+    # now, at the caller, for temporal_response too.
+    import warnings
+
+    from os_optics_lc import Mirror, MirrorDispersionWarning
+
+    cell = va(mirror=Mirror(substrate_index=1.37, substrate_extinction=7.62, wavelength_nm=WAVELENGTH))
+    drive = WaveformDrive.bit_planes(3, 1 / 2000, 4.0, repeats=4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MirrorDispersionWarning)  # at the declared wavelength nothing warns
+        temporal_table(cell, drive, WAVELENGTH, levels=[0, 3])
+    for call in (lambda: temporal_table(cell, drive, 532.0, levels=[0, 3, 7]),
+                 lambda: temporal_response(cell, drive.waveform(3), 532.0)):
+        with pytest.warns(MirrorDispersionWarning, match="used at 532 nm") as caught:
+            call()
+        assert [w.filename for w in caught] == [__file__]
+
+
 def test_temporal_table_shares_the_quasi_static_branch():
     cell = va()
     drive = WaveformDrive.bit_planes(3, 1 / 2000, 4.0, repeats=4)

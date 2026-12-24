@@ -20,7 +20,7 @@ from typing import Literal, Sequence
 
 import numpy as np
 
-from .cell import Cell, DriveMap
+from .cell import Cell, DriveMap, _one_warning_per_call
 from .director import DEFAULT_N_Z, DEFAULT_TOL, DirectorProfile, solve_director
 from .optics import Incident, Method, _decoupled, _reflect
 
@@ -596,6 +596,7 @@ class _Branch:
             self._warn(message)
 
 
+@_one_warning_per_call
 def lookup_table(
     cell: Cell,
     drive: DriveMap,
