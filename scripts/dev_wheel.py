@@ -10,16 +10,17 @@
 Without ``--engine`` or ``--sources`` only os-optics-lc is built and os-optics is not needed. ``--engine`` takes an
 os-optics checkout (as it stands, local edits included) or a full commit id, branch or tag of the public repository.
 ``--sources`` takes a JSON file with ``commits`` and optionally ``builds`` by package name, such as the one this script
-writes; the os-optics it names is used (a build by its SHA-256), and the os-optics-lc it names unless ``--revision`` or
-``--working-tree`` says otherwise. A source that is missing or changed is an error: a published os-optics never
-replaces it.
+writes; the os-optics it names is used (a build by its SHA-256, its path relative to the file's folder), and the
+os-optics-lc it names unless ``--revision`` or ``--working-tree`` says otherwise. A source that is missing or changed is
+an error: a published os-optics never replaces it.
 
 Everything is built from a copy, so no tracked file changes. A development wheel has the version its source states plus
 ``+git.<commit>`` (and ``.d<tree>`` with local edits). When the ``engine`` extra does not admit the selected os-optics,
 the copy requires exactly that version instead and the record says so; ``pyproject.toml`` keeps the released range.
 
 ``--venv`` creates (or replaces) an environment with the wheels and the ``test`` extra. Prints one JSON document with
-the commits and wheels used and writes it to ``DIR/os-optics-lc.build.json``.
+the commits and wheels used and writes it to ``DIR/os-optics-lc.build.json``. A run that fails removes the record of an
+earlier run there, unless that record is its own ``--sources`` file.
 """
 
 from __future__ import annotations
@@ -213,12 +214,12 @@ def build(name: str, folder: Path, version: str, record: dict, repo: Path, out: 
     return built | {"path": str(out / wheel.name)}
 
 
-def given_wheel(name: str, sources: dict) -> tuple[dict, dict] | None:
-    """The wheel a sources file names for ``name``, checked, or None when it names none."""
+def given_wheel(name: str, sources: dict, folder: Path) -> tuple[dict, dict] | None:
+    """The wheel a sources file in ``folder`` names for ``name``, checked, or None when it names none."""
     entry = sources["builds"].get(name) or {}
     if not entry.get("path"):
         return None
-    wheel = Path(entry["path"]).absolute()
+    wheel = Path(os.path.abspath(folder / entry["path"]))
     if not wheel.is_file():
         raise DevWheelError(f"the wheel of {name} in the sources file is not there: {wheel}")
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
@@ -255,7 +256,7 @@ def dev_wheel(args: argparse.Namespace, scratch: Path) -> dict:
         source = from_sources(LC, sources, scratch)
     else:
         source = from_checkout(LC, ROOT, scratch)
-    engine_wheel = given_wheel(ENGINE, sources) if sources else None
+    engine_wheel = given_wheel(ENGINE, sources, args.sources.parent) if sources else None
     engine = None
     if sources and not engine_wheel:
         engine = from_sources(ENGINE, sources, scratch)
@@ -296,10 +297,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="also create, or replace, an environment with the wheels")
     parser.add_argument("--python", metavar="VERSION", help="the Python of --venv")
     args = parser.parse_args(argv)
+    record = args.out / f"{LC}.build.json"
     try:
+        if not (args.sources and args.sources.resolve() == record.resolve()):
+            record.unlink(missing_ok=True)  # a run that fails leaves no earlier record
         with tempfile.TemporaryDirectory(prefix="os-optics-lc-dev-") as scratch:
             text = json.dumps(dev_wheel(args, Path(scratch)), indent=1)
-        (args.out / f"{LC}.build.json").write_text(text + "\n", encoding="utf-8")
+        record.write_text(text + "\n", encoding="utf-8")
     except DevWheelError as exc:
         print(f"dev_wheel: {exc}", file=sys.stderr)
         return 1

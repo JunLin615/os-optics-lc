@@ -94,18 +94,30 @@ def test_a_missing_source_stops_the_run(checkout, tmp_path, capsys):
         assert not (tmp_path / "out").exists()
 
 
+def test_a_failed_run_leaves_no_earlier_record(tmp_path):
+    record, file = tmp_path / "os-optics-lc.build.json", tmp_path / "sources.json"
+    for path in (record, file):
+        path.write_text('{"commits": {}}', encoding="utf-8")
+    assert dev_wheel.main(["--out", str(tmp_path), "--sources", str(record)]) == 1
+    assert record.is_file()  # the input of the run
+    assert dev_wheel.main(["--out", str(tmp_path), "--sources", str(file)]) == 1
+    assert file.is_file() and not record.exists()
+
+
 def test_a_given_wheel_is_checked(tmp_path):
     wheel = tmp_path / "os_optics-7.1.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr("os_optics-7.1.0.dist-info/METADATA", "Name: os-optics\nVersion: 7.1.0\n")
     entry = {"commit": "a" * 40, "path": str(wheel), "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()}
-    source, built = dev_wheel.given_wheel(ENGINE, {"commits": {ENGINE: "a" * 40}, "builds": {ENGINE: entry}})
+    source, built = dev_wheel.given_wheel(ENGINE, {"commits": {ENGINE: "a" * 40}, "builds": {ENGINE: entry}}, tmp_path)
     assert (source["commit"], built["version"]) == ("a" * 40, "7.1.0")
+    relative = {"commits": {}, "builds": {ENGINE: entry | {"path": wheel.name}}}
+    assert dev_wheel.given_wheel(ENGINE, relative, tmp_path)[1]["path"] == str(wheel)  # from the file's folder
     with pytest.raises(dev_wheel.DevWheelError, match="commit"):
-        dev_wheel.given_wheel(ENGINE, {"commits": {ENGINE: "b" * 40}, "builds": {ENGINE: entry}})
+        dev_wheel.given_wheel(ENGINE, {"commits": {ENGINE: "b" * 40}, "builds": {ENGINE: entry}}, tmp_path)
     wheel.write_bytes(wheel.read_bytes() + b"x")
     with pytest.raises(dev_wheel.DevWheelError, match="SHA-256"):
-        dev_wheel.given_wheel(ENGINE, {"commits": {}, "builds": {ENGINE: entry}})
+        dev_wheel.given_wheel(ENGINE, {"commits": {}, "builds": {ENGINE: entry}}, tmp_path)
 
 
 @pytest.mark.parametrize("version, admitted", [("7.1.0+git.abcdef0", True), ("7.2.0+git.abcdef0", False)])
