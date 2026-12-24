@@ -55,6 +55,17 @@ class LookupTable:
     about ``2 pi`` between neighbouring levels, and the wrapped rest the table carries would alias that winding: no
     regime is claimed there.
 
+    A declared multilayer mirror (``Cell.mirror``, :class:`~os_optics_lc.Mirror`) is part of the test: its layers' and
+    its substrate's Berreman matrices are among those checked (isotropic, they keep ``a`` and ``b`` apart only where
+    ``a`` is s or p, or at normal incidence), and ``w`` below multiplies its reflection into the bottom sublayer's
+    upgoing extraordinary mode. Decoupled, the stack reflects the extraordinary wave into itself alone, so ``w`` is an
+    extra phase on the extraordinary round trip exactly as on the scalar mirror, and everything below holds with the
+    scalar stack's ``z`` carrying the mirror's own complex reflection (a metal's or a dielectric stack's phase, and
+    ``|z| < 1`` where it absorbs or transmits). The round-trip estimate then includes the mirror's phase
+    (:class:`~os_optics_lc.ReflectionResult`), which follows the bottom tilt continuously; were the extraordinary
+    wave's mirror phase to come a half turn from the ordinary one's, the estimate would jump a turn between two
+    voltages, no step would resolve it and the element is left unresolved (warned).
+
     The test, per level: with the mirror's reflection of the extraordinary wave multiplied by ``w``, an element is the
     Moebius map ``R(w) = (a0 + a1 w) / (b0 + b1 w)`` (exactly: the change is of rank one), with no pole in ``|w| < 1``
     (the stack is passive), so it turns about 0 over ``|w| = 1`` as many times as it has zeros there. In a scalar
