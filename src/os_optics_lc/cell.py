@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import cmath
 import math
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import dataclass, field, replace
 from typing import Literal, Sequence
 
 import numpy as np
@@ -133,13 +134,18 @@ class Layer:
             raise ValueError("a layer's extinction must not be negative (a negative k would be gain)")
         object.__setattr__(self, "index", float(self.index))
         object.__setattr__(self, "thickness_um", float(self.thickness_um))
-        object.__setattr__(self, "extinction", float(self.extinction))
+        object.__setattr__(self, "extinction", float(self.extinction) + 0.0)  # + 0.0: -0.0 becomes 0.0
 
     @property
     def complex_index(self) -> float | complex:
         """``index + i extinction``; the real ``index`` itself for a lossless layer."""
 
         return self.index if self.extinction == 0 else complex(self.index, self.extinction)
+
+
+class MirrorDispersionWarning(UserWarning):
+    """A declared :class:`Mirror` is used at a wavelength other than its ``wavelength_nm``: its indices are not
+    dispersive, so the reflection there is that of the declared values."""
 
 
 @dataclass(frozen=True)
@@ -157,12 +163,20 @@ class Mirror:
     The reflection follows from the stack itself, its phase included (a metal's is not that of a perfect conductor),
     at every incidence and for each polarization. Light the substrate absorbs or carries away is lost from the
     reflection (:attr:`ReflectionResult.loss_ratio <os_optics_lc.ReflectionResult.loss_ratio>`). The values hold at
-    every wavelength (no dispersion): declare them at the wavelength of the table."""
+    every wavelength (no dispersion): declare them at the wavelength of the table.
+
+    * ``wavelength_nm`` (optional): the wavelength the indices were declared at. When it is given, a reflection at
+      another wavelength (:func:`~os_optics_lc.reflect`, a table, :meth:`reflection_coefficient`) warns with
+      :class:`MirrorDispersionWarning`, since the indices are not carried to it. ``None`` (default): not checked.
+
+    ``name`` is a label: it does not change the reflection, and :func:`~os_optics_lc.phase_only_fidelity` compares
+    mirrors without it."""
 
     layers: tuple[Layer, ...] = ()
     substrate_index: float | None = None
     substrate_extinction: float = 0.0
     name: str = "mirror"
+    wavelength_nm: float | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "layers", tuple(self.layers))
@@ -177,7 +191,28 @@ class Mirror:
             if _finite("substrate_index", self.substrate_index) <= 0:
                 raise ValueError("a mirror's substrate_index must be positive")
             object.__setattr__(self, "substrate_index", float(self.substrate_index))
-        object.__setattr__(self, "substrate_extinction", float(self.substrate_extinction))
+        # + 0.0: a negative zero becomes 0.0, so N^2 - xi^2 never carries Im = -0 into the substrate's square root
+        object.__setattr__(self, "substrate_extinction", float(self.substrate_extinction) + 0.0)
+        if self.wavelength_nm is not None:
+            if _finite("wavelength_nm", self.wavelength_nm) <= 0:
+                raise ValueError("a mirror's wavelength_nm must be positive")
+            object.__setattr__(self, "wavelength_nm", float(self.wavelength_nm))
+
+    def _check_wavelength(self, wavelength_nm: float, stacklevel: int) -> None:
+        """Warn (:class:`MirrorDispersionWarning`) when the mirror declares its wavelength and ``wavelength_nm`` is
+        another (beyond ``1e-9`` relative)."""
+
+        if self.wavelength_nm is not None and abs(wavelength_nm - self.wavelength_nm) > 1e-9 * self.wavelength_nm:
+            warnings.warn(f"the mirror {self.name!r} was declared at {self.wavelength_nm:.10g} nm and is used at "
+                          f"{wavelength_nm:.10g} nm: its indices are not dispersive, so they are taken unchanged "
+                          "(declare a mirror per wavelength)", MirrorDispersionWarning, stacklevel=stacklevel + 1)
+
+    def _physical(self) -> Mirror:
+        """This mirror with its own and its layers' names (labels) and its declared wavelength cleared: two mirrors
+        that reflect alike compare equal."""
+
+        return Mirror(tuple(replace(layer, name="") for layer in self.layers), self.substrate_index,
+                      self.substrate_extinction, "")
 
     @property
     def substrate_complex_index(self) -> complex | None:
@@ -197,6 +232,12 @@ class Mirror:
         lam = _finite("wavelength_nm", wavelength_nm)
         if lam <= 0:
             raise ValueError("wavelength_nm must be positive")
+        self._check_wavelength(lam, stacklevel=2)
+        return self._reflection_coefficient(lam, medium_index)
+
+    def _reflection_coefficient(self, lam: float, medium_index: float) -> complex:
+        """:meth:`reflection_coefficient` without the wavelength checks (the reflection paths check once)."""
+
         n_b = _finite("medium_index", medium_index)
         if n_b <= 0:
             raise ValueError("medium_index must be positive")

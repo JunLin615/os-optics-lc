@@ -424,6 +424,8 @@ def _mirror_fields(mirror: Mirror, k0: float, xi: float) -> tuple[np.ndarray, li
         fields = np.array([[0, 0], [0, 0], [1, 0], [0, 1]], dtype=complex)
     else:
         q = cmath.sqrt(n_s * n_s - xi * xi)
+        if q.imag < 0:  # an Im(N^2) of -0 (a negative zero k) gives the growing root past the critical angle
+            q = -q
         if q == 0:
             raise ValueError("the incidence grazes the mirror's substrate (n_i sin(polar) equals its index): not "
                              "modelled")
@@ -478,8 +480,8 @@ def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident
     else:
         # each wave reflects off the stack as from the liquid crystal next to it: the extraordinary one with the
         # bottom sublayer's n_eff (as the Berreman mirror sees it), relative to a perfect conductor's -1
-        m_e = -cell.mirror.reflection_coefficient(wavelength_nm, float(n_eff[0]))
-        m_o = -cell.mirror.reflection_coefficient(wavelength_nm, n_o)
+        m_e = -cell.mirror._reflection_coefficient(wavelength_nm, float(n_eff[0]))
+        m_o = -cell.mirror._reflection_coefficient(wavelength_nm, n_o)
         diag = np.diag([m_e * np.exp(1j * e_phase), m_o * np.exp(1j * o_phase)])
         matrix = np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
         mirror_e, mirror_o = _mirror_phases(np.diag([m_e, m_o]), np.array([-n_eff[0], -n_o]), n_o, False)
@@ -529,6 +531,8 @@ def _reflect(
         raise ValueError("wavelength_nm must be positive")
     if (voltage_v is None) == (director is None):
         raise ValueError("give exactly one of voltage_v and director")
+    if cell.mirror is not None:
+        cell.mirror._check_wavelength(wavelength_nm, stacklevel=3)  # the caller of reflect (or of a table's solve)
     if director is None:
         director = solve_director(cell, voltage_v, n_z=n_z, tol=tol)
     elif abs(director.gap_um - cell.gap_um) > 1e-12 * cell.gap_um:

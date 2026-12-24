@@ -41,6 +41,38 @@
   the temperature dependence of `gamma_1`; the time-dependent rest of the power is not carried to the engine
   (docs/MODEL_BOUNDARIES.md). Every existing function, default and table is unchanged; a material without
   `gamma1_pa_s` behaves as before.
+- **`Mirror.wavelength_nm` and `MirrorDispersionWarning` (#69).** A mirror may state the wavelength its indices hold at;
+  a reflection, a table or `Mirror.reflection_coefficient` at another wavelength then warns, since the indices are not
+  dispersive. `None` (default) checks nothing, and the reflection is unchanged either way.
+
+### Fixed
+
+- **A negative-zero extinction no longer picks the growing root (#69).** `Mirror(..., substrate_extinction=-0.0)`
+  passed validation and made `Im(N^2) = -0`; past a lossless substrate's critical angle `cmath.sqrt` then took the
+  growing root and the reflection came out as the conjugate of the `k = 0` one. `Mirror` and `Layer` now store a
+  negative-zero extinction as `0.0`, and the substrate's normal wavenumber is taken with `Im q >= 0` whatever the sign
+  of zero.
+- **`phase_only_fidelity` names what differs (#69).** An `engine_table` of another cell now says which of the alignment
+  azimuth, the scalar mirror reflectance and the declared mirror stack differ (with their values or names), and a
+  declared mirror is compared by what it reflects: its `name` and its layers' names are labels and no longer refuse it.
+- **`coherent_fraction` is at most 1 (#69).** It could exceed 1 by rounding (a few `1e-16`) where the modulus is
+  constant; it is now clipped to 1. The ratio cannot exceed 1 otherwise (`_coherent_fraction`).
+
+### Changed
+
+- **`phase_only_fidelity` accepts an equal copy of `table` as `engine_table` (#58).** An `engine_table` that records
+  no cell is still refused, unless it is `table` itself or an equal copy of it (the same wavelength, incidence and
+  per-level arrays, bit for bit), which is the same table to the report; the check was on identity, so a copy without
+  `sampling["cell"]` was refused. The 0.3.0 entry on `fit_stroke` now says that fits which never meet the limit keep
+  their numbers, and that their statement gains the one-sided line where a birefringence is within one sigma of it.
+
+### Changed
+
+- **CI states the sub-pixel comparison figures (#60).** The sub-pixel equivalence tests record the figures they assert
+  (the engine's `DEVICE_PLANE` field against the adapter's and the library's, the applied elements against the file's,
+  the reflected power), and with `OS_OPTICS_LC_EVIDENCE=<file>` the session writes them with their bounds and the
+  installed engine's version and Engine build ID as a Markdown table (`tests/conftest.py`). Each entry of CI's `engine`
+  job appends that table to its step summary, and fails when the tests passed without recording it.
 
 ### Changed
 
@@ -223,8 +255,10 @@ such a stack before using its stroke (#36).
   cannot slide along the limit, so a solve that rejected steps continues with the nearest limit as a solver bound
   and ends at the constrained optimum on `n_e = n_o`. Its statement counts the rejected trial steps, gives the
   smallest fitted birefringence and, where a fitted birefringence lies within its one-sigma uncertainty of the limit,
-  says that the uncertainties are one-sided there. Fits that never meet the limit are unchanged. A starting cell that is
-  refused at a data wavelength is refused before the fit. The docs of the default incident medium say that it
+  says that the uncertainties are one-sided there. Fits that never meet the limit keep their numbers bit for bit; their
+  statement gains that line where a fitted birefringence lies within its one-sigma uncertainty of the limit (e.g. an
+  `ne_a` fit to one stroke of 0.01 rad at 650 nm: 0.000199, one sigma 0.0004). A starting cell that is refused at a
+  data wavelength is refused before the fit. The docs of the default incident medium say that it
   matches the ordinary wave, and so the orthogonal axis only at normal incidence.
 - **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
   `temperature_sensitivity`) refuses a `thermal` that is not a `Thermal` with a `ValueError` instead of an

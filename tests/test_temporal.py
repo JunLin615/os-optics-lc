@@ -274,6 +274,37 @@ def test_passivity_and_time_averages():
         assert np.linalg.svd(r.mean_jones, compute_uv=False)[0] <= float(np.max(singular)) + 1e-12
 
 
+def test_the_coherent_fraction_is_at_most_one():
+    """#69: the numerator is the exact mean of the log-linear element and the trapezoidal mean of its squared modulus
+    bounds that element's own from above, so the ratio is at most 1 (Cauchy-Schwarz) but by rounding, which is
+    clipped: a modulus that varies strongly within the steps, with or without a moving phase, cannot lift it above 1."""
+
+    from os_optics_lc.temporal import _coherent_fraction, _log_linear_mean, _time_mean
+
+    rng = np.random.default_rng(69)
+    worst = 0.0
+    for _ in range(3000):
+        n = int(rng.integers(2, 12))
+        times = np.concatenate([[0.0], np.cumsum(rng.uniform(0.01, 1.0, n - 1))])
+        modulus = np.exp(rng.normal(0.0, float(rng.choice([1e-9, 1e-3, 0.3, 2.0])), n))
+        phase = np.cumsum(rng.uniform(-1.5, 1.5, n)) * float(rng.choice([0.0, 1e-8, 1.0]))
+        values = modulus * np.exp(1j * phase)
+        mean, power = _log_linear_mean(times, values, phase), float(_time_mean(times, modulus**2))
+        assert abs(mean) ** 2 / power <= 1 + 4e-15  # the bound itself, before the clip
+        cf = _coherent_fraction(mean, power)
+        assert 0 <= cf <= 1
+        worst = max(worst, abs(mean) ** 2 / power)
+    assert worst > 1 - 1e-9  # the near-constant cases reach the bound
+    # constant level: exactly 1 at most, also where rounding would give 1 + 1e-16
+    assert _coherent_fraction(complex(0.6, 0.8) * (1 + 1e-16), 1.0) == 1.0
+    # a strongly absorbing cover over a lossy mirror at 60 Hz: the modulus moves within the frame
+    covered = ecb(mirror_reflectance=0.5, cover_layers=(Layer(1.9, 0.3, "absorber", extinction=0.2),),
+                  incident_index=1.52)
+    r = temporal_response(covered, Waveform.pwm(0.5, 1 / 60, 3.0), WAVELENGTH, method="berreman")
+    assert np.ptp(r.amplitude) > 0.01 * float(np.max(r.amplitude))
+    assert 0 < r.coherent_fraction <= 1
+
+
 def test_step_tolerance_converges():
     cell = ecb()
     w = Waveform.pwm(0.3, 1 / 240, 3.0)
