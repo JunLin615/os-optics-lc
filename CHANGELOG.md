@@ -93,6 +93,71 @@ such a stack before using its stroke (#36).
 
 ### Fixed
 
+- **Absorbing cover layers at oblique incidence (#36).** The Berreman path refuses only incidence beyond total internal
+  reflection in the liquid crystal. A cover layer of index below the tangential index, such as a thin metal (which
+  absorbs and has no total internal reflection) or a lossless low-index layer past its critical angle (frustrated total
+  internal reflection), was refused with a misleading message; its transfer matrix is exact for both and they now
+  compute (checked against an s / p thin-film recursion at 0, 30 and 60 deg). The phase estimate takes `Re q` of each
+  cover's complex normal wavenumber. A cover that attenuates the field beyond floating-point range is refused with a
+  clear message instead of a NaN error. **Tables behind a front-dominated stack:** behind a strongly absorbing cover (or
+  a strongly reflecting cover on a weak mirror) the front reflection can outweigh the attenuated liquid-crystal round
+  trip; the modulated element then no longer turns with the round trip, and levels each put on their own round-trip
+  estimate's branch jumped by `2 pi` between neighbouring voltages (6.2 rad steps at 40 deg for `k = 0.5`, `t = 0.3 um`;
+  at every angle for `k = 1`). Where the extraordinary and the ordinary wave are decoupled (normal incidence, or
+  incidence in the director's plane; measured per level from the layers' Berreman matrices in the probe frame and the
+  mirror's extraordinary mode, within `optics.DECOUPLED_TOL`), each level now tells which case it is in exactly: with
+  the mirror's reflection of the extraordinary wave multiplied by `w`, an element is a Moebius map of `w`, and it turns
+  about 0 iff its zero lies in `|w| < 1`. Where it does at every level (every stack that reflects through the liquid
+  crystal: bare and ITO-coated cells, lossless covers on a perfect mirror, thin metal fronts) the phase is the
+  argument of the round-trip factor `a1 / b0` plus an offset within `(-pi, pi)`; the table carries that argument continuously up the voltages (the
+  round-trip estimate's change plus a slowly varying rest) and adds each level's offset. That keeps `reflect()`'s phase
+  bit for bit wherever `reflect()`'s per-level branches are continuous (a high-finesse Gires-Tournois stack, whose phase
+  winds by `2 pi` inside a resonance between levels, keeps its stroke at any level count, -6.4183 rad at normal
+  incidence for `(H, L)*4`, -12.2503 at 40 deg in the director's plane), and corrects the levels that `reflect()`'s rounding to the estimate alone puts a whole turn
+  off: behind a 30 nm silver front levels 9 to 14 of 16, and strokes of -12.751 instead of -6.467 rad at 25 deg; inside
+  the resonances of an `(H, L)*6` stack at 25 deg a stroke of -12.544 instead of -6.261 rad (both checked against a
+  continuous reference). Where it does not, the phase is the argument of the front reflection `a0 / b0` (the element
+  with the mirror's extraordinary reflection removed: the covers' reflection plus the liquid crystal's own, which move
+  with the voltage and can wind it, by 11 to 39 rad over 0 to 5 V behind a front matched to the liquid crystal's
+  surface index) carried continuously up the voltages, plus an offset within `(-pi, pi)`: a 2-level table finds the branch of a fine one,
+  and so do the sub-pixel rows between levels. Between two levels the regime is checked, not inferred from the
+  levels: the carried phase is the continuous one unless the zero crosses the positive real axis on the wrong side of
+  `|w| = 1` in between, so in every step, in both regimes, the table follows the zero's argument (at least 8 steps per
+  table range, halving a step until it and the round-trip estimate each move by at most a quarter turn, and, where
+  the zero's argument comes near a multiple of `2 pi`, until a midpoint shows it moving monotonically, so that a
+  turning point just past the axis shows both its crossings) and solves the voltage of each of its crossings through
+  a multiple of `2 pi`, where the zero must lie on the regime's side by at least `1e-6` in `log`. No step is taken as
+  clear from its ends: the zero's distance to `|w| = 1` can change by any amount between two levels (behind a front
+  matched to the liquid crystal's surface index it is inside `|w| < 1` over 3.15 to 3.65 V between two levels at 2.0
+  and 4.2 V both a factor `e` outside). **The labels rest on sampling:** each level's regime is tested exactly, but
+  a `"round_trip"` or `"centre"` table can still be a whole turn off where the zero's argument or the carried argument
+  turns back and forth across a multiple of `2 pi` between samples, finer than the refinement resolves; its phases
+  never differ from `reflect()`'s except by whole turns, and the label is a strong but not absolute indication. Near
+  critical coupling, check a coarse table against a finer one (`LookupTable`, *Branch*). Every voltage solved must
+  also be decoupled and in the regime; a step that `BRANCH_MAX_HALVINGS` halvings do not resolve leaves the element
+  unresolved (warned). Near critical coupling, where the zero's margin oscillates with the voltage by `1e-4` to
+  `1e-3`, a table whose levels are all in one regime but whose zero leaves the disk across a crossing in between (25
+  nm silver on a mirror of reflectance 0.85, 4 levels: a margin check at the levels alone gave a stroke of -12.78
+  rad, the continuous one is -6.50) is unresolved, and so is a 2-level table in the director's plane whose zero's
+  argument has a turning point just past the positive real axis, crossing it once outside and once inside `|w| = 1`
+  (incidence from glass at 50 deg on 25 nm silver, ITO or glass near critical coupling: labelled `"round_trip"` a
+  whole turn off by the previous revision, which took the whole range as one step). Where e and o couple
+  (oblique incidence off the director's plane: the extraordinary phase then also enters the Moebius coefficients
+  through e-o conversion, so the round-trip factor or the centre can wind by about `2 pi` between levels and no
+  carried argument is safe) or no regime holds or can be checked across a table (near critical coupling), every level
+  keeps `reflect()`'s value bit for bit, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in
+  voltage then differ by more than `pi`, and where the halvings of a voltage step run out. `sampling["phase_branch"]` records
+  the choice (`"reflect"` for Jones tables, `"round_trip"`, `"centre"` or `"unresolved"`). The orthogonal phase, Jones
+  tables, every coupled table and every default payload are unchanged. Adapter users who pass `method="berreman"` with
+  an oblique incidence may now see a `PhaseBranchWarning` from `to_phase_response` or `to_modulator_model` on a coupled
+  table whose rows jump, and get the levels of a decoupled one on the continuous branch where they were whole turns off
+  before. Coupled tables keep the per-level branches, which can still be whole turns off (a bare ECB cell at 30 deg,
+  75 deg off the director's plane, 4 levels: stroke -10.886 instead of -4.603 rad, warned). **Direct `reflect()`
+  users:** the cover-phase estimate's change to `Re q` moves `reflect()`'s own phases (`phase_rad`,
+  `orthogonal_phase_rad`, and so `retardance_rad`) by whole turns for absorbing covers at oblique incidence, wherever
+  `Re q` differs from the old `sqrt(n^2 - xi^2)` by enough to change the rounding: a phase compared with an earlier
+  release modulo `2 pi` is unchanged; one compared as a number can differ by `2 pi` or more. Lossless covers, and every
+  cover at normal incidence, round as before.
 - **Fidelity and fit follow-ups (#50).** `phase_only_fidelity` refuses an `engine_table` that records no cell
   (`sampling["cell"]`, which `lookup_table` records): its alignment azimuth and mirror reflectance, which set the
   engine model's axes and normalization, could not be checked. `fit_stroke` rejects a trial step that makes

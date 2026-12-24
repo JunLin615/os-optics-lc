@@ -37,7 +37,7 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 | --- | --- |
 | `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance, optional plain cover layers (lossless or absorbing, `Layer(..., extinction=k)`) and incident index; gray level -> RMS voltage (linear or table). |
 | `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged at a stable point when the dimensionless Euler-Lagrange residual is below `1e-10`, or when the Newton step is below `1e-10 / 8` rad (fine grids, where the residual's roundoff floor grows as `eps n_z^2`); the converged state takes that last Newton step, so it is the discrete minimizer to roundoff. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
-| `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the stack is refused), including interface reflections and eigenmode coupling. |
+| `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the liquid crystal is refused; an evanescent or absorbing cover layer is exact), including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
 | `subpixel_field` | A level array's reflection sampled `s_x x s_y` times per pixel (1 to 16 per axis) on the pixels' active apertures, with a declared inter-pixel transition: the pixel RMS voltages smoothed by a Gaussian of standard deviation `fringing_um`, and the local 1D cell (director and round trip) at each sample's voltage. A uniform pattern, or `fringing_um=0`, gives the per-pixel field exactly. |
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
@@ -75,7 +75,19 @@ These are the conventions of the os-optics `MODULATOR` model.
   incidence this is the tangential projection, equal to the transverse Jones vector to second order in the angle.
 - **Axes.** The modulated axis `a` is the alignment direction. The orthogonal axis `b` is `a` turned +90 deg.
   `phase_rad` is the full round-trip phase of `R_aa`, unwrapped onto the WKB branch: an undeformed ECB cell gives
-  `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`.
+  `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`. Where the extraordinary and the ordinary wave are
+  decoupled (normal incidence, or incidence in the director's plane), a Berreman `lookup_table` carries the phase
+  continuously in voltage instead, whole turns from that branch where the per-level rounding is off (behind a thin
+  metal front, a strongly absorbing cover or inside a high-finesse resonance; `LookupTable`, *Branch*). Where they
+  couple (off the director's plane), or the cell changes regime between voltages or its regime between them cannot be
+  checked (near critical coupling, or a front matched to the liquid crystal), it keeps the per-level branches
+  (`"unresolved"`), with a `PhaseBranchWarning` where they jump. The `"round_trip"` / `"centre"` labels rest on
+  sampling: each level's regime is tested exactly, but between levels the table checks the regime only at the voltages
+  it solves (refined where the zero of the modulated element's Moebius map nears the positive real axis), so a table
+  can still be a whole turn off where that zero or the carried argument turns back and forth across a multiple of
+  `2 pi` between samples, finer than the refinement resolves. A table's phase never differs from `reflect()`'s except
+  by whole turns, and its label is a strong but not absolute indication: near critical coupling, check a coarse table
+  against a finer one.
 - **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
   mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`.
 - **Temperature.** A `Cell` holds at one temperature. A `Thermal` model states its coefficients about `reference_c`
