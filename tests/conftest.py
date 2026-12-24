@@ -135,18 +135,31 @@ def require_flags(environ) -> tuple[bool, bool, bool]:
 REQUIRE_ENGINE, REQUIRE_ENGINE_JONES, REQUIRE_ENGINE_SUBPIXEL = require_flags(os.environ)
 
 
-def _allowed_skip(item) -> bool:
-    """A skip ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` lets pass: an ``engine_jones`` test on a contract without the
-    reflection-matrix fields, an ``engine_subpixel`` test on one without the sub-pixel fields (each unless its own
-    ``REQUIRE`` variable is set)."""
+def allowed_skip(markers, *, contract: bool, jones: bool, subpixel: bool, require_jones: bool,
+                 require_subpixel: bool) -> bool:
+    """Whether ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` lets a skip of a test with ``markers`` (marker names) pass, given which
+    contract fields the installed engine has and which stricter requirements are set: the test must need fields the
+    contract lacks (``engine_jones``: the reflection-matrix fields, ``engine_subpixel``: the sub-pixel fields), and no
+    missing one may be required. So a test with both markers fails its skip when either missing kind is required,
+    whichever marker is checked first."""
 
-    if not has_contract():
+    if not contract:
         return False
-    if item.get_closest_marker("engine_jones") is not None and not has_jones_contract():
-        return not REQUIRE_ENGINE_JONES
-    if item.get_closest_marker("engine_subpixel") is not None and not has_subpixel_contract():
-        return not REQUIRE_ENGINE_SUBPIXEL
-    return False
+    missing = [required for marker, present, required in (("engine_jones", jones, require_jones),
+                                                           ("engine_subpixel", subpixel, require_subpixel))
+               if marker in markers and not present]
+    return bool(missing) and not any(missing)
+
+
+def _allowed_skip(item) -> bool:
+    """A skip ``OS_OPTICS_LC_REQUIRE_ENGINE=1`` lets pass (:func:`allowed_skip`): an ``engine_jones`` test on a contract
+    without the reflection-matrix fields, an ``engine_subpixel`` test on one without the sub-pixel fields (each unless
+    its own ``REQUIRE`` variable is set; a test with both markers, unless either missing kind's is)."""
+
+    contract = has_contract()
+    return allowed_skip({marker.name for marker in item.iter_markers()}, contract=contract,
+                        jones=contract and has_jones_contract(), subpixel=contract and has_subpixel_contract(),
+                        require_jones=REQUIRE_ENGINE_JONES, require_subpixel=REQUIRE_ENGINE_SUBPIXEL)
 
 
 def _required(report) -> None:

@@ -74,6 +74,18 @@
   installed engine's version and Engine build ID as a Markdown table (`tests/conftest.py`). Each entry of CI's `engine`
   job appends that table to its step summary, and fails when the tests passed without recording it.
 
+### Changed
+
+- **Overshoot causes in an axis plane (#57).** A `to_phase_response` refusal at oblique incidence in a plane that holds
+  a cell axis (the incidence azimuth at `alignment_azimuth_deg` or 90 deg from it, either way round) no longer names
+  oblique incidence: there `a` is s or p, so `|R_aa|` stays at most 1 over a lossless mirror, and over a lossy one only
+  the interface resonances can lift it. Off those planes the cause now reads "oblique incidence off the planes of the
+  two axes, where the modulated axis is neither s nor p and the tangential reflection matrix is not unitary". The
+  `coupling="include"` refusal says "over a lossy mirror, not a matrix the engine can carry" in place of "not a passive
+  matrix": the stack is passive, its matrix only exceeds `sqrt(mirror_reflectance)`. `device_plane_field` refuses
+  sub-pixel samples for another pixel count with the pixel-count message before comparing their level pattern. Every
+  payload and hash is unchanged.
+
 ## 0.3.0
 
 Whole reflection matrices and sub-pixel fields for os-optics 0.19, tables at the setup's angle and temperature, absorbing

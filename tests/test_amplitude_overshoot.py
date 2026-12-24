@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 from conftest import engine, negative_material, positive_material
 
-from os_optics_lc import Cell, DriveMap, lookup_table, phase_only_fidelity
-from os_optics_lc.engine import quantized_text, to_modulator_model, to_phase_response
+from os_optics_lc import Cell, DriveMap, Incident, lookup_table, phase_only_fidelity
+from os_optics_lc.engine import AMPLITUDE_SLACK, _in_axis_plane, quantized_text, to_modulator_model, to_phase_response
 
 DRIVE = DriveMap.linear(16, 0.0, 6.0)
 LOSSY = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, mirror_reflectance=0.9)
@@ -79,10 +79,38 @@ def test_the_refusal_names_the_causes_that_apply():
         to_phase_response(LOSSY, DRIVE, 532.0, validate=False, method="berreman")
     assert "tangential" not in str(lossy.value)
     lossless = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0)
-    with pytest.raises(ValueError, match=r"reaches 1\.0000\d+ of sqrt\(mirror_reflectance\): oblique incidence, where "
-                                         "the tangential reflection matrix is not unitary") as oblique:
+    with pytest.raises(ValueError, match=r"reaches 1\.0000\d+ of sqrt\(mirror_reflectance\): oblique incidence off the "
+                                         "planes of the two axes, where the modulated axis is neither s nor p and the "
+                                         "tangential reflection matrix is not unitary") as oblique:
         to_phase_response(lossless, DRIVE, 532.0, validate=False, method="berreman", polar_deg=20.0, azimuth_deg=45.0)
     assert "resonances" not in str(oblique.value)
     lossy_ecb = dataclasses.replace(lossless, mirror_reflectance=0.9)
-    with pytest.raises(ValueError, match="over a lossy mirror or oblique incidence, where the tangential"):
+    with pytest.raises(ValueError, match="over a lossy mirror or oblique incidence off the planes"):
         to_phase_response(lossy_ecb, DRIVE, 532.0, validate=False, method="berreman", polar_deg=20.0, azimuth_deg=45.0)
+
+
+@pytest.mark.parametrize("azimuth_deg", [30.0, 120.0, -60.0, 210.0, 390.0])
+def test_in_an_axis_plane_only_the_resonances_are_named(azimuth_deg):
+    # The plane of incidence at the alignment azimuth (the director's plane) or 90 deg from it, either way round: a is s
+    # or p, so R_aa is a diagonal element of the s / p matrix and a lossless mirror cannot lift it above 1. Over a lossy
+    # mirror an overshoot there is the resonances' alone. (At 120 deg the tilted director couples s and p and the
+    # tangential matrix is not unitary, yet |R_aa| stays at most 1.)
+    lossless = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0)
+    for polar_deg in (20.0, 45.0):
+        table = lookup_table(lossless, DRIVE, 532.0, method="berreman",
+                             incident=Incident(polar_deg=polar_deg, azimuth_deg=azimuth_deg))
+        assert np.max(table.amplitude) <= 1 + AMPLITUDE_SLACK
+    lossy = dataclasses.replace(lossless, mirror_reflectance=0.5)
+    with pytest.raises(ValueError, match=r"of sqrt\(mirror_reflectance\): interface resonances of the declared stack "
+                                         "over a lossy mirror, not a table") as refused:
+        to_phase_response(lossy, DRIVE, 532.0, validate=False, method="berreman", polar_deg=20.0,
+                          azimuth_deg=azimuth_deg)
+    assert "oblique" not in str(refused.value)
+
+
+def test_axis_planes_are_the_alignment_azimuth_and_its_perpendicular():
+    for azimuth in (30.0, 120.0, 210.0, 300.0, -60.0, -150.0, 390.0, 30.0 + 1e-12, 120.0 - 1e-12):
+        assert _in_axis_plane(azimuth, 30.0), azimuth
+    for azimuth in (0.0, 45.0, 75.0, 165.0, 30.0 + 1e-6, 119.9):
+        assert not _in_axis_plane(azimuth, 30.0), azimuth
+    assert _in_axis_plane(0.0, 0.0) and _in_axis_plane(-90.0, 0.0) and _in_axis_plane(1e-12, 360.0)
