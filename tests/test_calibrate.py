@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 
 import numpy as np
 import pytest
@@ -157,7 +158,12 @@ def test_the_gap_with_the_birefringence_leaves_a_table_elsewhere_unbounded(ecb_c
     assert not uncertainty.bounded
     assert uncertainty.unconstrained[0][2] > 1e-6
     assert "do not bound it" in uncertainty.statement
-    assert "not bounded by the data along 1" in uncertainty.source_note()
+    # the combination has a finite sigma: the source carries the extrapolated change at that sigma
+    (_, sigma, change, _), = uncertainty.unconstrained
+    note = uncertainty.source_note()
+    assert math.isfinite(sigma) and "weakly bounded along 1 parameter combination(s)" in note
+    assert f"about {sigma * change:.2g} rad more at their 1-sigma" in note and "not bounded" not in note
+    assert f"1 weak comb. ~{sigma * change:.2g} rad at 1-sigma" in uncertainty.source_note(compact=True)
 
 
 @pytest.mark.parametrize("reference", ["RELATIVE", "ORTHOGONAL"])
@@ -325,3 +331,129 @@ def test_a_calibrated_engine_table_states_its_uncertainty_in_its_source(ecb_cell
         assert f"calibrated to {fit.data_count} measured phases" in payload["source"]
         assert f"{float(np.max(uncertainty.phase_sigma_rad(reference))):.2g} rad" in payload["source"]
         assert len(uncertainty.levels) == 128
+    # a note that would take the source past the contract's 500 characters gives way to the compact one
+    from os_optics_lc.engine import SOURCE_MAX_CHARS, _phase_response
+
+    common = dict(reference="ORTHOGONAL", method="jones", n_z=64, tol=1e-10, validate=True, polar_deg=0.0,
+                  azimuth_deg=0.0, amplitude_overshoot="refuse", thermal=None, temperature_c=None, coupling="omit")
+    compact = uncertainty.source_note(compact=True)
+    long = _phase_response(fit.cell, full, 532.0, note=("; " + "x" * SOURCE_MAX_CHARS, compact), **common)
+    assert long["source"].endswith(compact) and len(long["source"]) <= SOURCE_MAX_CHARS
+    assert compact.startswith(f"; fit_cell, {fit.data_count} phases: phase 1-sigma <= ")
+
+
+def _thermal_curves(cell, drive, thermal, temperatures, sigma, rng):
+    curves = []
+    for t in temperatures:
+        curves += _curves(at_temperature(cell, thermal, t), drive, LEVELS, sigma, rng, wavelengths=(532.0,),
+                          temperature_c=t)
+    return curves
+
+
+def test_permittivity_slopes_across_temperatures_fix_the_scale_only_through_the_slopes(ecb_cell, drive64):
+    # The K-and-eps scaling is exact at one temperature and under shifts in proportion to the permittivities; a Thermal
+    # shifts them by fixed amounts per kelvin, so curves at two temperatures constrain the fourth combination too, but
+    # only through the declared (unpropagated) slopes, and the statement says so.
+    names = ("k11_pn", "k33_pn", "eps_par", "eps_perp")
+    sloped = Thermal(30.0, deps_par_dt=-0.05, deps_perp_dt=-0.005, valid_c=(0.0, 60.0))
+    fit = fit_cell(ecb_cell, drive64, _thermal_curves(ecb_cell, drive64, sloped, (5.0, 55.0), 0.005,
+                                                      np.random.default_rng(2)), fit=names, thermal=sloped)
+    assert len(fit.constrained) == 4 and all(math.isfinite(fit.sigma[n]) for n in names)
+    assert len(fit.thermal_slope_combinations) == 1
+    # the slope-fixed combination is the common scaling of (K11, K33, eps_par, eps_perp)
+    terms = re.findall(r"([+-][0-9.]+) x \((\w+) /", fit.thermal_slope_combinations[0])
+    assert [n for _, n in terms] == list(names)
+    direction = np.array([float(v) for v, _ in terms])
+    expected = np.array([12.0 / 1, 18.0 / 1, 15.0 / 0.5, 5.0 / 0.5]) / 30.0
+    np.testing.assert_allclose(np.abs(direction), expected, atol=0.01)
+    assert "at most 3 combination(s) of the 4 fitted among these could be constrained" in fit.statement
+    assert "reached only through the declared permittivity slopes" in fit.statement
+    assert "fixed by the declared slopes alone" in fit.statement
+    assert "can be constrained" not in fit.statement
+    uncertainty = table_uncertainty(fit, 633.0, levels=LEVELS)
+    assert uncertainty.thermal_slopes and "declared permittivity slopes" in uncertainty.statement
+    assert "fixed only by the declared thermal slopes" in uncertainty.source_note()
+    # without permittivity slopes the degeneracy is exact across temperatures (the K slopes are relative) ...
+    relative = Thermal(30.0, dk11_rel_dt=-0.01, dk33_rel_dt=-0.008, valid_c=(0.0, 60.0))
+    fit = fit_cell(ecb_cell, drive64, _thermal_curves(ecb_cell, drive64, relative, (5.0, 55.0), 0.005,
+                                                      np.random.default_rng(2)), fit=names, thermal=relative)
+    assert len(fit.constrained) == 3 and fit.thermal_slope_combinations == ()
+    assert "at most 3 combination(s) of the 4 fitted among these can be constrained" in fit.statement
+    assert "an exact degeneracy of the director" in fit.statement
+    assert "degrees of freedom left: 29." in fit.statement  # no weakly constrained combination to caveat
+    # ... and so it is at one temperature with them
+    fit = fit_cell(ecb_cell, drive64, _thermal_curves(ecb_cell, drive64, sloped, (55.0,), 0.005,
+                                                      np.random.default_rng(2)), fit=names, thermal=sloped)
+    assert len(fit.constrained) == 3 and fit.thermal_slope_combinations == ()
+    assert not table_uncertainty(fit, 633.0, levels=LEVELS, temperature_c=55.0).thermal_slopes
+
+
+def test_a_fit_on_a_limit_of_the_model_says_so(ecb_cell, va_cell):
+    # the drive's 0 V: a fitted offset with a 0 V level cannot go below 0
+    drive = DriveMap.linear(32, 0.0, 6.0)
+    levels = tuple(range(0, 32, 2)) + (31,)
+    curves = _curves(va_cell, drive, levels, 0.01, np.random.default_rng(5), wavelengths=(532.0, 650.0))
+    fit = fit_cell(va_cell, drive, curves, fit=("drive_scale", "drive_offset_v", "ne_a"))
+    assert "(drive_scale * V + drive_offset_v)^2 * eps_perp / K11" in fit.statement
+    assert "limit of the model" in fit.statement and "the drive's 0 V" in fit.statement
+    # a pretilt fitted to a cell without pretilt sits on its bound of 0
+    flat = _with(ecb_cell, pretilt_deg=0.0)
+    curves = _curves(flat, DriveMap.linear(64, 0.0, 5.0), LEVELS, 0.01, np.random.default_rng(7),
+                     wavelengths=(532.0,))
+    fit = fit_cell(_with(ecb_cell, pretilt_deg=1.0), DriveMap.linear(64, 0.0, 5.0), curves,
+                   fit=("pretilt_deg", "ne_a"))
+    assert "the pretilt at" in fit.statement and "its lower bound 0" in fit.statement
+
+
+def test_a_linearisation_that_cannot_be_checked_is_not_stated_as_holding(ecb_cell):
+    # a stroke near zero puts n_e = n_o within one sigma: the only constrained combination is one-sided
+    drive = DriveMap.linear(2, 0.0, 5.0)
+    fit = fit_cell(ecb_cell, drive, [PhaseCurve(450.0, (0, 1), (0.0, -0.001), 0.02)], fit=("ne_a",))
+    uncertainty = table_uncertainty(fit, 450.0)
+    assert uncertainty.one_sided == 1
+    assert np.all(np.isnan(uncertainty.second_order_rad))
+    assert "not checked" in uncertainty.statement and "linear propagation holds" not in uncertainty.statement
+
+
+def test_the_level0_sigma_is_that_of_the_written_level0_column_at_oblique_incidence(ecb_cell):
+    # Off the director's plane at oblique incidence, with a cover layer, the orthogonal axis' phase depends on the
+    # level, so the engine's LEVEL_0 column (the retardance relative to level 0) is not the modulated-axis phase
+    # relative to level 0. The stated sigma is that of the written column: a direct central difference of the column at
+    # the sigma points of the fit's covariance.
+    from os_optics_lc.calibrate import CALIBRATION_SCALES
+    from os_optics_lc.engine import _incidence, to_calibrated_phase_response, to_phase_response
+
+    cell = dataclasses.replace(ecb_cell, cover_layers=(Layer(1.52, 0.5),), incident_index=1.52)
+    drive = DriveMap.linear(9, 0.0, 5.0)
+    levels = tuple(range(9))
+    curves = _curves(cell, drive, levels, 0.01, np.random.default_rng(3), wavelengths=(532.0, 650.0), n_z=48,
+                     method="berreman")
+    fit = fit_cell(_with(cell, n_e=Cauchy(1.675, 0.015), pretilt_deg=3.0), drive, curves,
+                   fit=("ne_a", "pretilt_deg"), method="berreman", n_z=48)
+    assert not fit.unconstrained
+    angles = dict(polar_deg=20.0, azimuth_deg=45.0, amplitude_overshoot="clip", validate=False)
+    table_drive = DriveMap.linear(33, 0.0, 5.0)  # fine enough that neighbouring rows stay within pi
+    payload, uncertainty = to_calibrated_phase_response(fit, 532.0, drive=table_drive, reference="LEVEL_0", **angles)
+    np.testing.assert_allclose(np.array(payload["phase_rad"], dtype=float),
+                               uncertainty.table.retardance_rad - uncertainty.table.retardance_rad[0], atol=1e-9)
+    model, scales = fit._model, np.array([CALIBRATION_SCALES[n] for n in fit.names])
+    columns, phases = [], []
+    for i in range(len(fit.names)):
+        step = fit.uncertainties[i] * fit.directions[i] * scales
+        written, phase = [], []
+        for sign in (1.0, -1.0):
+            values = model.values(fit._x() + sign * step)
+            c = model.cell_of(values)
+            written.append(np.array(to_phase_response(c, table_drive, 532.0, reference="LEVEL_0", method="berreman",
+                                                      n_z=48, **angles)["phase_rad"], dtype=float))
+            table = lookup_table(c, table_drive, 532.0, method="berreman", n_z=48,
+                                 incident=_incidence(c, 20.0, 45.0))
+            phase.append(table.phase_rad - table.phase_rad[0])
+        columns.append((written[0] - written[1]) / 2)
+        phases.append((phase[0] - phase[1]) / 2)
+    direct = np.sqrt(np.sum(np.array(columns) ** 2, axis=0))
+    np.testing.assert_allclose(uncertainty.level0_sigma_rad, direct, rtol=1e-5, atol=1e-8)
+    assert uncertainty.phase_sigma_rad("LEVEL_0") is uncertainty.level0_sigma_rad
+    # the modulated-axis phase relative to level 0 has another sigma there: the test tells the two apart
+    other = np.sqrt(np.sum(np.array(phases) ** 2, axis=0))
+    assert np.max(np.abs(other[1:] / direct[1:] - 1)) > 0.02

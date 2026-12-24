@@ -356,27 +356,41 @@ print(u.retardance_sigma_rad.max(), u.statement)
   assignment, so start within half a turn of the stroke; a wrong one shows in the chi-square.
 - **What the data constrain.** The fit reports each right singular vector of the Jacobian of the weighted residuals
   (in the scale steps of `CALIBRATION_SCALES`) with its one-sigma uncertainty, constrained when that is at most one
-  step. Exact degeneracies of the model appear there: the director depends on `K11`, `K33`, `eps_par`, `eps_perp`
-  and the drive scale only through `K33 / K11`, `eps_par / eps_perp` and `drive_scale^2 * eps_perp / K11`, and the
-  gap separates from `n_e` only at second order (one curve at 0.05 rad noise leaves `gap - n_e` unconstrained; at
-  0.01 rad it can constrain both). A parameter that takes part in an unconstrained combination has `sigma` `inf`.
+  step. Exact degeneracies of the model appear there: at one temperature the director depends on `K11`, `K33`,
+  `eps_par`, `eps_perp` and the drive only through `K33 / K11`, `eps_par / eps_perp` and `drive_scale^2 * eps_perp /
+  K11` (`(drive_scale * V + drive_offset_v)^2 * eps_perp / K11` with a fitted offset), and the gap separates from
+  `n_e` only at second order (one curve at 0.05 rad noise leaves `gap - n_e` unconstrained; at 0.01 rad it can
+  constrain both). The director's degeneracies stay exact across temperatures only while the permittivities shift in
+  proportion to their values: a `Thermal` with `deps_par_dt` / `deps_perp_dt` shifts them by fixed amounts, so curves
+  at several temperatures can then fix the common scale of the elastic constants and permittivities, but only through
+  those declared slopes (not propagated). The fit names such combinations (`thermal_slope_combinations`) and states
+  that the absolute scale rests on the slopes. A parameter that takes part in an unconstrained combination has
+  `sigma` `inf`. `n_o` is not fitted: it is nearly degenerate with `ne_a`. A fit that ends on or within one sigma of a
+  limit (a pretilt of 0, the drive's 0 V for a fitted offset) is stated as such.
 - **Statistics.** Least squares of the residuals over their declared sigma, with `fit_stroke`'s limit handling (a step
   to `n_e <= n_o` or to a cell the library refuses is rejected; a fit that ends on `n_e = n_o` is continued on the
   limit). `covariance` is the inverse of `J^T J` over the constrained combinations at the declared sigma, not scaled
-  by the misfit. The statement gives `chi2`, the degrees of freedom and the probability of a larger misfit; below
+  by the misfit. The statement gives `chi2`, the degrees of freedom (data less fitted constants less constrained
+  combinations; each weakly constrained fitted combination can take up to one more, which it says) and the
+  probability of a larger misfit; below
   `1e-3` the fit is `consistent=False` and `table_uncertainty` refuses it unless `inconsistent="scale"` (the
   covariance times `chi2 / dof`, said so).
 - **Propagation.** `table_uncertainty` evaluates the table at the fit and one sigma either way along each constrained
   combination: the linear propagation with central differences at the one-sigma scale, its covariances between levels
   (`retardance_covariance`, `level0_covariance`, `amplitude_covariance`) and a second-order term as a check of the
-  linearisation. Along each unconstrained combination it measures how far the table moves per scale step: a table that
-  does not move shares the degeneracy, one that moves is `bounded=False`, and the statement says by how much. A
+  linearisation (not checked, and said so, where every constrained combination is one-sided at a limit). The
+  propagated quantities are the engine table's columns: the retardance, the retardance relative to level 0
+  (`level0_sigma_rad`, the `reference="LEVEL_0"` column; off normal incidence it differs from the modulated-axis phase
+  relative to level 0) and the amplitude. Along each unconstrained combination it measures how far the table moves
+  per scale step: a table that does not move shares the degeneracy, one that moves is `bounded=False`, and the
+  statement says by how much (and, for a finite sigma, about how much at that sigma, extrapolated). A
   Monte Carlo of repeated noisy fits in `tests/test_calibrate.py` checks the one-sigma coverage of the parameters and
   the propagated table sigma.
 - **To the engine.** `TabulatedPhaseResponseV1` has no uncertainty field, so
   `os_optics_lc.engine.to_calibrated_phase_response(fit, wavelength_nm, ...)` writes `to_phase_response`'s table of the
-  calibrated cell and drive, appends the largest and median one-sigma phase uncertainty (of the written phase, for the
-  table's `reference`), the largest amplitude uncertainty and any unbounded combination to its `source`, and returns
+  calibrated cell and drive, appends the largest and median one-sigma phase uncertainty (of the written column, for
+  the table's `reference`), the largest amplitude uncertainty, the extrapolated change along a weakly bounded
+  combination, any unbounded one and a scale fixed only by declared thermal slopes to its `source`, and returns
   the `TableUncertainty` beside the payload. `data_kind` stays `INDEPENDENTLY_COMPUTED`.
 
 ## Temporal drive

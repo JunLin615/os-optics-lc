@@ -90,10 +90,12 @@ Calibrated table (issue #15). ``TabulatedPhaseResponseV1`` has a ``source`` text
 adapter does not change the contract. :func:`to_calibrated_phase_response` writes :func:`to_phase_response`'s table of
 the calibrated cell and drive (the same columns, bit for bit) and appends to the ``source`` the number of measured
 phases, the largest and the median one-sigma uncertainty of the written ``phase_rad`` (the retardance for
-``reference="ORTHOGONAL"``, the phase relative to level 0 for ``"LEVEL_0"``), the largest one-sigma amplitude
-uncertainty, a covariance scaled by the misfit, and how many unconstrained parameter combinations leave the table
-unbounded (:func:`os_optics_lc.table_uncertainty`). The per-level sigmas and the covariances between levels are returned
-beside the payload. The engine applies the table as exact.
+``reference="ORTHOGONAL"``, the retardance relative to level 0 for ``"LEVEL_0"``), the largest one-sigma amplitude
+uncertainty, a covariance scaled by the misfit, the extrapolated change along weakly bounded parameter combinations,
+how many leave the table unbounded and whether a scale rests only on declared thermal slopes
+(:func:`os_optics_lc.table_uncertainty`); where that would take the ``source`` past the contract's 500 characters, the
+same figures in fewer words. The per-level sigmas and the covariances between levels are returned beside the payload.
+The engine applies the table as exact.
 
 Frame-mean field (issue #13). The engine's tables are static. :func:`to_frame_mean_phase_response` writes, for a
 :class:`~os_optics_lc.temporal.WaveformDrive`, each level's frame-mean reflection (:func:`os_optics_lc.temporal_table`:
@@ -124,6 +126,8 @@ from .subpixel import sample_centres_mm, subpixel_field
 from .thermal import Thermal, at_temperature
 
 TableReference = Literal["ORTHOGONAL", "LEVEL_0"]
+#: The engine contract's limit on a table's ``source`` (``ModulatorSourceText``: printable ASCII, at most 500).
+SOURCE_MAX_CHARS = 500
 AmplitudeOvershoot = Literal["refuse", "clip"]
 Coupling = Literal["omit", "include"]
 #: The optional ``TabulatedPhaseResponseV1`` fields that state the rest of a level's reflection matrix (os-optics PR
@@ -334,8 +338,10 @@ def _check_columns(reference: TableReference, amplitude_overshoot: AmplitudeOver
 
 
 def _phase_response(cell: Cell, drive: DriveMap, wavelength_nm: float, *, reference, method, n_z, tol, validate,
-                    polar_deg, azimuth_deg, amplitude_overshoot, thermal, temperature_c, coupling, note: str = "") -> dict:
-    """:func:`to_phase_response`, with ``note`` appended to the ``source``."""
+                    polar_deg, azimuth_deg, amplitude_overshoot, thermal, temperature_c, coupling,
+                    note: str | tuple[str, ...] = "") -> dict:
+    """:func:`to_phase_response`, with ``note`` appended to the ``source`` (several notes: the first with which the
+    ``source`` stays within ``SOURCE_MAX_CHARS``, else the last)."""
 
     _check_columns(reference, amplitude_overshoot, coupling)
     if (thermal is None) != (temperature_c is None):
@@ -351,22 +357,24 @@ def _phase_response(cell: Cell, drive: DriveMap, wavelength_nm: float, *, refere
         columns, clipped = _jones_columns(cell, table, amplitude_overshoot)
     else:
         columns, clipped = _scalar_columns(cell, table, reference, amplitude_overshoot)
+    source = (
+        f"os-optics-lc {__version__} {method}; 1D Frank-Oseen director, n_z {n_z}; "
+        f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
+        + ("" if incident is None else
+           f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
+        + temperature
+        + ("" if coupling == "omit" else "; full reflection matrix in the (a_t, b_t) frame")
+        + clipped
+    )
+    notes = (note,) if isinstance(note, str) else tuple(note)
+    source += next((n for n in notes if len(source) + len(n) <= SOURCE_MAX_CHARS), notes[-1])
     payload = {
         "kind": "TABLE",
         "wavelength_nm": decimal_text(wavelength_nm),
         "phase_rad": columns.pop("phase_rad"),
         "amplitude": columns.pop("amplitude"),
         "data_kind": "INDEPENDENTLY_COMPUTED",
-        "source": (
-            f"os-optics-lc {__version__} {method}; 1D Frank-Oseen director, n_z {n_z}; "
-            f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
-            + ("" if incident is None else
-               f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
-            + temperature
-            + ("" if coupling == "omit" else "; full reflection matrix in the (a_t, b_t) frame")
-            + clipped
-            + note
-        ),
+        "source": source,
         **columns,
     }
     if validate:
@@ -402,8 +410,8 @@ def to_calibrated_phase_response(
     bound the table, how many parameter combinations leave it unbounded; the returned
     :class:`~os_optics_lc.calibrate.TableUncertainty` carries the per-level sigmas and covariances. ``data_kind`` stays
     ``INDEPENDENTLY_COMPUTED``: the entries are the model's, calibrated to measurements, not measured values. The
-    uncertainty is that of the modulated axis' retardance (or phase relative to level 0) and amplitude; with
-    ``coupling="include"`` the other matrix elements carry none. ``inconsistent``: as for
+    uncertainty is that of the written columns, the modulated axis' retardance (or retardance relative to level 0) and
+    amplitude; with ``coupling="include"`` the other matrix elements carry none. ``inconsistent``: as for
     :func:`~os_optics_lc.table_uncertainty`."""
 
     from .calibrate import CellCalibration, table_uncertainty
@@ -424,7 +432,8 @@ def to_calibrated_phase_response(
                               n_z=calibration.n_z, tol=calibration.tol, validate=validate, polar_deg=polar_deg,
                               azimuth_deg=azimuth_deg, amplitude_overshoot=amplitude_overshoot, thermal=thermal,
                               temperature_c=temperature_c, coupling=coupling,
-                              note=uncertainty.source_note(reference))
+                              note=(uncertainty.source_note(reference),
+                                    uncertainty.source_note(reference, compact=True)))
     return payload, uncertainty
 
 

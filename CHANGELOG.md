@@ -7,25 +7,28 @@
 - **Calibration from measured level curves, with the uncertainty carried to the tables (#15).** `fit_cell(cell, drive,
   curves, fit=...)` fits any of the gap, the `n_e` Cauchy coefficients, the pretilt, `K11`, `K33`, `eps_par`,
   `eps_perp`, a drive scale and a drive offset (`CALIBRATION_SCALES`) to measured `PhaseCurve`s: phases of drive levels
-  at one wavelength each, with a declared one-sigma uncertainty per point, relative (`"RELATIVE"`: a constant per
-  curve, profiled out exactly) or relative to the orthogonal axis (`"ORTHOGONAL"`: the retardance), unwrapped or
-  modulo `2 pi` (`wrapped=True`: wrapped residuals, each curve returned on the fitted model's branch, and the levels
-  between which the model moves by more than `pi` stated), and at several temperatures under a declared `Thermal`
-  model. The result (`CellCalibration`) states each parameter combination the data constrain or leave free, with its
-  one-sigma uncertainty, names the model's exact degeneracies (the director depends on `K11`, `K33`, the permittivities
-  and the drive scale only through `K33 / K11`, `eps_par / eps_perp` and `drive_scale^2 * eps_perp / K11`), and gives
-  the covariance over the constrained combinations, `chi2`, the degrees of freedom and a consistency test.
-  `table_uncertainty(fit, wavelength_nm, ...)` carries the covariance to a table's per-level retardance, phase relative
-  to level 0 and amplitude (sigma points on the covariance's principal axes: the linear propagation at the one-sigma
-  scale, with the covariances between levels and a second-order check), says which unconstrained combinations the
-  table moves along (`bounded`), and refuses a fit inconsistent with its declared sigma unless asked to scale the
-  covariance. `os_optics_lc.engine.to_calibrated_phase_response` writes the calibrated table for the engine and states
-  its uncertainty in the `source` (the contract has no uncertainty field). Tests recover synthetic cells from noisy
-  curves, check the one-sigma coverage of repeated noisy fits and the propagated table sigma against their spread
-  (Monte Carlo), the degeneracies, wrapped data, temperatures, Berreman curves, and that full strokes alone give
-  `fit_stroke`'s answer, on and off the birefringence limit. `fit_stroke`'s solver is now shared with `fit_cell`
-  (`fit._Solver`) and gives bit-identical results. Without the new functions every result, payload and hash is
-  unchanged.
+  at one wavelength each, with a declared one-sigma uncertainty per point, relative (`"RELATIVE"`: a constant per curve,
+  profiled out exactly) or relative to the orthogonal axis (`"ORTHOGONAL"`: the retardance), unwrapped or modulo `2 pi`
+  (`wrapped=True`: wrapped residuals, each curve returned on the fitted model's branch, and the levels between which the
+  model moves by more than `pi` stated), and at several temperatures under a declared `Thermal` model. The result
+  (`CellCalibration`) states each parameter combination the data constrain or leave free, with its one-sigma
+  uncertainty, names the model's exact degeneracies (at one temperature, or with permittivities that shift in proportion
+  to their values, the director depends on `K11`, `K33`, the permittivities and the drive only through `K33 / K11`,
+  `eps_par / eps_perp` and `drive_scale^2 * eps_perp / K11`, or `(drive_scale * V + drive_offset_v)^2 * eps_perp / K11`
+  with a fitted offset; curves at several temperatures under a `Thermal` with permittivity slopes fix the common scale
+  only through those declared slopes, which the fit names in `thermal_slope_combinations` and states), says where the
+  fit ends on or near a limit of the model, and gives the covariance over the constrained combinations, `chi2`, the
+  degrees of freedom and a consistency test. `table_uncertainty(fit, wavelength_nm, ...)` carries the covariance to a
+  table's per-level retardance, retardance relative to level 0 (the engine's `LEVEL_0` column) and amplitude (sigma
+  points on the covariance's principal axes: the linear propagation at the one-sigma scale, with the covariances between
+  levels and a second-order check), says which unconstrained combinations the table moves along (`bounded`), and refuses
+  a fit inconsistent with its declared sigma unless asked to scale the covariance.
+  `os_optics_lc.engine.to_calibrated_phase_response` writes the calibrated table for the engine and states its
+  uncertainty in the `source` (the contract has no uncertainty field). Tests recover synthetic cells from noisy curves,
+  check the one-sigma coverage of repeated noisy fits and the propagated table sigma against their spread (Monte Carlo),
+  the degeneracies, wrapped data, temperatures, Berreman curves, and that full strokes alone give `fit_stroke`'s answer,
+  on and off the birefringence limit. `fit_stroke`'s solver is now shared with `fit_cell` (`fit._Solver`) and gives
+  bit-identical results. Without the new functions every result, payload and hash is unchanged.
 - **Multilayer mirrors below the liquid crystal (#12).** `Cell(..., mirror=Mirror(layers, substrate_index=...,
   substrate_extinction=...))` declares the pixel mirror as plain isotropic layers (lossless or absorbing, listed from
   the liquid crystal downward) on a semi-infinite substrate of complex index, or on a perfect conductor
