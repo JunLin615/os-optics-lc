@@ -43,6 +43,7 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
 | `Thermal`, `at_temperature`, `temperature_sensitivity` | A declared, linearised thermal model about a reference temperature (index shifts, relative elastic-constant and absolute permittivity coefficients, gap expansion, a valid range), the cell at a temperature, and the per-level phase-versus-temperature slope in rad/K (also per pixel of a pattern). The adapter takes `thermal=` / `temperature_c=` for tables at the os-optics Project's environment temperature. |
 | `Waveform`, `WaveformDrive`, `temporal_response`, `temporal_table`, `director_dynamics` | Opt-in temporal drive (#13): a periodic piecewise-constant voltage per level (PWM, binary bit planes, or declared segments) and the director's dynamic response (1D Ericksen-Leslie torque balance without flow, rotational viscosity `Material.gamma1_pa_s`). Gives the periodic steady state over one frame: time-resolved phase, the frame-mean reflection, the peak-to-peak and RMS phase flicker and the coherent fraction (*Temporal drive* below). |
+| `os_optics_lc.design` | Opt-in (#16), imported on its own: `search_cells` enumerates declared candidate cells (`candidate_cells`: materials, pretilts, alignment azimuths, stacks) over a gap grid against `Targets` (a stroke at each wavelength within a voltage budget, optional limits on polarization leakage, axis coupling, the engine's phase-only error, amplitude ripple and response time), refines the edges of every feasible gap window and ranks the feasible designs; `tolerance_analysis` gives the sensitivities of stroke, drive voltage and leakage to gap, pretilt, alignment, birefringence and temperature errors and a seeded Monte Carlo yield (*Design search and tolerance* below). |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
 | `PhaseCurve`, `fit_cell`, `table_uncertainty` | Calibrates a cell to measured phase-versus-level curves (#15): any of the gap, the `n_e` Cauchy coefficients, the pretilt, `K11`, `K33`, `eps_par`, `eps_perp` and a drive scale and offset, from curves at one or more wavelengths and temperatures (relative phases or absolute retardance, unwrapped or modulo `2 pi`, with declared sigma). States the constrained and unconstrained parameter combinations, the covariance and a chi-square consistency test, and carries the covariance to a table's per-level phase and amplitude sigma (*Calibration* below). |
 | `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_calibrated_phase_response` (the table of a calibrated cell, its uncertainty stated in the `source` and returned beside it), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, or at the samples of a sub-pixel field, and its reflected / incident power); opt-in, `subpixel_samples`, `to_subpixel_field` and `with_subpixel_fields` (a pattern's sub-pixel field, for an engine that carries one) and `to_frame_mean_phase_response` (the table of a temporal drive's frame-mean reflection). |
@@ -444,6 +445,73 @@ analog pixels, the frequency dependence of the permittivities, ions and flexoele
 dependence of `gamma_1` (`at_temperature` keeps it: declare it at the temperature of use). Sub-pixel fields still use
 RMS voltages (docs/MODEL_BOUNDARIES.md).
 
+## Design search and tolerance
+
+Opt-in (#16): `from os_optics_lc.design import ...`. The forward question: which declared cell reaches a stroke at given
+wavelengths within a voltage budget, and how far does that move when the gap, the pretilt, the alignment, the
+birefringence or the temperature is off? Every number comes from the library's own physics: `lookup_table` (the
+declared method), `phase_only_fidelity`, the director and round trip solved at a voltage, `at_temperature` and
+`relaxation_time_s`. They are engineering targets of the declared model, not a vendor guarantee.
+
+```python
+from os_optics_lc import Cauchy, Material
+from os_optics_lc.design import Targets, Tolerances, candidate_cells, search_cells, tolerance_analysis
+
+material = Material(n_o=Cauchy(1.48, 0.004), n_e=Cauchy(1.60, 0.012), k11_pn=14.0, k33_pn=16.0,
+                    eps_par=3.5, eps_perp=7.5, gamma1_pa_s=0.1)
+targets = Targets((532.0, 633.0), v_max=6.0, max_conversion=0.002, max_relaxation_time_s=0.008)
+search = search_cells(candidate_cells([material], [86.0, 88.0]), targets, gaps_um=[2.5, 3.0, 3.5, 4.0])
+print(search.statement)
+cell = search.evaluated[0][1].cell  # pretilt 86 deg, 3.0 um
+tolerance = tolerance_analysis(cell, targets, Tolerances(gap_um=0.1, pretilt_deg=1.0, alignment_azimuth_deg=1.0),
+                               samples=200, seed=1)
+print(tolerance.statement)
+```
+
+With this synthetic material the search finds the gap window 2.845 to 3.554 um at a pretilt of 86 deg (2.862 to 3.554
+um at 88 deg): below it the 633 nm stroke needs more than 6 V, above it the response time `gamma_1 d^2 / (K33 pi^2)`
+exceeds 8 ms. The drive that reaches 2 pi at both wavelengths falls from 6 V to 3.93 V across the window, and the best
+design by drive voltage is its upper edge (22 evaluations, about 2 s). At 3.0 um, with a gap error of 0.1 um and
+pretilt and alignment errors of 1 deg (standard deviations), 200 samples give a yield of 0.745 +- 0.031 (Wilson 95 %
+interval 0.680 to 0.800, about 30 s): the 633 nm stroke fails in 6.5 % of the cells, its spread dominated by the gap
+(2.21 rad per um, 99.5 % of the variance), and the leakage limit in 20.5 %, all from the alignment error.
+
+- **Evaluation** (`evaluate_cell`, `CellPerformance`). The cell's table at each wavelength on `voltage_steps`
+  voltages (default 33) over the budget. The stroke is the largest change of the engine table's phase (the retardance)
+  from `v_min`: a calibrated look-up table can use any phase in that range. `stroke_voltage_v` is the lowest voltage
+  that reaches the target (bracketed on the grid, then solved with the director at that voltage); `drive_v`, the
+  largest over the wavelengths, and `drive()` give the drive to hand `to_modulator_model` with the cell. Leakage
+  (`conversion`, the share of the reflected power in the polarization orthogonal to the incident one), axis coupling,
+  the phase-only field error and the amplitude ripple are maxima over the whole budget. Each target gives a relative
+  margin; a cell is feasible when none is negative.
+- **Search** (`search_cells`). An enumeration, not an optimizer: every candidate at every gap of the grid, the edges
+  of each feasible gap window refined (regula falsi on the smallest margin) to `gap_tol_um`, the feasible designs
+  ranked by `rank` (default `"drive_v"`; also `"margin"`, `"relaxation_time_s"`, `"conversion"`, `"field_error"`). A
+  key monotone in the gap is best at a window edge, which is refined; any other is ranked at the grid's resolution. An
+  infeasible target gives `best is None` and a statement that no cell of the declared range is feasible. Not searched:
+  anything not declared as a candidate (material constants, pretilts, azimuths, stacks), the drive curve between
+  levels, the flicker of a PWM or bit-plane drive (only the small-angle relaxation time: evaluate finalists with
+  `temporal_table`), fringing between pixels.
+- **Tolerance** (`tolerance_analysis`, `Tolerances`). Independent normal (standard deviations) or uniform (half widths)
+  errors of `gap_um`, `pretilt_deg`, `alignment_azimuth_deg`, `ne_a` (a birefringence offset) and `temperature_c`
+  (with a `Thermal` model). The incident polarization stays the nominal cell's, so an alignment error shows as
+  leakage, which is quadratic in it: the sensitivities are central differences with their curvatures, and the
+  predicted spread keeps the curvature term. A pretilt error across the substrate plane (ECB) or the normal (VA) is the
+  mirrored tilt with the azimuth turned by 180 deg, the same director; any other cell the model refuses is an invalid
+  sample and fails. The Monte Carlo draws with `numpy.random.default_rng(seed)`, so a run is reproduced by its seed and
+  its first `n` samples are those of a run of `n` (`yield_at(n)`); it reports the yield, its binomial standard error
+  and Wilson interval, the pass fraction per target, which parameter dominates each metric (`dominant`), and per sample
+  also the uncalibrated `phase_error_rad`: how far the nominal table's phases are off for that cell
+  (`Targets.max_phase_error_rad` can limit it).
+- **Costs.** One evaluation is about 50 ms per wavelength with the Jones method at the defaults (80 to 160 ms with the
+  Berreman method). A search costs one per candidate and grid gap plus about 2 to 15 per refined edge; a tolerance
+  analysis `2 + 2 P + samples` for `P` declared parameters.
+- **Checked** (`tests/test_design.py`): the gap of exactly a 2 pi stroke (the Jones stroke is proportional to the
+  gap), its approach to `lambda / (2 delta_n)` as `1 / V`, the response-time edge at `pi sqrt(tau K / gamma_1)`, the
+  stroke voltage against a direct solve, the sensitivities against independent finite differences and the exact gap
+  and `tau` slopes, the leakage of a turned retarder `sin^2(2 delta) sin^2(Gamma / 2)` sample by sample, and a yield
+  that converges to its analytic value and is reproduced by its seed.
+
 ## Limits
 
 The full list of what is and is not modelled, with the issue that would change each line, is
@@ -467,6 +535,8 @@ The full list of what is and is not modelled, with the issue that would change e
   interface, or oblique incidence off the planes of the two axes). `to_phase_response` refuses the second case, or
   with `amplitude_overshoot="clip"` writes those amplitudes as 1 and states it in the table's `source`.
   `phase_only_fidelity` measures what the first case, and the cross-coupling of oblique incidence, cost.
+- The design search (`os_optics_lc.design`) enumerates declared candidates and gaps; it searches no material constant
+  and assumes a calibrated look-up table. Its tolerances are independent, with no correlations between parameters.
 - The temporal drive model is opt-in, 1D and without backflow (*Temporal drive*); every static result, and the default
   table, is for a steady RMS voltage. No drive electronics (gamma tables, the pixel circuit) and no measured device
   data. The tests and examples use synthetic numbers only.
