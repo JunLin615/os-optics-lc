@@ -13,8 +13,10 @@ incident medium fills ``z > 0``. The director lies in the plane spanned by +Z an
 
 from __future__ import annotations
 
+import cmath
 import math
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import dataclass, field, replace
 from typing import Literal, Sequence
 
 import numpy as np
@@ -59,7 +61,12 @@ class Material:
     permittivities parallel and perpendicular to the director. ``eps_par > eps_perp`` is positive dielectric anisotropy
     (an ECB cell), ``eps_par < eps_perp`` negative (a VA cell). The optical anisotropy is positive (``n_e > n_o``, a
     calamitic nematic) in both: the indices depend on the wavelength, so :meth:`indices` refuses any other at the
-    wavelength it is asked for."""
+    wavelength it is asked for.
+
+    ``gamma1_pa_s`` (optional, default ``None``) is the rotational viscosity ``gamma_1`` (Pa s) at the temperature the
+    other values hold for. Only the temporal model (:mod:`os_optics_lc.temporal`) uses it, and it refuses a material
+    without it; every static result ignores it. :func:`~os_optics_lc.at_temperature` keeps it unchanged (the
+    declared thermal model has no viscosity coefficient), so declare it at the temperature of use."""
 
     n_o: Cauchy
     n_e: Cauchy
@@ -68,6 +75,7 @@ class Material:
     eps_par: float
     eps_perp: float
     name: str = "nematic"
+    gamma1_pa_s: float | None = None
 
     def __post_init__(self) -> None:
         for name in ("k11_pn", "k33_pn", "eps_par", "eps_perp"):
@@ -75,6 +83,10 @@ class Material:
             if value <= 0:
                 raise ValueError(f"{name} must be positive")
             object.__setattr__(self, name, value)
+        if self.gamma1_pa_s is not None:
+            if _finite("gamma1_pa_s", self.gamma1_pa_s) <= 0:
+                raise ValueError("gamma1_pa_s must be positive")
+            object.__setattr__(self, "gamma1_pa_s", float(self.gamma1_pa_s))
         if self.eps_par == self.eps_perp:
             raise ValueError("a nematic with eps_par == eps_perp does not couple to the field")
 
@@ -122,13 +134,133 @@ class Layer:
             raise ValueError("a layer's extinction must not be negative (a negative k would be gain)")
         object.__setattr__(self, "index", float(self.index))
         object.__setattr__(self, "thickness_um", float(self.thickness_um))
-        object.__setattr__(self, "extinction", float(self.extinction))
+        object.__setattr__(self, "extinction", float(self.extinction) + 0.0)  # + 0.0: -0.0 becomes 0.0
 
     @property
     def complex_index(self) -> float | complex:
         """``index + i extinction``; the real ``index`` itself for a lossless layer."""
 
         return self.index if self.extinction == 0 else complex(self.index, self.extinction)
+
+
+class MirrorDispersionWarning(UserWarning):
+    """A declared :class:`Mirror` is used at a wavelength other than its ``wavelength_nm``: its indices are not
+    dispersive, so the reflection there is that of the declared values."""
+
+
+@dataclass(frozen=True)
+class Mirror:
+    """A multilayer pixel mirror below the liquid crystal, in place of the scalar ``Cell.mirror_reflectance``: plain
+    isotropic ``layers`` (:class:`Layer`, lossless or absorbing; dielectric pairs, a protective or enhancing coat, a
+    thin metal), listed from the liquid crystal downward, on a semi-infinite substrate.
+
+    * ``substrate_index`` / ``substrate_extinction``: the substrate's complex index ``n + i k`` (the convention of
+      :class:`Layer`): a metal pixel electrode (aluminium near 633 nm is about ``1.4 + 7.6i``), a silicon backplane, a
+      glass that carries the light away. ``None`` (default): a perfect electric conductor (the tangential electric
+      field vanishes on it), so ``Mirror()`` is the ideal mirror of the default cell and ``Mirror(layers)`` the layers
+      on it.
+
+    The reflection follows from the stack itself, its phase included (a metal's is not that of a perfect conductor),
+    at every incidence and for each polarization. Light the substrate absorbs or carries away is lost from the
+    reflection (:attr:`ReflectionResult.loss_ratio <os_optics_lc.ReflectionResult.loss_ratio>`). The values hold at
+    every wavelength (no dispersion): declare them at the wavelength of the table.
+
+    * ``wavelength_nm`` (optional): the wavelength the indices were declared at. When it is given, a reflection at
+      another wavelength (:func:`~os_optics_lc.reflect`, a table, :meth:`reflection_coefficient`) warns with
+      :class:`MirrorDispersionWarning`, since the indices are not carried to it. ``None`` (default): not checked.
+
+    ``name`` is a label: it does not change the reflection, and :func:`~os_optics_lc.phase_only_fidelity` compares
+    mirrors without it."""
+
+    layers: tuple[Layer, ...] = ()
+    substrate_index: float | None = None
+    substrate_extinction: float = 0.0
+    name: str = "mirror"
+    wavelength_nm: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "layers", tuple(self.layers))
+        if not all(isinstance(layer, Layer) for layer in self.layers):
+            raise ValueError("a mirror's layers are Layer objects")
+        if _finite("substrate_extinction", self.substrate_extinction) < 0:
+            raise ValueError("a mirror's substrate_extinction must not be negative (a negative k would be gain)")
+        if self.substrate_index is None:
+            if self.substrate_extinction != 0:
+                raise ValueError("substrate_extinction needs a substrate_index (None is a perfect conductor)")
+        else:
+            if _finite("substrate_index", self.substrate_index) <= 0:
+                raise ValueError("a mirror's substrate_index must be positive")
+            object.__setattr__(self, "substrate_index", float(self.substrate_index))
+        # + 0.0: a negative zero becomes 0.0, so N^2 - xi^2 never carries Im = -0 into the substrate's square root
+        object.__setattr__(self, "substrate_extinction", float(self.substrate_extinction) + 0.0)
+        if self.wavelength_nm is not None:
+            if _finite("wavelength_nm", self.wavelength_nm) <= 0:
+                raise ValueError("a mirror's wavelength_nm must be positive")
+            object.__setattr__(self, "wavelength_nm", float(self.wavelength_nm))
+
+    def _check_wavelength(self, wavelength_nm: float, stacklevel: int) -> None:
+        """Warn (:class:`MirrorDispersionWarning`) when the mirror declares its wavelength and ``wavelength_nm`` is
+        another (beyond ``1e-9`` relative)."""
+
+        if self.wavelength_nm is not None and abs(wavelength_nm - self.wavelength_nm) > 1e-9 * self.wavelength_nm:
+            warnings.warn(f"the mirror {self.name!r} was declared at {self.wavelength_nm:.10g} nm and is used at "
+                          f"{wavelength_nm:.10g} nm: its indices are not dispersive, so they are taken unchanged "
+                          "(declare a mirror per wavelength)", MirrorDispersionWarning, stacklevel=stacklevel + 1)
+
+    def _physical(self) -> Mirror:
+        """This mirror with its own and its layers' names (labels) and its declared wavelength cleared: two mirrors
+        that reflect alike compare equal."""
+
+        return Mirror(tuple(replace(layer, name="") for layer in self.layers), self.substrate_index,
+                      self.substrate_extinction, "")
+
+    @property
+    def substrate_complex_index(self) -> complex | None:
+        """``substrate_index + i substrate_extinction``; ``None`` for a perfect conductor."""
+
+        if self.substrate_index is None:
+            return None
+        return complex(self.substrate_index, self.substrate_extinction)
+
+    def reflection_coefficient(self, wavelength_nm: float, medium_index: float) -> complex:
+        """The mirror's reflection coefficient at normal incidence for a plane wave arriving from a lossless isotropic
+        medium of index ``medium_index``: the reflected over the incident tangential electric field at the mirror's top
+        surface (time dependence ``exp(-i omega t)``; ``-1`` for a bare perfect conductor). ``abs(r) ** 2`` is the
+        mirror's power reflectance in that medium. The ``"jones"`` method takes it with the liquid crystal's index
+        next to the mirror for each of the two waves."""
+
+        lam = _finite("wavelength_nm", wavelength_nm)
+        if lam <= 0:
+            raise ValueError("wavelength_nm must be positive")
+        self._check_wavelength(lam, stacklevel=2)
+        return self._reflection_coefficient(lam, medium_index)
+
+    def _reflection_coefficient(self, lam: float, medium_index: float) -> complex:
+        """:meth:`reflection_coefficient` without the wavelength checks (the reflection paths check once)."""
+
+        n_b = _finite("medium_index", medium_index)
+        if n_b <= 0:
+            raise ValueError("medium_index must be positive")
+        k0 = 2 * math.pi / (lam * 1e-3)
+        # (E, eta = Z0 H) tangential at the substrate's surface: a downgoing wave (E, -N E), or E = 0 on a conductor
+        n_s = self.substrate_complex_index
+        e, eta = (0j, 1 + 0j) if n_s is None else (1 + 0j, -n_s)
+        for layer in reversed(self.layers):  # up from the substrate: (E, eta) at a layer's top from its bottom
+            n_l, phi = layer.complex_index, k0 * layer.complex_index * layer.thickness_um
+            try:
+                c, s = cmath.cos(phi), cmath.sin(phi)
+            except OverflowError:
+                raise ValueError(_MIRROR_RANGE) from None
+            e, eta = c * e + 1j * s / n_l * eta, 1j * n_l * s * e + c * eta
+            scale = max(abs(e), abs(eta))
+            if not math.isfinite(scale):
+                raise ValueError(_MIRROR_RANGE)
+            e, eta = e / scale, eta / scale
+        return complex((n_b * e + eta) / (n_b * e - eta))
+
+
+_MIRROR_RANGE = ("a mirror layer attenuates the field beyond floating-point range (a thick absorbing layer): "
+                 "declare it as the mirror's substrate instead")
 
 
 @dataclass(frozen=True)
@@ -143,6 +275,10 @@ class Cell:
       the modulated polarization axis.
     * ``mirror_reflectance``: power reflectance of the pixel mirror (a perfect electric conductor scaled by
       ``sqrt(mirror_reflectance)``).
+    * ``mirror``: a multilayer mirror (:class:`Mirror`: dielectric or metal layers on a substrate) in place of that
+      scalar mirror; ``None`` (default) keeps it. A declared mirror sets the reflection itself, so
+      ``mirror_reflectance`` then stays 1 (the normalization of the engine's amplitudes: relative to an ideal mirror,
+      with the stack's loss in them).
     * ``cover_layers``: plain isotropic layers (lossless or absorbing) between the liquid crystal and the reference
       plane, listed from the
       reference plane downward.
@@ -160,6 +296,7 @@ class Cell:
     mirror_reflectance: float = 1.0
     cover_layers: tuple[Layer, ...] = field(default_factory=tuple)
     incident_index: float | None = None
+    mirror: Mirror | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in ("ECB", "VA"):
@@ -183,6 +320,11 @@ class Cell:
         object.__setattr__(self, "cover_layers", tuple(self.cover_layers))
         if not all(isinstance(layer, Layer) for layer in self.cover_layers):
             raise ValueError("cover_layers holds Layer objects")
+        if self.mirror is not None:
+            if not isinstance(self.mirror, Mirror):
+                raise ValueError("mirror is a Mirror (or None: the scalar mirror_reflectance)")
+            if self.mirror_reflectance != 1:
+                raise ValueError("a declared mirror sets the mirror's reflection: leave mirror_reflectance at 1")
         if self.incident_index is not None and _finite("incident_index", self.incident_index) <= 0:
             raise ValueError("incident_index must be positive")
         for name in ("gap_um", "pretilt_deg", "alignment_azimuth_deg", "mirror_reflectance"):

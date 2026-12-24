@@ -5,9 +5,14 @@ os-optics, or one without the ``MODULATOR`` contract (os-optics < 0.15), raises 
 
 * :func:`to_phase_response`: a ``TabulatedPhaseResponseV1`` payload (``kind TABLE``, ``data_kind
   INDEPENDENTLY_COMPUTED``) of a cell + drive map at one wavelength, validated with the engine contract.
+* :func:`to_calibrated_phase_response`: that payload for a cell calibrated to measured curves
+  (:func:`os_optics_lc.fit_cell`), its uncertainty stated in the ``source`` and returned beside it (the contract has no
+  uncertainty field; *Calibrated table* below).
 * :func:`to_modulator_model`: a complete ``LCOS_PHASE`` ``ModulatorModelV1`` payload carrying those tables.
 * :func:`subpixel_samples`, :func:`to_subpixel_field`, :func:`with_subpixel_fields`: a pattern's sub-pixel field
   (*Sub-pixel field* below), opt-in.
+* :func:`to_frame_mean_phase_response`: the table of a temporal (PWM / bit-plane) drive's frame-mean reflection
+  (*Frame-mean field* below), opt-in.
 * :func:`device_plane_field`: the reflected field at the pixel centres of an os-optics modulator model for a pattern
   and an incident field, with the engine's conventions (below), and its reflected / incident power on the pixel array
   (``reflected_power_ratio``, the fill factor applied). It is what the engine's ``MODULATOR_FIELD`` ``DEVICE_PLANE``
@@ -27,7 +32,10 @@ default): a pattern then reproduces the library's field up to the common factor 
 (:func:`os_optics_lc.pattern_field` with ``phase_reference="ORTHOGONAL"`` returns exactly that field).
 ``reference="LEVEL_0"`` subtracts the first level's value instead (phase 0 at level 0, like a ``LINEAR`` response); it
 loses the relative phase of the two axes. Amplitudes are ``|R_aa| / sqrt(mirror_reflectance)``, so the table's
-amplitude times the model's ``reflectance`` reproduces the reflected power.
+amplitude times the model's ``reflectance`` reproduces the reflected power. A cell with a declared multilayer mirror
+(``Cell.mirror``) keeps ``mirror_reflectance`` at 1: the model's ``reflectance`` is 1 and each table's amplitudes carry
+the stack's reflection at its own wavelength (the phase-only model then reflects the orthogonal axis without the
+mirror's loss: :func:`os_optics_lc.phase_only_fidelity` reports it, ``coupling="include"`` writes it).
 
 Table resolution. ``phase_rad`` (rad) and ``amplitude`` are written on a fixed decimal grid of
 :data:`TABLE_QUANTUM` = ``1e-9`` (round half to even of the exact binary value), not to 15 significant digits. The grid
@@ -56,9 +64,9 @@ is written from its real and imaginary parts rounded to the grid (then modulus a
 so a tiny element's ill-conditioned phase does not make the text depend on roundoff. The engine requires each level's
 matrix to be passive (largest singular value at most 1, ``JONES_PASSIVITY_TOL`` = ``1e-8`` for rounding); a level above
 1 by more than :data:`AMPLITUDE_SLACK` is an overshoot, refused or (``amplitude_overshoot="clip"``) scaled to 1 as a
-whole matrix and stated in the ``source``. Only an engine contract that has these fields accepts them: os-optics PR
-#237 added them to engine ``main``, and no released os-optics has them yet. ``"include"`` checks the installed
-contract's fields and raises :class:`EngineSupportError` naming the missing ones otherwise.
+whole matrix and stated in the ``source``. Only an engine contract that has these fields accepts them: os-optics
+0.19 and later (os-optics PR #237). ``"include"`` checks the installed contract's fields and raises
+:class:`EngineSupportError` naming the missing ones otherwise.
 
 Sub-pixel field (issue #10). :func:`subpixel_samples` computes the field of a level pattern ``s_x x s_y`` times per
 pixel (1 to 16 per axis) with the declared inter-pixel transition of :mod:`os_optics_lc.subpixel`: the pixel RMS
@@ -72,11 +80,34 @@ tolerance ``1e-8``), so the ``.npy`` bytes (:meth:`SubpixelSamples.npy_bytes`, l
 format 1.0 header written by :func:`npy_v1_bytes` rather than NumPy) and their SHA-256 reproduce across environments and
 NumPy versions as the tables' texts do. :func:`to_subpixel_field` writes the ``SubpixelFieldV1`` entry (wavelength,
 oversampling, file name, SHA-256, ``data_kind``, ``source``) and :func:`with_subpixel_fields` adds entries to a
-``modulator_pattern`` payload. Only an engine contract with sub-pixel fields accepts either (engine ``main``; no
-released os-optics has them yet): both check the installed contract (:func:`missing_subpixel_support`) and raise
+``modulator_pattern`` payload. Only an engine contract with sub-pixel fields accepts either (os-optics 0.19
+and later): both check the installed contract (:func:`missing_subpixel_support`) and raise
 :class:`EngineSupportError` otherwise. A pattern given neither, and every model and table, is exactly as before.
 :func:`device_plane_field` takes ``subpixel=`` and then evaluates the field at the sample centres as the engine's
 ``MODULATOR_FIELD`` ``DEVICE_PLANE`` output does with such a field.
+
+Calibrated table (issue #15). ``TabulatedPhaseResponseV1`` has a ``source`` text but no uncertainty field, and this
+adapter does not change the contract. :func:`to_calibrated_phase_response` writes :func:`to_phase_response`'s table of
+the calibrated cell and drive (the same columns, bit for bit) and appends to the ``source`` the number of measured
+phases, the largest and the median one-sigma uncertainty of the written ``phase_rad`` (the retardance for
+``reference="ORTHOGONAL"``, the retardance relative to level 0 for ``"LEVEL_0"``), the largest one-sigma uncertainty of
+the written amplitude (after any clip), a covariance scaled by the misfit, the extrapolated change along weakly bounded
+parameter combinations, how many leave the table unbounded (and, for an exact degeneracy of the curves that the table's
+wavelength or temperature breaks, its change per scale step; a combination it could not be followed along, without a
+figure), how many exact degeneracies the table does not depend on and whether a scale rests only on declared thermal
+slopes
+(:func:`os_optics_lc.table_uncertainty`); where that would take the ``source`` past the contract's 500 characters, the
+same figures in fewer words. The per-level sigmas and the covariances between levels are returned beside the payload.
+The engine applies the table as exact.
+
+Frame-mean field (issue #13). The engine's tables are static. :func:`to_frame_mean_phase_response` writes, for a
+:class:`~os_optics_lc.temporal.WaveformDrive`, each level's frame-mean reflection (:func:`os_optics_lc.temporal_table`:
+the time average over one period of the periodic steady state of the director under the level's waveform) as an
+ordinary ``TabulatedPhaseResponseV1``: the phase of the mean modulated element relative to the mean orthogonal one, and
+the mean element's modulus, which the flicker lowers. The engine then applies the field whose value is the frame average
+of the true field; the time-dependent rest of the power (``1 - coherent_fraction``) is not carried, and the ``source``
+states the largest flicker and the smallest coherent fraction. The payload has the same fields, grid and contract as
+:func:`to_phase_response`'s, so an engine of any supported version takes it; nothing else changes.
 """
 
 from __future__ import annotations
@@ -98,6 +129,8 @@ from .subpixel import sample_centres_mm, subpixel_field
 from .thermal import Thermal, at_temperature
 
 TableReference = Literal["ORTHOGONAL", "LEVEL_0"]
+#: The engine contract's limit on a table's ``source`` (``ModulatorSourceText``: printable ASCII, at most 500).
+SOURCE_MAX_CHARS = 500
 AmplitudeOvershoot = Literal["refuse", "clip"]
 Coupling = Literal["omit", "include"]
 #: The optional ``TabulatedPhaseResponseV1`` fields that state the rest of a level's reflection matrix (os-optics PR
@@ -158,9 +191,8 @@ def _require_jones_support() -> None:
             version = "?"
         raise EngineSupportError(
             f"coupling='include' needs an os-optics engine whose TabulatedPhaseResponseV1 states the reflection matrix; "
-            f"the installed os-optics {version} has no {', '.join(missing)} (os-optics PR #237, on "
-            "os-optics main but in no released os-optics yet): use coupling='omit' or install os-optics from its main "
-            "branch"
+            f"the installed os-optics {version} has no {', '.join(missing)} (os-optics PR #237): use "
+            "coupling='omit' or install os-optics 0.19 or newer"
         )
 
 
@@ -188,9 +220,8 @@ def _require_subpixel_support() -> None:
     if missing:
         raise EngineSupportError(
             f"a sub-pixel field needs an os-optics engine whose pattern contract states subpixel_fields; the installed "
-            f"os-optics {_engine_version()} has no {', '.join(missing)} (os-optics PR #237, on "
-            "os-optics main but in no released os-optics yet): leave the pattern without subpixel_fields (the per-pixel "
-            "model) or install os-optics from its main branch"
+            f"os-optics {_engine_version()} has no {', '.join(missing)} (os-optics PR #237): "
+            "leave the pattern without subpixel_fields (the per-pixel model) or install os-optics 0.19 or newer"
         )
 
 
@@ -270,8 +301,9 @@ def to_phase_response(
     interface reflections of a Berreman stack can raise ``|R_aa|`` above ``sqrt(mirror_reflectance)``. For generic
     cells at ``mirror_reflectance`` 0.9 it ranges from about ``1e-4`` (a VA cell) to several ``1e-3`` (an ECB cell),
     and it grows as the mirror loses more (at 0.5 up to about ``1e-3`` for a VA cell, several percent for an ECB
-    cell). At oblique incidence off the planes of the two axes a lossless mirror can overshoot too, since the
-    tangential reflection matrix is not unitary there. The refusal names the causes that apply to the table.
+    cell). At oblique incidence off the planes of the two axes a lossless mirror can overshoot too, since the modulated
+    axis is neither s nor p there and the tangential reflection matrix is not unitary; in those planes it cannot. The
+    refusal names the causes that apply to the table.
     ``amplitude_overshoot="refuse"`` (default) raises ``ValueError`` then; ``"clip"`` writes those entries as 1, so the
     engine's field of such a level is low by the overshoot, and the table's ``source`` states how many levels were
     clipped and the largest amplitude. A table that needs no clip is the same either way. Amplitudes within ``1e-9``
@@ -286,9 +318,16 @@ def to_phase_response(
     Coupling. ``coupling="omit"`` (default) writes the modulated axis only, as before. ``"include"`` also writes each
     level's orthogonal element and the two coupling elements in the engine's ``(a_t, b_t)`` frame (module docstring,
     *Polarization coupling*); it needs ``reference="ORTHOGONAL"`` and an installed engine contract with those fields
-    (os-optics PR #237: engine ``main``, no released os-optics yet), and raises :class:`EngineSupportError` otherwise,
-    also with ``validate=False``. Its overshoot test is the level's largest singular value."""
+    (os-optics 0.19 and later), and raises :class:`EngineSupportError` otherwise, also with ``validate=False``. Its
+    overshoot test is the level's largest singular value."""
 
+    return _phase_response(cell, drive, wavelength_nm, reference=reference, method=method, n_z=n_z, tol=tol,
+                           validate=validate, polar_deg=polar_deg, azimuth_deg=azimuth_deg,
+                           amplitude_overshoot=amplitude_overshoot, thermal=thermal, temperature_c=temperature_c,
+                           coupling=coupling)
+
+
+def _check_columns(reference: TableReference, amplitude_overshoot: AmplitudeOvershoot, coupling: Coupling) -> None:
     if reference not in ("ORTHOGONAL", "LEVEL_0"):
         raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
     if amplitude_overshoot not in ("refuse", "clip"):
@@ -299,6 +338,15 @@ def to_phase_response(
         if reference != "ORTHOGONAL":
             raise ValueError("coupling='include' states phase_rad relative to the b-b element: reference='ORTHOGONAL'")
         _require_jones_support()
+
+
+def _phase_response(cell: Cell, drive: DriveMap, wavelength_nm: float, *, reference, method, n_z, tol, validate,
+                    polar_deg, azimuth_deg, amplitude_overshoot, thermal, temperature_c, coupling,
+                    note: str | tuple[str, ...] = "") -> dict:
+    """:func:`to_phase_response`, with ``note`` appended to the ``source`` (several notes: the first with which the
+    ``source`` stays within ``SOURCE_MAX_CHARS``, else the last)."""
+
+    _check_columns(reference, amplitude_overshoot, coupling)
     if (thermal is None) != (temperature_c is None):
         raise ValueError("give both thermal and temperature_c, or neither")
     temperature = ""
@@ -312,26 +360,98 @@ def to_phase_response(
         columns, clipped = _jones_columns(cell, table, amplitude_overshoot)
     else:
         columns, clipped = _scalar_columns(cell, table, reference, amplitude_overshoot)
+    source = (
+        f"os-optics-lc {__version__} {method}; 1D Frank-Oseen director, n_z {n_z}; "
+        f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
+        + ("" if incident is None else
+           f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
+        + temperature
+        + ("" if coupling == "omit" else "; full reflection matrix in the (a_t, b_t) frame")
+        + clipped
+    )
+    notes = (note,) if isinstance(note, str) else tuple(note)
+    source += next((n for n in notes if len(source) + len(n) <= SOURCE_MAX_CHARS), notes[-1])
     payload = {
         "kind": "TABLE",
         "wavelength_nm": decimal_text(wavelength_nm),
         "phase_rad": columns.pop("phase_rad"),
         "amplitude": columns.pop("amplitude"),
         "data_kind": "INDEPENDENTLY_COMPUTED",
-        "source": (
-            f"os-optics-lc {__version__} {method}; 1D Frank-Oseen director, n_z {n_z}; "
-            f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
-            + ("" if incident is None else
-               f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
-            + temperature
-            + ("" if coupling == "omit" else "; full reflection matrix in the (a_t, b_t) frame")
-            + clipped
-        ),
+        "source": source,
         **columns,
     }
     if validate:
         payload = _contract().TabulatedPhaseResponseV1.model_validate(payload).model_dump(mode="json")
     return payload
+
+
+def to_calibrated_phase_response(
+    calibration,
+    wavelength_nm: float,
+    *,
+    drive: DriveMap | None = None,
+    reference: TableReference = "ORTHOGONAL",
+    validate: bool = True,
+    polar_deg: float = 0.0,
+    azimuth_deg: float = 0.0,
+    amplitude_overshoot: AmplitudeOvershoot = "refuse",
+    thermal: Thermal | None = None,
+    temperature_c: float | None = None,
+    coupling: Coupling = "omit",
+    inconsistent: Literal["refuse", "scale"] = "refuse",
+):
+    """The ``TabulatedPhaseResponseV1`` payload of a calibrated cell (:func:`os_optics_lc.fit_cell`) at
+    ``wavelength_nm``, and the uncertainty of its entries (:func:`os_optics_lc.table_uncertainty`): ``(payload,
+    uncertainty)``.
+
+    The table is :func:`to_phase_response`'s for the calibrated cell and drive (``drive``: declared level voltages, by
+    default the calibration's, with the fitted drive scale and offset applied) with the calibration's ``method``,
+    ``n_z`` and ``tol``; every other argument is :func:`to_phase_response`'s (``thermal`` defaults to the
+    calibration's model when ``temperature_c`` is given). The engine contract has no uncertainty field, so the
+    ``source`` states the largest and the median one-sigma phase uncertainty of the written ``phase_rad`` (for
+    ``reference``), the largest amplitude uncertainty, a covariance scaled by the misfit and, where the data do not
+    bound the table, how many parameter combinations leave it unbounded; the returned
+    :class:`~os_optics_lc.calibrate.TableUncertainty` carries the per-level sigmas and covariances. ``data_kind`` stays
+    ``INDEPENDENTLY_COMPUTED``: the entries are the model's, calibrated to measurements, not measured values. The
+    uncertainty is that of the written columns, the modulated axis' retardance (or retardance relative to level 0) and
+    amplitude as written (after an ``amplitude_overshoot="clip"`` clip of the amplitude, or with ``coupling="include"``
+    the scaling of an overshooting matrix, at the fit and at every sigma point, so a level clipped at all of them
+    carries no amplitude uncertainty; at oblique incidence with ``coupling="include"`` the written ``phase_rad`` is
+    ``N_aa``'s, relative to the b-b element); with ``coupling="include"`` the other matrix elements carry none.
+    ``inconsistent``: as for :func:`~os_optics_lc.table_uncertainty`."""
+
+    from .calibrate import CellCalibration, _table_uncertainty
+
+    if not isinstance(calibration, CellCalibration):
+        raise ValueError("calibration is the CellCalibration of os_optics_lc.fit_cell")
+    _check_columns(reference, amplitude_overshoot, coupling)
+    if temperature_c is not None and thermal is None:
+        thermal = calibration.thermal
+    if (thermal is None) != (temperature_c is None):
+        raise ValueError("give both thermal and temperature_c, or neither (thermal defaults to the calibration's model)")
+    cell = calibration.cell
+
+    def written(table):
+        # the phase and amplitude columns exactly as written (at every sigma point too): after the clip of an
+        # overshooting amplitude, or the scaling of an overshooting matrix (as "clip"; a "refuse" table that is
+        # written at all has none to clip, beyond the slack, and writes the same values)
+        if coupling == "include":
+            _, phase, amplitude, _, _ = _jones_values(table.sampling["cell"], table, "clip")
+        else:
+            phase, amplitude, _ = _scalar_values(table.sampling["cell"], table, "ORTHOGONAL", "clip")
+        return phase, amplitude
+
+    uncertainty = _table_uncertainty(calibration, wavelength_nm, drive=drive, levels=None,
+                                     incident=_incidence(cell, polar_deg, azimuth_deg), thermal=thermal,
+                                     temperature_c=temperature_c, inconsistent=inconsistent, written=written)
+    table_drive = calibration.drive if drive is None else calibration.calibrated_drive(drive)
+    payload = _phase_response(cell, table_drive, wavelength_nm, reference=reference, method=calibration.method,
+                              n_z=calibration.n_z, tol=calibration.tol, validate=validate, polar_deg=polar_deg,
+                              azimuth_deg=azimuth_deg, amplitude_overshoot=amplitude_overshoot, thermal=thermal,
+                              temperature_c=temperature_c, coupling=coupling,
+                              note=(uncertainty.source_note(reference),
+                                    uncertainty.source_note(reference, compact=True)))
+    return payload, uncertainty
 
 
 def _scalar_columns(cell: Cell, table, reference: TableReference, amplitude_overshoot: AmplitudeOvershoot):
@@ -366,16 +486,32 @@ def _scalar_values(cell: Cell, table, reference: TableReference, amplitude_overs
 
 def _overshoot_causes(cell: Cell, table) -> str:
     """What can lift a modulated-axis amplitude of ``table`` above ``sqrt(mirror_reflectance)``: interface resonances
-    over a lossy mirror, and at oblique incidence the tangential reflection matrix, not unitary off the planes of the
-    two axes (also over a lossless mirror)."""
+    over a lossy mirror, and oblique incidence off the planes of the two axes, also over a lossless mirror. In those
+    planes (the incidence azimuth at ``alignment_azimuth_deg`` or 90 deg from it, either way round) ``a`` is s or p, so
+    ``R_aa`` is a diagonal element of the s / p reflection matrix, at most 1 over a lossless mirror, even across the
+    director's plane, where a tilted director couples s and p and the tangential matrix is not unitary. Off them ``a``
+    mixes s and p, and the tangential matrix, not unitary, can lift ``|R_aa|`` above 1."""
 
     causes = []
     if cell.mirror_reflectance < 1:
         causes.append("interface resonances of the declared stack over a lossy mirror")
-    if table.incident.polar_deg != 0:
-        causes.append("oblique incidence, where the tangential reflection matrix is not unitary off the planes of the "
-                      "two axes")
+    if table.incident.polar_deg != 0 and not _in_axis_plane(table.incident.azimuth_deg, cell.alignment_azimuth_deg):
+        causes.append("oblique incidence off the planes of the two axes, where the modulated axis is neither s nor p "
+                      "and the tangential reflection matrix is not unitary")
     return " or ".join(causes) or "interface resonances of the declared stack"
+
+
+#: How close (deg) an incidence azimuth must be to an axis plane to count as in it (:func:`_in_axis_plane`): about
+#: ``2e-11`` rad, which mixes s and p into ``a`` far too little to lift ``|R_aa|`` by ``AMPLITUDE_SLACK``.
+AXIS_PLANE_TOL_DEG = 1e-9
+
+
+def _in_axis_plane(azimuth_deg: float, alignment_azimuth_deg: float) -> bool:
+    """Whether the plane of incidence at ``azimuth_deg`` contains a cell axis: the azimuth is the alignment azimuth or
+    90 deg from it, either way round (within ``AXIS_PLANE_TOL_DEG``)."""
+
+    offset = math.fmod(float(azimuth_deg) - float(alignment_azimuth_deg), 90.0) % 90.0
+    return min(offset, 90.0 - offset) <= AXIS_PLANE_TOL_DEG
 
 
 def _on_branch(values: np.ndarray, estimate: np.ndarray) -> np.ndarray:
@@ -410,6 +546,15 @@ def _jones_columns(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     return columns, clipped
 
 
+def _matrix_overshoot_cause(cell: Cell) -> str:
+    """What can lift a level's matrix in the engine frame above ``sqrt(mirror_reflectance)`` (``coupling="include"``):
+    interface resonances over a lossy mirror alone. In that frame a lossless stack's matrix is unitary at any angle
+    (:mod:`os_optics_lc.fidelity`), so oblique incidence lifts nothing."""
+
+    lossy = cell.mirror_reflectance < 1
+    return "interface resonances of the declared stack" + (" over a lossy mirror" if lossy else "")
+
+
 def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     """Per row of ``table``: the reflection matrix as written (engine ``(a_t, b_t)`` frame, each row whose largest
     singular value exceeds 1 scaled to 1 when allowed), its a-a phase relative to the b-b element and amplitude, the
@@ -434,8 +579,8 @@ def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     if np.any(over) and amplitude_overshoot == "refuse":
         raise ValueError(
             f"a level's reflection matrix reflects up to {float(np.max(gain)):.10g} of sqrt(mirror_reflectance) in field "
-            "(its largest singular value): interface resonances of the declared stack, not a passive matrix the engine "
-            "can carry (amplitude_overshoot='clip' scales those levels to 1)"
+            f"(its largest singular value): {_matrix_overshoot_cause(cell)}, not a matrix the engine can carry "
+            "(amplitude_overshoot='clip' scales those levels to 1)"
         )
     clipped = "" if not np.any(over) else (
         f"; matrix scaled to a largest singular value of 1 at {int(np.count_nonzero(over))} "
@@ -507,6 +652,78 @@ def to_modulator_model(
     }
     if validate:
         payload = _contract().ModulatorModelV1.model_validate(payload).model_dump(mode="json")
+    return payload
+
+
+def to_frame_mean_phase_response(
+    cell: Cell,
+    drive,
+    wavelength_nm: float,
+    *,
+    reference: TableReference = "ORTHOGONAL",
+    method: Method = "jones",
+    n_z: int = DEFAULT_N_Z,
+    tol: float = DEFAULT_TOL,
+    step_tol: float | None = None,
+    periodic_tol: float | None = None,
+    validate: bool = True,
+    polar_deg: float = 0.0,
+    azimuth_deg: float = 0.0,
+    amplitude_overshoot: AmplitudeOvershoot = "refuse",
+    coupling: Coupling = "omit",
+) -> dict:
+    """``TabulatedPhaseResponseV1`` payload of the frame-mean reflection of every level of ``drive`` (a
+    :class:`~os_optics_lc.temporal.WaveformDrive`) at ``wavelength_nm`` (module docstring, *Frame-mean field*). The
+    columns are written as by :func:`to_phase_response` (``reference``, the incidence, ``amplitude_overshoot``,
+    ``coupling`` and the ``1e-9`` grid alike) from :func:`os_optics_lc.temporal_table` (``step_tol``, ``periodic_tol``:
+    its defaults when ``None``); the ``source`` states the temporal model, ``gamma_1``, the largest peak-to-peak phase
+    flicker and the smallest coherent fraction. A drive of constant waveforms gives the columns of
+    :func:`to_phase_response` for its :meth:`~os_optics_lc.temporal.WaveformDrive.rms_drive`. Needs
+    :attr:`Material.gamma1_pa_s`. The cost is about one temporal response per level."""
+
+    from .temporal import DEFAULT_PERIODIC_TOL, DEFAULT_STEP_TOL, WaveformDrive, temporal_table
+
+    if not isinstance(drive, WaveformDrive):
+        raise ValueError("drive is a WaveformDrive (to_phase_response takes a DriveMap)")
+    if reference not in ("ORTHOGONAL", "LEVEL_0"):
+        raise ValueError("reference is 'ORTHOGONAL' or 'LEVEL_0'")
+    if amplitude_overshoot not in ("refuse", "clip"):
+        raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
+    if coupling not in ("omit", "include"):
+        raise ValueError("coupling is 'omit' or 'include'")
+    if coupling == "include":
+        if reference != "ORTHOGONAL":
+            raise ValueError("coupling='include' states phase_rad relative to the b-b element: reference='ORTHOGONAL'")
+        _require_jones_support()
+    incident = _incidence(cell, polar_deg, azimuth_deg)
+    table = temporal_table(cell, drive, wavelength_nm, incident=incident, method=method, n_z=n_z, tol=tol,
+                           step_tol=DEFAULT_STEP_TOL if step_tol is None else step_tol,
+                           periodic_tol=DEFAULT_PERIODIC_TOL if periodic_tol is None else periodic_tol)
+    if coupling == "include":
+        columns, clipped = _jones_columns(cell, table, amplitude_overshoot)
+    else:
+        columns, clipped = _scalar_columns(cell, table, reference, amplitude_overshoot)
+    payload = {
+        "kind": "TABLE",
+        "wavelength_nm": decimal_text(wavelength_nm),
+        "phase_rad": columns.pop("phase_rad"),
+        "amplitude": columns.pop("amplitude"),
+        "data_kind": "INDEPENDENTLY_COMPUTED",
+        "source": (
+            f"os-optics-lc {__version__} {method}; frame-mean field of declared drive waveforms (1D director dynamics "
+            f"without backflow, gamma1 {decimal_text(cell.material.gamma1_pa_s, 6)} Pa s), n_z {n_z}; "
+            f"phase reference {reference}; values on a {TABLE_QUANTUM:.0e} grid"
+            + ("" if incident is None else
+               f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
+            + ("" if coupling == "omit" else "; full reflection matrix in the (a_t, b_t) frame")
+            + f"; flicker up to {float(np.max(table.flicker_pp_rad)):.3g} rad p-p, coherent fraction down to "
+            f"{float(np.min(table.coherent_fraction)):.6f}"
+            + clipped
+        ),
+        **columns,
+    }
+    if validate:
+        payload = _contract().TabulatedPhaseResponseV1.model_validate(payload).model_dump(mode="json")
     return payload
 
 
@@ -676,9 +893,8 @@ def to_subpixel_field(
 ) -> dict:
     """The ``SubpixelFieldV1`` entry of ``samples`` written as ``file_name`` beside the Project
     (:meth:`SubpixelSamples.write`): wavelength, ``oversampling`` ``[s_x, s_y]``, the file and its SHA-256,
-    ``data_kind`` and ``source``. Only an engine contract with sub-pixel fields accepts it (os-optics PR #237: engine
-    ``main``, no released os-optics yet): it raises :class:`EngineSupportError` otherwise, also with
-    ``validate=False``."""
+    ``data_kind`` and ``source``. Only an engine contract with sub-pixel fields accepts it (os-optics 0.19 and
+    later): it raises :class:`EngineSupportError` otherwise, also with ``validate=False``."""
 
     _require_subpixel_support()
     payload = {
@@ -698,8 +914,7 @@ def with_subpixel_fields(pattern: dict, fields: Sequence[dict], *, validate: boo
     """The ``modulator_pattern`` payload ``pattern`` (``UNIFORM`` or ``FILE``) stating ``fields``
     (:func:`to_subpixel_field` entries, one per wavelength) as its ``subpixel_fields``. Without this call a pattern
     states none, and its payload and every hash stay as before. Raises :class:`EngineSupportError` on an engine
-    contract without sub-pixel fields (os-optics PR #237: engine ``main``, no released os-optics yet), also with
-    ``validate=False``."""
+    contract without sub-pixel fields (os-optics older than 0.19), also with ``validate=False``."""
 
     _require_subpixel_support()
     if not fields:
@@ -864,9 +1079,8 @@ def device_plane_field(
 
     oversampling = None
     if subpixel is not None:
-        if content == "LEVELS" and subpixel.levels is not None and not np.array_equal(subpixel.levels, pattern):
-            raise ValueError("the sub-pixel field was computed for another level pattern than gray_pattern")
-        phase, amp, matrix, x_mm, y_mm = _subpixel_response(model, subpixel, wavelength_nm)
+        phase, amp, matrix, x_mm, y_mm = _subpixel_response(model, subpixel, wavelength_nm,
+                                                            pattern if content == "LEVELS" else None)
         oversampling = subpixel.oversampling
     shape = phase.shape
     if callable(incident):
@@ -910,14 +1124,17 @@ def device_plane_field(
     )
 
 
-def _subpixel_response(model, samples: SubpixelSamples, wavelength_nm: float):
+def _subpixel_response(model, samples: SubpixelSamples, wavelength_nm: float, levels: np.ndarray | None):
     """``(phase, amplitude, matrix, x_mm, y_mm)`` per sample of ``samples`` on ``model``'s grid (see
-    :func:`device_plane_field`)."""
+    :func:`device_plane_field`); ``levels``: the ``LEVELS`` pattern shown (``None`` for ``PHASE_RAD``), checked against
+    the one the samples state, after the pixel count (samples for another pixel count are named as such)."""
 
     nx, ny = model.pixel_count
     sx, sy = samples.oversampling
     if tuple(samples.pixel_count) != (nx, ny):
         raise ValueError(f"the sub-pixel field is for {list(samples.pixel_count)} pixels, the model has {[nx, ny]}")
+    if levels is not None and samples.levels is not None and not np.array_equal(samples.levels, levels):
+        raise ValueError("the sub-pixel field was computed for another level pattern than gray_pattern")
     pitch = [float(Decimal(p)) for p in model.pitch_mm]
     fill = float(Decimal(model.fill_factor))
     # compared as decimal numbers, so a model that spells an equal value otherwise ("0.0080", "8e-3") is accepted

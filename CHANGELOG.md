@@ -4,6 +4,158 @@
 
 ### Added
 
+- **Calibration from measured level curves, with the uncertainty carried to the tables (#15).** `fit_cell(cell, drive,
+  curves, fit=...)` fits any of the gap, the `n_e` Cauchy coefficients, the pretilt, `K11`, `K33`, `eps_par`,
+  `eps_perp`, a drive scale and a drive offset (`CALIBRATION_SCALES`) to measured `PhaseCurve`s: phases of drive levels
+  at one wavelength each, with a declared one-sigma uncertainty per point, relative (`"RELATIVE"`: a constant per curve,
+  profiled out exactly) or relative to the orthogonal axis (`"ORTHOGONAL"`: the retardance), unwrapped or modulo `2 pi`
+  (`wrapped=True`: wrapped residuals, each curve returned on the fitted model's branch, and the levels between which the
+  model moves by more than `pi` stated), and at several temperatures under a declared `Thermal` model. The result
+  (`CellCalibration`) states each parameter combination the data constrain or leave free, with its one-sigma
+  uncertainty, names the model's exact degeneracies (at one temperature, or with permittivities that shift in proportion
+  to their values, the director depends on `K11`, `K33`, the permittivities and the drive only through `K33 / K11`,
+  `eps_par / eps_perp` and `drive_scale^2 * eps_perp / K11`, or `(drive_scale * V + drive_offset_v)^2 * eps_perp / K11`
+  with a fitted offset, `eps_perp / K11` with neither; curves at several temperatures under a `Thermal` with permittivity slopes fix the common scale
+  only through those declared slopes, which the fit names in `thermal_slope_combinations` and states), says where the
+  fit ends on or near a limit of the model, and gives the covariance over the constrained combinations, `chi2`, the
+  degrees of freedom and a consistency test. `table_uncertainty(fit, wavelength_nm, ...)` carries the covariance to a
+  table's per-level retardance, retardance relative to level 0 (the engine's `LEVEL_0` column) and amplitude (sigma
+  points on the covariance's principal axes: the linear propagation at the one-sigma scale, with the covariances between
+  levels and a second-order check), says which unconstrained combinations the table moves along (`bounded`; an exact
+  degeneracy of the model at the curves' conditions, the director's at their temperatures or the `n_e` dispersion's at
+  their wavelengths, found on the whole unconstrained span by its principal angles with the analytic null space, is
+  probed along its exact valley: shared by a table at those conditions, or stated with its real change where a table's
+  wavelength or temperature breaks it), and refuses
+  a fit inconsistent with its declared sigma unless asked to scale the covariance.
+  `os_optics_lc.engine.to_calibrated_phase_response` writes the calibrated table for the engine and states its
+  uncertainty in the `source` (the contract has no uncertainty field), propagated through the columns as written
+  (after an amplitude clip). Tests recover synthetic cells from noisy curves,
+  check the one-sigma coverage of repeated noisy fits and the propagated table sigma against their spread (Monte Carlo),
+  the degeneracies, wrapped data, temperatures, Berreman curves, and that full strokes alone give `fit_stroke`'s answer,
+  on and off the birefringence limit. `fit_stroke`'s solver is now shared with `fit_cell` (`fit._Solver`) and gives
+  bit-identical results. Without the new functions every result, payload and hash is unchanged.
+- **Multilayer mirrors below the liquid crystal (#12).** `Cell(..., mirror=Mirror(layers, substrate_index=...,
+  substrate_extinction=...))` declares the pixel mirror as plain isotropic layers (lossless or absorbing, listed from
+  the liquid crystal downward) on a semi-infinite substrate of complex index, or on a perfect conductor
+  (`substrate_index=None`): a metal electrode with its own phase, an enhanced metal, a quarter-wave dielectric mirror on
+  glass or silicon. The Berreman path takes the fields the stack admits at its top (the substrate's transmitted or
+  evanescent waves, carried up through the layers by exact transfer matrices) as the boundary condition below the
+  liquid crystal, so the mirror's phase, its s / p difference and its loss enter at every angle; the Jones path
+  multiplies each wave by the stack's normal-incidence reflection seen from the liquid crystal next to it
+  (`Mirror.reflection_coefficient`; `n_eff` of the bottom sublayer for the extraordinary wave, as the Berreman mirror
+  sees it). Both are checked against an independent Abeles characteristic-matrix calculation of the whole stack (0, 30
+  and 60 deg, s and p, metal, enhanced metal, a lossless `(H L)^8 H` mirror on glass, an absorbing film on a conductor),
+  the quarter-wave mirror's stopband (its centre reflectance and width), energy closure (reflected plus transmitted
+  into the glass) and passivity at any incidence. `loss_ratio` includes what the stack absorbs and what its substrate
+  carries away. A declared mirror keeps `mirror_reflectance` at 1 (refused otherwise): amplitudes, and the engine
+  model's `reflectance`, are relative to an ideal mirror, so the tables carry the mirror's reflection. The round-trip
+  estimate adds the mirror's own phase relative to a perfect conductor (the ordinary wave's in `(-pi, pi]`, the
+  extraordinary wave's within `pi` of it), the same in both methods. A table's branch test treats the stack as it
+  treated the scaled conductor: its layers and substrate are in the decoupling check, and `w` multiplies the mirror's
+  reflection into the bottom sublayer's upgoing extraordinary mode; decoupled tables over metal, enhanced and Bragg
+  mirrors (`"round_trip"`) and over a weak one under a reflecting front (`"centre"`) follow a continuous reference at
+  every level count, and coupled ones keep `reflect()`'s rows. `Mirror()` gives the default ideal mirror to rounding;
+  without a declared mirror every result, payload and hash is unchanged. Not modelled: dispersion of the mirror's
+  indices (declare a cell per wavelength), roughness and structured mirrors (`docs/MODEL_BOUNDARIES.md`).
+- **Temporal drive and phase flicker, opt-in (#13).** `Waveform` (one period of a piecewise-constant voltage:
+  `Waveform.pwm`, `Waveform.bit_planes` with binary-weighted planes and repeats, or declared segments) and
+  `WaveformDrive` (level -> waveform; `rms_drive()` is the static `DriveMap`). `Material.gamma1_pa_s` (optional,
+  default `None`) declares the rotational viscosity. `director_dynamics` integrates the 1D director's torque balance
+  `gamma_1 dt/dt = -dF/dt` (Ericksen-Leslie without flow, the static solver's energy and self-consistent field, the
+  voltage held by a source) with an L-stable SDIRK2 method and error control; `temporal_response` and `temporal_table`
+  solve the periodic steady state by shooting and report, per level, the time-resolved phase over a period, the
+  frame-mean reflection, the peak-to-peak and RMS phase flicker and the coherent fraction `|<R_aa>|^2 / <|R_aa|^2>`;
+  `relaxation_time_s` gives `gamma_1 d^2 / (K pi^2)`. `engine.to_frame_mean_phase_response` writes the frame-mean
+  reflection as a `TabulatedPhaseResponseV1` for the engine's static `LCOS_PHASE` model (same fields and options as
+  `to_phase_response`; any supported engine version). Not modelled: backflow, the pixel's electrical response, ions,
+  the temperature dependence of `gamma_1`; the time-dependent rest of the power is not carried to the engine
+  (docs/MODEL_BOUNDARIES.md). Every existing function, default and table is unchanged; a material without
+  `gamma1_pa_s` behaves as before.
+- **Cell specification search and fabrication tolerance, opt-in (#16).** `os_optics_lc.design` (imported on its own,
+  not from the package's top level): `Targets` (a stroke at each wavelength within a voltage budget `[v_min, v_max]`,
+  and optional limits on polarization leakage, axis coupling, the engine's phase-only field error, amplitude ripple,
+  the small-angle relaxation time and the uncalibrated phase error), `evaluate_cell` / `CellPerformance` (per
+  wavelength the largest stroke over the budget, the voltage that reaches the target, solved with the director at
+  that voltage, and the maxima of `phase_only_fidelity`'s leakage, coupling, field error and ripple; relative margins;
+  `drive()` for `to_modulator_model`), `candidate_cells` (the product of declared materials, pretilts, azimuths and
+  stacks) and `search_cells` (every candidate at every gap of a grid, the edges of each feasible gap window refined by
+  regula falsi to `gap_tol_um`, the feasible designs ranked by a declared key, and "no feasible cell in the declared
+  range" when there is none). `Tolerances` / `tolerance_analysis`: central-difference slopes and curvatures of every
+  metric over gap, pretilt, alignment azimuth, `n_e` Cauchy `a` and temperature errors, the parameter that dominates
+  each metric, and a Monte Carlo yield drawn with `numpy.random.default_rng(seed)` (reproduced by its seed, its first
+  `n` samples those of a run of `n`) with its binomial standard error, Wilson interval and per-target pass fractions.
+  No new physics and no new dependency: every number is from `lookup_table`, `phase_only_fidelity`, `solve_director`
+  / `reflect`, `at_temperature` and `relaxation_time_s`. Checked against the exact gap of a 2 pi Jones stroke, its
+  `1 / V` approach to `lambda / (2 delta_n)`, the analytic response-time edge, independent finite differences and the
+  leakage `sin^2(2 delta) sin^2(Gamma / 2)` of a turned retarder (`tests/test_design.py`). Costs: about 50 ms per
+  wavelength and evaluation (Jones, defaults). Every existing function, default and table is unchanged.
+- **`Mirror.wavelength_nm` and `MirrorDispersionWarning` (#69).** A mirror may state the wavelength its indices hold at;
+  a reflection, a table or `Mirror.reflection_coefficient` at another wavelength then warns, since the indices are not
+  dispersive. `None` (default) checks nothing, and the reflection is unchanged either way.
+
+### Fixed
+
+- **A negative-zero extinction no longer picks the growing root (#69).** `Mirror(..., substrate_extinction=-0.0)`
+  passed validation and made `Im(N^2) = -0`; past a lossless substrate's critical angle `cmath.sqrt` then took the
+  growing root and the reflection came out as the conjugate of the `k = 0` one. `Mirror` and `Layer` now store a
+  negative-zero extinction as `0.0`, and the substrate's normal wavenumber is taken with `Im q >= 0` whatever the sign
+  of zero.
+- **`phase_only_fidelity` names what differs (#69).** An `engine_table` of another cell now says which of the alignment
+  azimuth, the scalar mirror reflectance and the declared mirror stack differ (with their values or names), and a
+  declared mirror is compared by what it reflects: its `name` and its layers' names are labels and no longer refuse it.
+- **`coherent_fraction` is at most 1 (#69).** It could exceed 1 by rounding (a few `1e-16`) where the modulus is
+  constant; it is now clipped to 1. The ratio cannot exceed 1 otherwise (`_coherent_fraction`).
+
+### Changed
+
+- **`phase_only_fidelity` accepts an equal copy of `table` as `engine_table` (#58).** An `engine_table` that records
+  no cell is still refused, unless it is `table` itself or an equal copy of it (the same wavelength, incidence and
+  per-level arrays, bit for bit), which is the same table to the report; the check was on identity, so a copy without
+  `sampling["cell"]` was refused. The 0.3.0 entry on `fit_stroke` now says that fits which never meet the limit keep
+  their numbers, and that their statement gains the one-sided line where a birefringence is within one sigma of it.
+
+### Changed
+
+- **CI states the sub-pixel comparison figures (#60).** The sub-pixel equivalence tests record the figures they assert
+  (the engine's `DEVICE_PLANE` field against the adapter's and the library's, the applied elements against the file's,
+  the reflected power), and with `OS_OPTICS_LC_EVIDENCE=<file>` the session writes them with their bounds and the
+  installed engine's version and Engine build ID as a Markdown table (`tests/conftest.py`). Each entry of CI's `engine`
+  job appends that table to its step summary, and fails when the tests passed without recording it.
+
+### Changed
+
+- **Overshoot causes in an axis plane (#57).** A `to_phase_response` refusal at oblique incidence in a plane that holds
+  a cell axis (the incidence azimuth at `alignment_azimuth_deg` or 90 deg from it, either way round) no longer names
+  oblique incidence: there `a` is s or p, so `|R_aa|` stays at most 1 over a lossless mirror, and over a lossy one only
+  the interface resonances can lift it. Off those planes the cause now reads "oblique incidence off the planes of the
+  two axes, where the modulated axis is neither s nor p and the tangential reflection matrix is not unitary". The
+  `coupling="include"` refusal says "over a lossy mirror, not a matrix the engine can carry" in place of "not a passive
+  matrix": the stack is passive, its matrix only exceeds `sqrt(mirror_reflectance)`. `device_plane_field` refuses
+  sub-pixel samples for another pixel count with the pixel-count message before comparing their level pattern. Every
+  payload and hash is unchanged.
+
+## 0.3.0
+
+Whole reflection matrices and sub-pixel fields for os-optics 0.19, tables at the setup's angle and temperature, absorbing
+cover layers and a report of what the engine's phase-only model leaves out. Part of the OS Optics 1.2 joint release. A
+call that uses none of the new options writes the same table values as 0.2.0 for a material with `n_e > n_o`; only the
+version in a table's `source` changes. The fixes below to `phase_only_fidelity`, the thermal model and the sub-pixel
+field concern parts that this release introduces.
+
+Two changes affect 0.2.0 calls. A material whose `n_e` does not exceed `n_o` at the wavelength asked for is refused with a
+`ValueError`; 0.2.0 computed it. A `fit_stroke` that 0.2.0 ended at `n_e < n_o` now ends on `n_e = n_o`, with other
+fitted parameters and a larger residual.
+
+`coupling="include"`, `to_subpixel_field` and `with_subpixel_fields` need os-optics 0.19 or newer and raise
+`EngineSupportError` on an older engine. Everything else works with os-optics 0.15 and newer.
+
+Known limit: behind a strongly absorbing cover layer (seen with `extinction` 0.5 at 0.3 um and 1 at 0.1 um) the phase of
+neighbouring levels in a Berreman `lookup_table` can jump by about `2 pi`, which also makes `stroke_rad` wrong by whole
+turns; the complex reflection of each level is not affected. Thin films such as ITO are smooth. Check the level phases of
+such a stack before using its stroke (#36).
+
+### Added
+
 - **Sub-pixel field, opt-in (#10, LC side).** `subpixel_field(cell, drive, pattern, wavelength, pitch_mm=...,
   fill_factor=..., oversampling=(s_x, s_y), fringing_um=...)` samples a level pattern's reflection 1 to 16 times per
   pixel and axis on the active apertures, with a declared inter-pixel transition (the pixel RMS voltages smoothed by
@@ -12,9 +164,8 @@
   pattern and `fringing_um=0` give the per-pixel field exactly. `engine.subpixel_samples` writes it in the layout of
   the engine's `SubpixelFieldV1` (a-a elements, or whole matrices with `coupling="include"`, on the `1e-9` grid; a
   reproducible `.npy` and its SHA-256); `to_subpixel_field` and `with_subpixel_fields` state it on a pattern, which
-  needs engine support that is on os-optics `main` (os-optics PR #237) and not yet in a released os-optics: they raise
-  `EngineSupportError` otherwise. `device_plane_field(..., subpixel=...)` evaluates the field at the samples. Every
-  default payload is unchanged. Tests that need the engine support are marked `engine_subpixel`
+  needs os-optics 0.19 or newer: they raise `EngineSupportError` otherwise. `device_plane_field(..., subpixel=...)`
+  evaluates the field at the samples. Every default payload is unchanged. Tests that need the engine support are marked `engine_subpixel`
   (`OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fails their skips and implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`).
 
 - **Polarization coupling, opt-in (#27, LC side).** `engine_reflection_matrix(table)` (and `engine_frame`): each
@@ -23,9 +174,8 @@
   and `to_modulator_model` take `coupling="omit"` (default: the same payloads, bytes and hashes as before) or
   `"include"`, which also writes `orthogonal_amplitude`, `orthogonal_phase_rad`, `coupling_ab_*` and `coupling_ba_*`
   on the `1e-9` grid (`reference="ORTHOGONAL"` only; the overshoot test is the largest singular value). Inclusion
-  needs engine support that is on os-optics `main` (os-optics PR #237) and not yet in a released os-optics: the adapter
-  checks the installed contract's fields and raises `EngineSupportError` naming the missing ones. `device_plane_field`
-  applies a stated matrix. Tests that need the fields are marked `engine_jones` and skip without them, also under
+  needs os-optics 0.19 or newer: the adapter checks the installed contract's fields and raises `EngineSupportError`
+  naming the missing ones. `device_plane_field` applies a stated matrix. Tests that need the fields are marked `engine_jones` and skip without them, also under
   `OS_OPTICS_LC_REQUIRE_ENGINE=1` (`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1`, which implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`,
   fails them instead). At normal incidence `phase_rad` is the `"omit"` table's; `amplitude` is too except at a level
   whose matrix overshoots, which `"include"` tests and scales as a whole (`|N_bb|` above 1 alone is enough).
@@ -61,34 +211,102 @@
 
 ### Changed
 
+- **`engine` extra** accepts os-optics 0.19: `os-optics>=0.15,<0.20`. The full suite, with every engine test required to
+  run, passed against os-optics 0.19.0. Against 0.18.0 and 0.15.0, the range's floor, it passed with only the tests of the
+  reflection-matrix and sub-pixel fields skipped.
 - **Sub-pixel field follow-ups (#47).** `SubpixelSamples.npy_bytes` writes the `.npy` format 1.0 header itself
   (`engine.npy_v1_bytes`, the same bytes NumPy 1.26 to 2.5 write), so a field file and its SHA-256 no longer depend on
   NumPy's header writer. `SubpixelSamples.levels` states the pattern the samples were computed for, and
   `device_plane_field(..., subpixel=...)` refuses another `LEVELS` pattern; it compares the samples' pitch and fill
   factor with the model's as numbers. `docs/MODEL_BOUNDARIES.md` adds PWM or bit-plane drive and level-dependent
   electrostatic weights to what the transition model leaves out.
-- **CI engine job** also runs on Python 3.13 against the head of os-optics `main` (`engine (Python 3.13, os-optics
-  main)`), beside the pinned release commit, and states the commit and Engine build id it built in its step summary.
-  That entry sets `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`: os-optics `main`
-  has the reflection-matrix and sub-pixel fields (os-optics PR #237), so the `engine_jones` and `engine_subpixel` tests
-  must run there and a skip of theirs fails. The pinned entries still let them skip until a joint release moves the
-  pin.
+- **CI engine job** builds os-optics 0.19.0 from its public release commit, pinned in `ci.yml` (Engine build id
+  `0.19.0+0c8f6196e11809df`). It also runs on Python 3.13 against the head of os-optics `main` (`engine (Python 3.13,
+  os-optics main)`), and states the commit and Engine build id it built in its step summary. Every entry sets `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and
+  `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`: a skipped `engine_jones` or `engine_subpixel` test fails.
 
 ### Fixed
 
+- **Absorbing cover layers at oblique incidence (#36).** The Berreman path refuses only incidence beyond total internal
+  reflection in the liquid crystal. A cover layer of index below the tangential index, such as a thin metal (which
+  absorbs and has no total internal reflection) or a lossless low-index layer past its critical angle (frustrated total
+  internal reflection), was refused with a misleading message; its transfer matrix is exact for both and they now
+  compute (checked against an s / p thin-film recursion at 0, 30 and 60 deg). The phase estimate takes `Re q` of each
+  cover's complex normal wavenumber. A cover that attenuates the field beyond floating-point range is refused with a
+  clear message instead of a NaN error. **Tables behind a front-dominated stack:** behind a strongly absorbing cover (or
+  a strongly reflecting cover on a weak mirror) the front reflection can outweigh the attenuated liquid-crystal round
+  trip; the modulated element then no longer turns with the round trip, and levels each put on their own round-trip
+  estimate's branch jumped by `2 pi` between neighbouring voltages (6.2 rad steps at 40 deg for `k = 0.5`, `t = 0.3 um`;
+  at every angle for `k = 1`). Where the extraordinary and the ordinary wave are decoupled (normal incidence, or
+  incidence in the director's plane; measured per level from the layers' Berreman matrices in the probe frame and the
+  mirror's extraordinary mode, within `optics.DECOUPLED_TOL`), each level now tells which case it is in exactly: with
+  the mirror's reflection of the extraordinary wave multiplied by `w`, an element is a Moebius map of `w`, and it turns
+  about 0 iff its zero lies in `|w| < 1`. Where it does at every level (every stack that reflects through the liquid
+  crystal: bare and ITO-coated cells, lossless covers on a perfect mirror, thin metal fronts) the phase is the
+  argument of the round-trip factor `a1 / b0` plus an offset within `(-pi, pi)`; the table carries that argument continuously up the voltages (the
+  round-trip estimate's change plus a slowly varying rest) and adds each level's offset. That keeps `reflect()`'s phase
+  bit for bit wherever `reflect()`'s per-level branches are continuous (a high-finesse Gires-Tournois stack, whose phase
+  winds by `2 pi` inside a resonance between levels, keeps its stroke at any level count, -6.4183 rad at normal
+  incidence for `(H, L)*4`, -12.2503 at 40 deg in the director's plane), and corrects the levels that `reflect()`'s rounding to the estimate alone puts a whole turn
+  off: behind a 30 nm silver front levels 9 to 14 of 16, and strokes of -12.751 instead of -6.467 rad at 25 deg; inside
+  the resonances of an `(H, L)*6` stack at 25 deg a stroke of -12.544 instead of -6.261 rad (both checked against a
+  continuous reference). Where it does not, the phase is the argument of the front reflection `a0 / b0` (the element
+  with the mirror's extraordinary reflection removed: the covers' reflection plus the liquid crystal's own, which move
+  with the voltage and can wind it, by 11 to 39 rad over 0 to 5 V behind a front matched to the liquid crystal's
+  surface index) carried continuously up the voltages, plus an offset within `(-pi, pi)`: a 2-level table finds the branch of a fine one,
+  and so do the sub-pixel rows between levels. Between two levels the regime is checked, not inferred from the
+  levels: the carried phase is the continuous one unless the zero crosses the positive real axis on the wrong side of
+  `|w| = 1` in between, so in every step, in both regimes, the table follows the zero's argument (at least 8 steps per
+  table range, halving a step until it and the round-trip estimate each move by at most a quarter turn, and, where
+  the zero's argument comes near a multiple of `2 pi`, until a midpoint shows it moving monotonically, so that a
+  turning point just past the axis shows both its crossings) and solves the voltage of each of its crossings through
+  a multiple of `2 pi`, where the zero must lie on the regime's side by at least `1e-6` in `log`. No step is taken as
+  clear from its ends: the zero's distance to `|w| = 1` can change by any amount between two levels (behind a front
+  matched to the liquid crystal's surface index it is inside `|w| < 1` over 3.15 to 3.65 V between two levels at 2.0
+  and 4.2 V both a factor `e` outside). **The labels rest on sampling:** each level's regime is tested exactly, but
+  a `"round_trip"` or `"centre"` table can still be a whole turn off where the zero's argument or the carried argument
+  turns back and forth across a multiple of `2 pi` between samples, finer than the refinement resolves; its phases
+  never differ from `reflect()`'s except by whole turns, and the label is a strong but not absolute indication. Near
+  critical coupling, check a coarse table against a finer one (`LookupTable`, *Branch*). Every voltage solved must
+  also be decoupled and in the regime; a step that `BRANCH_MAX_HALVINGS` halvings do not resolve leaves the element
+  unresolved (warned). Near critical coupling, where the zero's margin oscillates with the voltage by `1e-4` to
+  `1e-3`, a table whose levels are all in one regime but whose zero leaves the disk across a crossing in between (25
+  nm silver on a mirror of reflectance 0.85, 4 levels: a margin check at the levels alone gave a stroke of -12.78
+  rad, the continuous one is -6.50) is unresolved, and so is a 2-level table in the director's plane whose zero's
+  argument has a turning point just past the positive real axis, crossing it once outside and once inside `|w| = 1`
+  (incidence from glass at 50 deg on 25 nm silver, ITO or glass near critical coupling: labelled `"round_trip"` a
+  whole turn off by the previous revision, which took the whole range as one step). Where e and o couple
+  (oblique incidence off the director's plane: the extraordinary phase then also enters the Moebius coefficients
+  through e-o conversion, so the round-trip factor or the centre can wind by about `2 pi` between levels and no
+  carried argument is safe) or no regime holds or can be checked across a table (near critical coupling), every level
+  keeps `reflect()`'s value bit for bit, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in
+  voltage then differ by more than `pi`, and where the halvings of a voltage step run out. `sampling["phase_branch"]` records
+  the choice (`"reflect"` for Jones tables, `"round_trip"`, `"centre"` or `"unresolved"`). The orthogonal phase, Jones
+  tables, every coupled table and every default payload are unchanged. Adapter users who pass `method="berreman"` with
+  an oblique incidence may now see a `PhaseBranchWarning` from `to_phase_response` or `to_modulator_model` on a coupled
+  table whose rows jump, and get the levels of a decoupled one on the continuous branch where they were whole turns off
+  before. Coupled tables keep the per-level branches, which can still be whole turns off (a bare ECB cell at 30 deg,
+  75 deg off the director's plane, 4 levels: stroke -10.886 instead of -4.603 rad, warned). **Direct `reflect()`
+  users:** the cover-phase estimate's change to `Re q` moves `reflect()`'s own phases (`phase_rad`,
+  `orthogonal_phase_rad`, and so `retardance_rad`) by whole turns for absorbing covers at oblique incidence, wherever
+  `Re q` differs from the old `sqrt(n^2 - xi^2)` by enough to change the rounding: a phase compared with an earlier
+  release modulo `2 pi` is unchanged; one compared as a number can differ by `2 pi` or more. Lossless covers, and every
+  cover at normal incidence, round as before.
 - **Fidelity and fit follow-ups (#50).** `phase_only_fidelity` refuses an `engine_table` that records no cell
   (`sampling["cell"]`, which `lookup_table` records): its alignment azimuth and mirror reflectance, which set the
   engine model's axes and normalization, could not be checked. `fit_stroke` rejects a trial step that makes
-  `n_e <= n_o` at a data wavelength, so the trust region shrinks, instead of aborting with `Material.indices`'
-  `ValueError` (near-zero strokes the declared dispersion cannot meet could do this). Its finite-difference Jacobian
+  `n_e <= n_o` at a data wavelength, so the trust region shrinks; 0.2.0 accepted such a step and could return
+  `n_e < n_o` (near-zero strokes the declared dispersion cannot meet could do this). Its finite-difference Jacobian
   steps towards the admissible side, so a fit near the limit (a negative fitted `ne_b_um2` or `ne_c_um4`, whose
   difference step points to smaller birefringence) no longer differences into the rejected-step residual, which had
   corrupted its singular values and uncertainties; the probes are not counted as rejected steps. A trust region
   cannot slide along the limit, so a solve that rejected steps continues with the nearest limit as a solver bound
   and ends at the constrained optimum on `n_e = n_o`. Its statement counts the rejected trial steps, gives the
   smallest fitted birefringence and, where a fitted birefringence lies within its one-sigma uncertainty of the limit,
-  says that the uncertainties are one-sided there. Fits that never meet the limit are unchanged. A starting cell that is
-  refused at a data wavelength is refused before the fit. The docs of the default incident medium say that it
+  says that the uncertainties are one-sided there. Fits that never meet the limit keep their numbers bit for bit; their
+  statement gains that line where a fitted birefringence lies within its one-sigma uncertainty of the limit (e.g. an
+  `ne_a` fit to one stroke of 0.01 rad at 650 nm: 0.000199, one sigma 0.0004). A starting cell that is refused at a
+  data wavelength is refused before the fit. The docs of the default incident medium say that it
   matches the ordinary wave, and so the orthogonal axis only at normal incidence.
 - **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
   `temperature_sensitivity`) refuses a `thermal` that is not a `Thermal` with a `ValueError` instead of an

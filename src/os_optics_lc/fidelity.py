@@ -50,8 +50,7 @@ os-optics; ``tests/test_fidelity.py`` checks ``M_g`` against the tables the engi
 
 The full reflection matrix in the engine's frame (:func:`engine_reflection_matrix`, issue #27). An os-optics engine
 whose ``TabulatedPhaseResponseV1`` states each level's whole reflection matrix (``orthogonal_amplitude``,
-``orthogonal_phase_rad``, ``coupling_ab_*``, ``coupling_ba_*``: os-optics PR #237, on engine ``main`` and not yet in a
-released os-optics) takes it in
+``orthogonal_phase_rad``, ``coupling_ab_*``, ``coupling_ba_*``: os-optics 0.19 and later) takes it in
 its own frame: across the incident direction ``d``, ``a_t`` is the unit field direction nearest the modulated axis
 (``a - (a . d) d``, normalized) and ``b_t = d x a_t``; the reflected components are along the directions an ideal metal
 mirror reflects ``a_t`` and ``b_t`` into, relative to that mirror scaled by ``sqrt(R_m)``. With ``Q`` the 2x2 matrix
@@ -195,6 +194,21 @@ def engine_reflection_matrix(table: LookupTable, cell: Cell | None = None) -> np
     return np.linalg.solve(q, table.jones @ q) / math.sqrt(cell.mirror_reflectance)
 
 
+#: The per-level arrays of a :class:`~os_optics_lc.LookupTable` that :func:`_same_table` compares.
+_TABLE_ARRAYS = ("levels", "voltages_v", "jones", "phase_rad", "orthogonal_phase_rad", "retardance_rad", "amplitude",
+                 "orthogonal_amplitude", "cross_amplitude", "power_ratio")
+
+
+def _same_table(other: LookupTable, table: LookupTable) -> bool:
+    """Whether ``other`` is ``table`` or an equal copy of it: the same wavelength and incidence, and every per-level
+    array equal bit for bit (its whole reflection matrices included), so it is a table of the same cell however its
+    ``sampling`` reads."""
+
+    return other is table or (
+        other.wavelength_nm == table.wavelength_nm and other.incident == table.incident
+        and all(np.array_equal(getattr(other, name), getattr(table, name)) for name in _TABLE_ARRAYS))
+
+
 def phase_only_fidelity(
     cell: Cell,
     table: LookupTable,
@@ -217,11 +231,12 @@ def phase_only_fidelity(
     ``engine_table`` must hold the same levels at the same wavelength, of a cell with the same alignment azimuth and
     mirror reflectance: those set the engine model's axes and its normalization, so it must record its cell in
     ``sampling["cell"]`` (as :func:`~os_optics_lc.lookup_table` does), and an ``engine_table`` that records none is
-    refused. Its cell may differ otherwise, in material and in gap: ``M_g`` takes only the table's amplitude and
-    retardance. So an ``engine_table`` of the cell at another temperature (:func:`~os_optics_lc.at_temperature`, also
-    with a nonzero ``gap_expansion_dt``) gives the error of the table the engine holds when the device runs at the
-    temperature of ``cell``. ``table`` itself must be of ``cell``: a table
-    that records no cell is checked by its gap."""
+    refused, unless it is an equal copy of ``table`` (the same wavelength, incidence and per-level arrays, bit for bit),
+    which is ``table`` itself to this report. Its cell may differ otherwise, in material and in gap: ``M_g`` takes only
+    the table's amplitude and retardance. So an ``engine_table`` of the cell at another temperature
+    (:func:`~os_optics_lc.at_temperature`, also with a nonzero ``gap_expansion_dt``) gives the error of the table the
+    engine holds when the device runs at the temperature of ``cell``. ``table`` itself must be of ``cell``: a table that
+    records no cell is checked by its gap."""
 
     own = table.sampling.get("cell")
     if own is not None and own != cell:
@@ -229,14 +244,26 @@ def phase_only_fidelity(
     if table.directors and abs(table.directors[0].gap_um - cell.gap_um) > 1e-12 * cell.gap_um:
         raise ValueError("the table belongs to a cell of another gap")
     given = None if engine_table is None else engine_table.sampling.get("cell")
-    if engine_table is not None and engine_table is not table and given is None:
+    if engine_table is not None and given is None and not _same_table(engine_table, table):
         raise ValueError("engine_table records no cell (sampling['cell'], which lookup_table records): its "
                          "alignment azimuth and mirror reflectance, which set the engine model's axes and "
                          "normalization, cannot be checked")
-    if given is not None and (given.alignment_azimuth_deg != cell.alignment_azimuth_deg
-                              or given.mirror_reflectance != cell.mirror_reflectance):
-        raise ValueError("engine_table belongs to a cell of another alignment azimuth or mirror reflectance: the engine "
-                         "model's axes and normalization would differ")
+    if given is not None:
+        differ = []
+        if given.alignment_azimuth_deg != cell.alignment_azimuth_deg:
+            differ.append(f"alignment azimuth ({given.alignment_azimuth_deg:.10g} deg, not "
+                          f"{cell.alignment_azimuth_deg:.10g})")
+        if given.mirror_reflectance != cell.mirror_reflectance:
+            differ.append(f"mirror reflectance ({given.mirror_reflectance:.10g}, not {cell.mirror_reflectance:.10g})")
+        # a declared mirror by what it reflects: its name and its layers' names are labels
+        mine, theirs = (None if m is None else m._physical() for m in (cell.mirror, given.mirror))
+        if mine != theirs:
+            describe = (lambda m: "the scalar mirror" if m is None else f"mirror {m.name!r}")
+            differ.append(f"mirror stack ({describe(given.mirror)}, not {describe(cell.mirror)}: their layers or "
+                          "substrate differ)")
+        if differ:
+            raise ValueError("engine_table belongs to a cell of another " + " and ".join(differ) + ": the engine "
+                             "model's axes and normalization would differ")
     if engine_table is None:
         engine_table = table
     elif not (np.array_equal(engine_table.levels, table.levels)
@@ -303,6 +330,7 @@ def phase_only_fidelity(
             "alignment_azimuth_deg": cell.alignment_azimuth_deg,
             "mirror_reflectance": cell.mirror_reflectance,
             "cover_layers": len(cell.cover_layers),
+            "mirror": None if cell.mirror is None else cell.mirror.name,
             "incident_index": cell.incident_index_at(table.wavelength_nm),
             "n_z": table.directors[0].n_z if table.directors else None,
             "engine_table": {

@@ -21,7 +21,15 @@ and release qualification. Reuse relevant evidence and run focused examples loca
 
 Select `engine-main`, `library`, `full`. For example, add `-f suite=library` to the dispatch command.
 
-The requested suite can compare the recorded Engine with current source. There is no weekly probe or automatic landing run.
+| Suite | `test` (library without os-optics, build) | `engine` (full suite with os-optics) |
+| --- | --- | --- |
+| `engine-main` (default) | none | os-optics `main` on 3.13 |
+| `library` | 3.11, 3.13 | none |
+| `full` | 3.11, 3.13 | pinned commit on 3.11 and 3.13, os-optics `main` on 3.13 |
+
+Every entry of the engine job requires the `engine_jones` and `engine_subpixel` tests to run, and writes the sub-pixel
+comparison figures to its step summary. `gate` passes only when every entry the suite selected ran and succeeded.
+There is no weekly probe or automatic landing run.
 
 ### Changing CI
 

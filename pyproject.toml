@@ -33,8 +33,10 @@ dependencies = [
 
 [project.optional-dependencies]
 # The os-optics adapter (os_optics_lc.engine) imports os-optics lazily and needs the MODULATOR contract of 0.15.
-# Verified with 0.15.0 (the 0.1.0 release), 0.16.0 (0.1.1), 0.17.0 (0.1.2) and 0.18.0 (0.2.0).
-engine = ["os-optics>=0.15,<0.19"]
+# Verified with 0.15.0 (the 0.1.0 release), 0.16.0 (0.1.1), 0.17.0 (0.1.2), 0.18.0 (0.2.0) and 0.19.0 (0.3.0).
+# coupling="include" and the sub-pixel field entries need the contract fields of 0.19: the adapter checks for them and
+# raises EngineSupportError on an older engine; everything else works on the whole range.
+engine = ["os-optics>=0.15,<0.20"]
 test = ["pytest>=8"]
 
 [tool.hatch.version]
@@ -51,6 +53,6 @@ addopts = "-ra --strict-markers"
 testpaths = ["tests"]
 markers = [
   "engine: needs os-optics with the MODULATOR contract (skipped when absent; fails with OS_OPTICS_LC_REQUIRE_ENGINE=1)",
-  "engine_jones: needs the engine contract's reflection-matrix fields (os-optics PR #237; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1, which implies OS_OPTICS_LC_REQUIRE_ENGINE=1)",
-  "engine_subpixel: needs the engine contract's sub-pixel fields (os-optics PR #237; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1, which implies OS_OPTICS_LC_REQUIRE_ENGINE=1)",
+  "engine_jones: needs the engine contract's reflection-matrix fields (os-optics 0.19 and later; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1, which implies OS_OPTICS_LC_REQUIRE_ENGINE=1)",
+  "engine_subpixel: needs the engine contract's sub-pixel fields (os-optics 0.19 and later; skipped when absent, fails with OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1, which implies OS_OPTICS_LC_REQUIRE_ENGINE=1)",
 ]

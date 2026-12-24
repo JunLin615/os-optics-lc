@@ -35,15 +35,18 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 
 | Part | What it does |
 | --- | --- |
-| `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance, optional plain cover layers (lossless or absorbing, `Layer(..., extinction=k)`) and incident index; gray level -> RMS voltage (linear or table). |
+| `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance or a multilayer `Mirror` (dielectric or metal layers on a metal, dielectric or perfectly conducting substrate), optional plain cover layers (lossless or absorbing, `Layer(..., extinction=k)`) and incident index; gray level -> RMS voltage (linear or table). |
 | `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged at a stable point when the dimensionless Euler-Lagrange residual is below `1e-10`, or when the Newton step is below `1e-10 / 8` rad (fine grids, where the residual's roundoff floor grows as `eps n_z^2`); the converged state takes that last Newton step, so it is the discrete minimizer to roundoff. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
-| `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the stack is refused), including interface reflections and eigenmode coupling. |
+| `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the liquid crystal is refused; an evanescent or absorbing cover layer is exact), including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
 | `subpixel_field` | A level array's reflection sampled `s_x x s_y` times per pixel (1 to 16 per axis) on the pixels' active apertures, with a declared inter-pixel transition: the pixel RMS voltages smoothed by a Gaussian of standard deviation `fringing_um`, and the local 1D cell (director and round trip) at each sample's voltage. A uniform pattern, or `fringing_um=0`, gives the per-pixel field exactly. |
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
 | `Thermal`, `at_temperature`, `temperature_sensitivity` | A declared, linearised thermal model about a reference temperature (index shifts, relative elastic-constant and absolute permittivity coefficients, gap expansion, a valid range), the cell at a temperature, and the per-level phase-versus-temperature slope in rad/K (also per pixel of a pattern). The adapter takes `thermal=` / `temperature_c=` for tables at the os-optics Project's environment temperature. |
+| `Waveform`, `WaveformDrive`, `temporal_response`, `temporal_table`, `director_dynamics` | Opt-in temporal drive (#13): a periodic piecewise-constant voltage per level (PWM, binary bit planes, or declared segments) and the director's dynamic response (1D Ericksen-Leslie torque balance without flow, rotational viscosity `Material.gamma1_pa_s`). Gives the periodic steady state over one frame: time-resolved phase, the frame-mean reflection, the peak-to-peak and RMS phase flicker and the coherent fraction (*Temporal drive* below). |
+| `os_optics_lc.design` | Opt-in (#16), imported on its own: `search_cells` enumerates declared candidate cells (`candidate_cells`: materials, pretilts, alignment azimuths, stacks) over a gap grid against `Targets` (a stroke at each wavelength within a voltage budget, optional limits on polarization leakage, axis coupling, the engine's phase-only error, amplitude ripple and response time), refines the edges of every feasible gap window and ranks the feasible designs; `tolerance_analysis` gives the sensitivities of stroke, drive voltage and leakage to gap, pretilt, alignment, birefringence and temperature errors and a seeded Monte Carlo yield (*Design search and tolerance* below). |
 | `fit_stroke` | Fits the gap and/or the extraordinary-index Cauchy coefficients so that the full-stroke phase matches stated strokes at several wavelengths, and states what the data do and do not constrain. |
-| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, or at the samples of a sub-pixel field, and its reflected / incident power); opt-in, `subpixel_samples`, `to_subpixel_field` and `with_subpixel_fields` (a pattern's sub-pixel field, for an engine that carries one). |
+| `PhaseCurve`, `fit_cell`, `table_uncertainty` | Calibrates a cell to measured phase-versus-level curves (#15): any of the gap, the `n_e` Cauchy coefficients, the pretilt, `K11`, `K33`, `eps_par`, `eps_perp` and a drive scale and offset, from curves at one or more wavelengths and temperatures (relative phases or absolute retardance, unwrapped or modulo `2 pi`, with declared sigma). States the constrained and unconstrained parameter combinations, the covariance and a chi-square consistency test, and carries the covariance to a table's per-level phase and amplitude sigma (*Calibration* below). |
+| `os_optics_lc.engine` | `to_phase_response` (`TabulatedPhaseResponseV1`), `to_calibrated_phase_response` (the table of a calibrated cell, its uncertainty stated in the `source` and returned beside it), `to_modulator_model` (`ModulatorModelV1`, `LCOS_PHASE`), `device_plane_field` (field at the pixel centres of an os-optics model, or at the samples of a sub-pixel field, and its reflected / incident power); opt-in, `subpixel_samples`, `to_subpixel_field` and `with_subpixel_fields` (a pattern's sub-pixel field, for an engine that carries one) and `to_frame_mean_phase_response` (the table of a temporal drive's frame-mean reflection). |
 
 ```python
 from os_optics_lc import Cauchy, Cell, DriveMap, Material, lookup_table, pattern_field
@@ -75,9 +78,42 @@ These are the conventions of the os-optics `MODULATOR` model.
   incidence this is the tangential projection, equal to the transverse Jones vector to second order in the angle.
 - **Axes.** The modulated axis `a` is the alignment direction. The orthogonal axis `b` is `a` turned +90 deg.
   `phase_rad` is the full round-trip phase of `R_aa`, unwrapped onto the WKB branch: an undeformed ECB cell gives
-  `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`.
+  `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`. Where the extraordinary and the ordinary wave are
+  decoupled (normal incidence, or incidence in the director's plane), a Berreman `lookup_table` carries the phase
+  continuously in voltage instead, whole turns from that branch where the per-level rounding is off (behind a thin
+  metal front, a strongly absorbing cover or inside a high-finesse resonance; `LookupTable`, *Branch*). Where they
+  couple (off the director's plane), or the cell changes regime between voltages or its regime between them cannot be
+  checked (near critical coupling, or a front matched to the liquid crystal), it keeps the per-level branches
+  (`"unresolved"`), with a `PhaseBranchWarning` where they jump. The `"round_trip"` / `"centre"` labels rest on
+  sampling: each level's regime is tested exactly, but between levels the table checks the regime only at the voltages
+  it solves (refined where the zero of the modulated element's Moebius map nears the positive real axis), so a table
+  can still be a whole turn off where that zero or the carried argument turns back and forth across a multiple of
+  `2 pi` between samples, finer than the refinement resolves. A table's phase never differs from `reflect()`'s except
+  by whole turns, and its label is a strong but not absolute indication: near critical coupling, check a coarse table
+  against a finer one.
 - **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
-  mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`.
+  mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`, or a declared multilayer mirror
+  (`Cell(..., mirror=Mirror(layers, substrate_index=..., substrate_extinction=...))`, below).
+- **Mirror stack.** A `Mirror` lists plain isotropic layers from the liquid crystal downward on a semi-infinite
+  substrate (complex index `n + i k`; `None` is a perfect conductor). Both methods take its reflection from the stack
+  itself, its phase and loss included: `"berreman"` as the boundary condition below the liquid crystal at every angle
+  and polarization (exact transfer matrices, the substrate's transmitted or evanescent waves), `"jones"` as each wave's
+  normal-incidence reflection seen from the liquid crystal next to the mirror (`Mirror.reflection_coefficient`). A
+  declared mirror keeps `mirror_reflectance` at 1: amplitudes and the engine model's `reflectance` are then relative to
+  an ideal mirror, and the stack's loss is in the amplitudes. The phases' round-trip estimate adds the mirror's own
+  phase relative to a perfect conductor, the ordinary wave's in `(-pi, pi]` (a whole-turn convention); a table's
+  branch test covers the mirror's layers and its extraordinary reflection (`LookupTable`, *Branch*). The values hold at
+  every wavelength (no dispersion): a metal's index changes across the visible, so declare a cell per wavelength.
+  `Mirror(..., wavelength_nm=633.0)` records the wavelength the indices hold at; a reflection or a table at another
+  wavelength then warns (`MirrorDispersionWarning`). `name` is a label: `phase_only_fidelity` compares mirrors
+  without it.
+
+  ```python
+  from os_optics_lc import Layer, Mirror
+
+  quarter = lambda n: Layer(n, 0.633 / (4 * n))  # a quarter wave at 633 nm
+  enhanced_aluminium = Mirror(layers=(quarter(2.35), quarter(1.46)) * 2, substrate_index=1.37, substrate_extinction=7.62)
+  ```
 - **Temperature.** A `Cell` holds at one temperature. A `Thermal` model states its coefficients about `reference_c`
   (deg C), to first order, and holds only in its `valid_c` range (default 10 K either side), which `at_temperature`
   enforces. os-optics evaluates a native Project's materials at its environment's `temperature_c` (20 C when the
@@ -89,10 +125,12 @@ These are the conventions of the os-optics `MODULATOR` model.
 - **Engine tables.** The engine reflects the orthogonal axis unmodulated with phase 0. A table entry is therefore the
   modulated-axis phase relative to the orthogonal axis (`reference="ORTHOGONAL"`, the default), or relative to level
   0 (`"LEVEL_0"`). Amplitudes are `|R_aa| / sqrt(mirror_reflectance)`, to be used with
-  `reflectance = mirror_reflectance` on the model. `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
+  `reflectance = mirror_reflectance` on the model (1 with a declared `Mirror`, whose reflection the amplitudes carry;
+  the phase-only model then reflects the orthogonal axis without the mirror's loss, which `phase_only_fidelity`
+  reports). `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
   library field in this convention. `device_plane_field` reproduces it from an os-optics model.
-  `coupling="include"` (opt-in, below) also writes the rest of each level's reflection matrix; it needs engine
-  support that is on os-optics `main` and not yet in a released os-optics.
+  `coupling="include"` (opt-in, below) also writes the rest of each level's reflection matrix; it needs os-optics 0.19
+  or newer.
 - **Table resolution.** Table phases (rad) and amplitudes are written on a fixed `1e-9` grid (`TABLE_QUANTUM`, round
   half to even), not to 15 significant digits. The grid is 20 times coarser than the solver's accuracy (converging the
   director further moves a phase by about `5e-11` rad), and far coarser than the differences between environments:
@@ -175,13 +213,12 @@ incidence off the axis planes, where the tangential matrix is not. An untwisted 
 coupling; incidence off the director plane couples the axes. `to_phase_response(..., coupling="include")` and
 `to_modulator_model(..., coupling="include")` write that matrix into the table: `orthogonal_amplitude` /
 `orthogonal_phase_rad` and `coupling_ab_*` / `coupling_ba_*`, on the `1e-9` grid, with `reference="ORTHOGONAL"`. The
-default, `coupling="omit"`, writes exactly the table above (same bytes and hashes). **Inclusion needs an engine whose
-contract has these fields: os-optics `main` has them (os-optics PR #237), no released os-optics does yet**, so install
-os-optics from its [`main` source](https://github.com/JunLin615/os-optics) for it. On an engine without them the
-adapter checks the installed contract's fields and raises `EngineSupportError` (an `ImportError`) naming the missing
-ones. Its tests are marked `engine_jones`; they skip on such an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and
-`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail when running against an engine that has the fields (it
-implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so no other skip passes either); CI's os-optics `main` entry sets it.
+default, `coupling="omit"`, writes exactly the table above (same bytes and hashes). **Inclusion needs os-optics 0.19 or
+newer**, the first engine whose contract has these fields. The adapter checks the installed contract's fields and, on an
+older engine, raises `EngineSupportError` (an `ImportError`) naming the missing ones. Its tests are marked
+`engine_jones`; they skip on such an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and
+`OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` makes those skips fail (it implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so no other
+skip passes either); every entry of CI's `engine` job sets it.
 
 **Sub-pixel field (opt-in, #10).** The engine's per-pixel model holds each pixel's response constant across the pixel,
 so phase steps between pixels are ideal. `subpixel_samples(cell, drive, pattern, wavelength, pitch_mm=...,
@@ -207,18 +244,21 @@ together, and its width should come from a measurement (a grating's efficiency) 
 limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 For an 8-pixel blaze of 4 um pixels on the synthetic ECB cell of the tests, the first order falls from the
 staircase's 0.950 to 0.887, 0.821 and 0.676 at `fringing_um` 0.5, 1 and 2, and the zero order rises to 0.003, 0.011
-and 0.050 (`tests/test_subpixel.py`, scalar Fourier series of the samples). **Carrying the field needs an engine whose
-pattern contract has `subpixel_fields`: os-optics `main` has it (os-optics PR #237), no released os-optics does yet.**
-On an engine without it `to_subpixel_field` and `with_subpixel_fields` check the installed contract and raise
-`EngineSupportError` naming what is missing. `subpixel_samples` itself, `device_plane_field(..., subpixel=samples)`
-and every default payload need no such engine. The tests that need it are marked `engine_subpixel`; they skip on such
-an engine, also under `OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` (which implies the
-former) makes those skips fail; CI's os-optics `main` entry sets it. Against os-optics `main` at `2fbba19` (PR #237
+and 0.050 (`tests/test_subpixel.py`, scalar Fourier series of the samples). **Carrying the field needs os-optics 0.19 or
+newer**, the first engine whose pattern contract has `subpixel_fields`. `to_subpixel_field` and `with_subpixel_fields`
+check the installed contract and, on an older engine, raise `EngineSupportError` naming what is missing.
+`subpixel_samples` itself, `device_plane_field(..., subpixel=samples)` and every default payload need no such engine.
+The tests that need it are marked `engine_subpixel`; they skip on an older engine, also under
+`OS_OPTICS_LC_REQUIRE_ENGINE=1`, and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` (which implies the former) makes those
+skips fail; every entry of CI's `engine` job sets it. Against os-optics `main` at `2fbba19` (PR #237
 merged; the same figures as at its head `c796039`), the blazed grating with its marker of the equivalence tests at 4
 x 2 samples per pixel and `fringing_um=1.5` gives the engine's `DEVICE_PLANE` field at the samples within `7.1e-10` of
 the largest field value of `device_plane_field(..., subpixel=...)` and within `1.1e-9` of the library's own field
 (tolerance `5e-9`), the a-a elements it applied are the file's, its powers agree within `1e-9`, a whole-matrix field
-agrees within the reflection matrix test's tolerance, and other bytes under the field's name are refused.
+agrees within the reflection matrix test's tolerance, and other bytes under the field's name are refused. These
+figures are from a local run at that commit; os-optics 0.19.0 (the commit `ci.yml` pins) gives the same. Every run of
+CI's `engine` job writes the figures it got, with the version and Engine build ID of the os-optics it built and the
+bound each test asserts, to its step summary (*Development*).
 
 **Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
 points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
@@ -272,7 +312,234 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`.
   - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
     has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
-    are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals.
+    are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals. A fit
+    that ends short of the limit, within one sigma of it, gets the same line: its uncertainties are cut off there.
+
+## Calibration
+
+`fit_cell` fits declared parameters of a cell and its drive to measured level curves; `table_uncertainty` carries the
+fit's uncertainty to a table (#15). Everything not named in `fit` stays as declared, and the user declares the mode.
+
+```python
+import numpy as np
+from os_optics_lc import Cauchy, Cell, DriveMap, Material, PhaseCurve, fit_cell, lookup_table, table_uncertainty
+
+material = Material(n_o=Cauchy(1.50, 0.005), n_e=Cauchy(1.68, 0.015), k11_pn=12.0, k33_pn=18.0,
+                    eps_par=15.0, eps_perp=5.0)
+drive = DriveMap.linear(64, 0.0, 5.0)
+levels = tuple(range(0, 64, 4)) + (63,)
+truth = Cell(material, gap_um=3.0, mode="ECB", pretilt_deg=2.0)
+rng = np.random.default_rng(1)
+curves = []
+for w in (450.0, 532.0, 650.0):  # synthetic "measurements": phase relative to level 0, 0.02 rad noise
+    phase = lookup_table(truth, drive, w, levels=levels).phase_rad
+    curves.append(PhaseCurve(w, levels, tuple(phase - phase[0] + rng.normal(0, 0.02, len(levels))), 0.02))
+start = Cell(Material(n_o=Cauchy(1.50, 0.005), n_e=Cauchy(1.66, 0.012), k11_pn=11.0, k33_pn=18.0,
+                      eps_par=15.0, eps_perp=5.0), gap_um=3.0, mode="ECB", pretilt_deg=3.0)
+fit = fit_cell(start, drive, curves, fit=("ne_a", "ne_b_um2", "k11_pn", "pretilt_deg"))
+print(fit.parameters, fit.sigma, fit.chi2, fit.degrees_of_freedom)
+u = table_uncertainty(fit, 532.0, drive=DriveMap.linear(256, 0.0, 5.0))
+print(u.retardance_sigma_rad.max(), u.statement)
+```
+
+- **Measurements.** A `PhaseCurve` holds measured phases of drive levels at one wavelength (and, with a declared
+  `Thermal` model, one temperature), each with a one-sigma uncertainty, in the library's sign convention (an ECB
+  cell's phase falls with voltage). `reference="RELATIVE"` (default) is the modulated-axis phase up to one constant per
+  curve (an interferometer, phases relative to one level): the constant is fitted with the curve and costs one degree
+  of freedom. `reference="ORTHOGONAL"` is the retardance relative to the orthogonal axis, absolute (a polarimeter),
+  the phase of the engine's default tables. A curve against voltage is a curve against the levels of
+  `DriveMap.table(voltages)`.
+- **Wrapped data.** `wrapped=True` declares phases known modulo `2 pi`: residuals are wrapped differences, so the data
+  need no unwrapping, and the fit returns each curve put on the fitted model's branch (`unwrapped_rad`). Whole turns
+  then rest on the model and the sampling: where the fitted phase moves by more than `pi` between levels neighbouring
+  in voltage, the statement names them (`unresolved_branch`). A wrapped least squares has one minimum per whole-turn
+  assignment, so start within half a turn of the stroke; a wrong one shows in the chi-square.
+- **What the data constrain.** The fit reports each right singular vector of the Jacobian of the weighted residuals
+  (in the scale steps of `CALIBRATION_SCALES`) with its one-sigma uncertainty, constrained when that is at most one
+  step. Exact degeneracies of the model appear there: at one temperature the director depends on `K11`, `K33`,
+  `eps_par`, `eps_perp` and the drive only through `K33 / K11`, `eps_par / eps_perp` and `drive_scale^2 * eps_perp /
+  K11` (`(drive_scale * V + drive_offset_v)^2 * eps_perp / K11` with a fitted offset, `eps_perp / K11` with neither;
+  the statement prints the form for the fitted set), and the gap separates from
+  `n_e` only at second order (one curve at 0.05 rad noise leaves `gap - n_e` unconstrained; at 0.01 rad it can
+  constrain both). The director's degeneracies stay exact across temperatures only while the permittivities shift in
+  proportion to their values: a `Thermal` with `deps_par_dt` / `deps_perp_dt` shifts them by fixed amounts, so curves
+  at several temperatures can then fix the common scale of the elastic constants and permittivities, but only through
+  those declared slopes (not propagated). The fit names such combinations (`thermal_slope_combinations`) and states
+  that the absolute scale rests on the slopes. The phases depend on the `n_e` Cauchy coefficients only through `n_e`
+  at the curves' wavelengths, so more fitted Cauchy terms than measured wavelengths (`ne_a` and `ne_b_um2` from one
+  wavelength) leave an exact degeneracy of the dispersion, which a table at another wavelength does not share. Exact
+  degeneracies have rounding singular values, so several of them mix in the SVD: the fit classifies the unconstrained
+  span as a whole (principal angles with the model's analytic exact null space, the director's and the dispersion's),
+  names the exact degeneracies in their own basis and the weak rest rediagonalized. A parameter that takes part in an
+  unconstrained combination has `sigma` `inf`. `n_o` is not fitted: it is nearly degenerate with `ne_a`. A fit that
+  ends on or within one sigma of a limit (a pretilt of 0, the drive's 0 V for a fitted offset) is stated as such.
+- **Statistics.** Least squares of the residuals over their declared sigma, with `fit_stroke`'s limit handling (a step
+  to `n_e <= n_o` or to a cell the library refuses is rejected; a fit that ends on `n_e = n_o` is continued on the
+  limit). `covariance` is the inverse of `J^T J` over the constrained combinations at the declared sigma, not scaled
+  by the misfit. The statement gives `chi2`, the degrees of freedom (data less fitted constants less constrained
+  combinations; each weakly constrained fitted combination can take up to one more, which it says) and the
+  probability of a larger misfit; below
+  `1e-3` the fit is `consistent=False` and `table_uncertainty` refuses it unless `inconsistent="scale"` (the
+  covariance times `chi2 / dof`, said so).
+- **Propagation.** `table_uncertainty` evaluates the table at the fit and one sigma either way along each constrained
+  combination: the linear propagation with central differences at the one-sigma scale, its covariances between levels
+  (`retardance_covariance`, `level0_covariance`, `amplitude_covariance`) and a second-order term as a check of the
+  linearisation (not checked, and said so, where every constrained combination is one-sided at a limit). The
+  propagated quantities are the engine table's columns: the retardance, the retardance relative to level 0
+  (`level0_sigma_rad`, the `reference="LEVEL_0"` column; off normal incidence it differs from the modulated-axis phase
+  relative to level 0) and the amplitude. Along each unconstrained combination it measures how far the table moves
+  per scale step: a table that does not move shares the degeneracy, one that moves is `bounded=False`, and the
+  statement says by how much (and, for a weak combination with a finite sigma, about how much at that sigma,
+  extrapolated). An exact degeneracy of the model at the curves' conditions (the director's at their temperatures,
+  the dispersion's at their wavelengths) carries no information (its finite sigma is rounding, `inf` in the table's
+  `unconstrained`, `exact_degeneracies` marks it) and its valley can be curved (`eps / s^2` against `s`), so it is
+  probed along the exact valley, not the straight combination: a table at those conditions does not depend on it
+  (`bounded`, stated as a shared exact degeneracy); a table at another wavelength (the dispersion's), or at another
+  temperature under permittivity slopes (the director's), can, and then the statement gives the real change along the
+  valley per scale step, never an extrapolation. A combination the table could not be followed along is stated as
+  such and unbounded, with no figure. A
+  Monte Carlo of repeated noisy fits in `tests/test_calibrate.py` checks the one-sigma coverage of the parameters and
+  the propagated table sigma.
+- **To the engine.** `TabulatedPhaseResponseV1` has no uncertainty field, so
+  `os_optics_lc.engine.to_calibrated_phase_response(fit, wavelength_nm, ...)` writes `to_phase_response`'s table of the
+  calibrated cell and drive, appends the largest and median one-sigma phase uncertainty (of the written column, for
+  the table's `reference`), the largest amplitude uncertainty (of the written amplitude, after any clip), the
+  extrapolated change along a weakly bounded
+  combination, any unbounded one and a scale fixed only by declared thermal slopes to its `source`, and returns
+  the `TableUncertainty` beside the payload. `data_kind` stays `INDEPENDENTLY_COMPUTED`.
+
+## Temporal drive
+
+Opt-in (#13). A digital LCOS panel drives a gray level as a periodic pulse pattern, not a steady voltage, so the
+director and the phase ripple within each frame. `Waveform` declares one period of the voltage across the liquid
+crystal (`Waveform.pwm`, `Waveform.bit_planes` with binary-weighted planes and `repeats` per frame, or segments of
+your own); `WaveformDrive` maps levels to waveforms, and its `rms_drive()` is the `DriveMap` of the static model.
+
+```python
+from os_optics_lc import Cauchy, Cell, Material, Waveform, temporal_response
+
+material = Material(n_o=Cauchy(1.50, 0.005), n_e=Cauchy(1.68, 0.015), k11_pn=12.0, k33_pn=18.0,
+                    eps_par=15.0, eps_perp=5.0, gamma1_pa_s=0.1)
+cell = Cell(material, gap_um=3.0, mode="ECB", pretilt_deg=2.0)
+for hz in (60, 240, 960, 3840):
+    r = temporal_response(cell, Waveform.pwm(0.5, 1 / hz, 3.0), 633.0)
+    print(hz, r.flicker_pp_rad, r.flicker_rms_rad, r.coherent_fraction)
+```
+
+With this synthetic cell (`tau = gamma_1 d^2 / (K11 pi^2) = 7.6 ms`) one 3 V pulse of duty 0.5 per frame flickers by
+7.68, 3.05, 0.90 and 0.23 rad peak to peak (2.68, 0.90, 0.26 and 0.067 rad RMS) at 60, 240, 960 and 3840 Hz, and the
+frame-mean field keeps 0.18, 0.41, 0.93 and 0.995 of the reflected power (`coherent_fraction`). The usual rule holds:
+a higher refresh rate, or the same pulse repeated within the frame (`Waveform.pwm(0.5, 1 / 240, 3.0, pulses=4)`
+gives 0.90 rad, as one pulse at 960 Hz; `repeats` does the same for the planes of `Waveform.bit_planes`), shrinks the
+ripple, about as `1 / f` once the frame is short against the director's response. More bits at the same frame rate do
+not by themselves: the most significant plane still lasts half the frame.
+
+The model (`os_optics_lc/temporal.py`):
+
+- **Director.** The static solver's 1D splay-bend energy and self-consistent field, relaxing by the torque balance
+  `gamma_1 dt/dt = -dF/dt` (Ericksen-Leslie without flow). The field follows the instantaneous voltage, held by a source
+  as in a digital (SRAM) pixel; the torque goes with `V^2`, so polarity inversion does not enter.
+- **Time integration.** An L-stable second-order SDIRK method with Newton stages and a filtered local error estimate
+  (`step_tol`, default `1e-5` rad of tilt); steps end on every voltage switch. The periodic steady state is solved by
+  shooting (Newton on the period map with its monodromy matrix) to `periodic_tol` (default `1e-10` rad), from the
+  static director at the RMS voltage. At the defaults the phases, the flicker and the coherent fraction are within
+  `3.6e-5` of a run at `step_tol=1e-8` for the cell above (the RMS flicker at 60 Hz; `1.3e-5` at 240 Hz, under `5e-6`
+  at 960 and 3840 Hz). A level of that example takes about 0.4 s (3840 Hz) to 2.5 s (60 Hz) on one core. A full 8-bit
+  table is 256 such responses: for the cell above at 60 Hz, `temporal_table` of `WaveformDrive.bit_planes(8, 1 / 60,
+  3.0)` takes about 8 min and that of `WaveformDrive.pwm(256, 1 / 60, 3.0)` about 7.5 min (2 s per level, the slowest
+  3.8 s); a stiffer cell or drive takes longer per level. Give `levels=` the levels a design uses.
+- **Optics.** Each sample is reflected as a static state (Jones or Berreman). Phases are carried continuously in time
+  from the quasi-static level's branch. Frame means are time averages over one period: `mean_jones`, the phase and
+  modulus of the mean modulated element (`mean_phase_rad`, `mean_amplitude`), and `coherent_fraction = |<R_aa>|^2 /
+  <|R_aa|^2>`, at most 1. This is a coherent-field model, not a time-averaged intensity model: `1 - coherent_fraction`
+  is the power outside the frame-mean field, not power lost. When every pixel flickers in step (a uniform level, whose
+  flicker only moves a piston), an intensity detector loses no power, yet the frame-mean amplitude is lowered
+  (`mean_amplitude` is `sqrt(0.18)` of the RMS reflected amplitude in the 60 Hz example above), so do not read
+  `coherent_fraction` as lost efficiency.
+- **Checked limits** (`tests/test_temporal.py`): a 0 % or 100 % duty is the static level; a small tilt relaxes with
+  `tau = gamma_1 d^2 / (K pi^2)` (`K11` ECB, `K33` VA, `relaxation_time_s`) and grows above threshold with
+  `tau / ((V / V_th)^2 - 1)`; at a constant voltage the free energy falls by the dissipated `gamma_1 integral
+  (dt/dt)^2 dz`; a frame short against the response gives the RMS director (the mean phase tends to the quasi-static
+  phase as `T^2`, the ripple to its first-order prediction); a response fast against the frame gives the two-level
+  switch (duty-weighted mean phase, RMS ripple `|dphi| sqrt(D (1 - D))`); the frame mean of a passive cell is passive.
+
+For the engine, whose `LCOS_PHASE` tables are static, `to_frame_mean_phase_response(cell, wdrive, wavelength_nm)` writes
+each level's frame-mean reflection as an ordinary `TabulatedPhaseResponseV1` (same fields, grid, `reference`,
+incidence and `coupling` options as `to_phase_response`): the phase of the mean field and its modulus, lowered by the
+flicker. Its `source` states the largest flicker and the smallest coherent fraction. The engine then propagates the
+frame-averaged field; the time-dependent rest of the power (`1 - coherent_fraction`) is not carried, and where it goes in
+a diffraction pattern is not modelled. Not modelled either: backflow (which speeds switching and gives the optical
+bounce at turn-off), the pixel's electrical response (declare finer segments to approximate a finite rise), charge-held
+analog pixels, the frequency dependence of the permittivities, ions and flexoelectricity, and the temperature
+dependence of `gamma_1` (`at_temperature` keeps it: declare it at the temperature of use). Sub-pixel fields still use
+RMS voltages (docs/MODEL_BOUNDARIES.md).
+
+## Design search and tolerance
+
+Opt-in (#16): `from os_optics_lc.design import ...`. The forward question: which declared cell reaches a stroke at given
+wavelengths within a voltage budget, and how far does that move when the gap, the pretilt, the alignment, the
+birefringence or the temperature is off? Every number comes from the library's own physics: `lookup_table` (the
+declared method), `phase_only_fidelity`, the director and round trip solved at a voltage, `at_temperature` and
+`relaxation_time_s`. They are engineering targets of the declared model, not a vendor guarantee.
+
+```python
+from os_optics_lc import Cauchy, Material
+from os_optics_lc.design import Targets, Tolerances, candidate_cells, search_cells, tolerance_analysis
+
+material = Material(n_o=Cauchy(1.48, 0.004), n_e=Cauchy(1.60, 0.012), k11_pn=14.0, k33_pn=16.0,
+                    eps_par=3.5, eps_perp=7.5, gamma1_pa_s=0.1)
+targets = Targets((532.0, 633.0), v_max=6.0, max_conversion=0.002, max_relaxation_time_s=0.008)
+search = search_cells(candidate_cells([material], [86.0, 88.0]), targets, gaps_um=[2.5, 3.0, 3.5, 4.0])
+print(search.statement)
+cell = search.evaluated[0][1].cell  # pretilt 86 deg, 3.0 um
+tolerance = tolerance_analysis(cell, targets, Tolerances(gap_um=0.1, pretilt_deg=1.0, alignment_azimuth_deg=1.0),
+                               samples=200, seed=1)
+print(tolerance.statement)
+```
+
+With this synthetic material the search finds the gap window 2.845 to 3.554 um at a pretilt of 86 deg (2.862 to 3.554
+um at 88 deg): below it the 633 nm stroke needs more than 6 V, above it the response time `gamma_1 d^2 / (K33 pi^2)`
+exceeds 8 ms. The drive that reaches 2 pi at both wavelengths falls from 6 V to 3.93 V across the window, and the best
+design by drive voltage is its upper edge (22 evaluations, about 2 s). At 3.0 um, with a gap error of 0.1 um and
+pretilt and alignment errors of 1 deg (standard deviations), 200 samples give a yield of 0.745 +- 0.031 (Wilson 95 %
+interval 0.680 to 0.800, about 30 s): the 633 nm stroke fails in 6.5 % of the cells, its spread dominated by the gap
+(2.21 rad per um, 99.5 % of the variance), and the leakage limit in 20.5 %, all from the alignment error.
+
+- **Evaluation** (`evaluate_cell`, `CellPerformance`). The cell's table at each wavelength on `voltage_steps`
+  voltages (default 33) over the budget. The stroke is the largest change of the engine table's phase (the retardance)
+  from `v_min`: a calibrated look-up table can use any phase in that range. `stroke_voltage_v` is the lowest voltage
+  that reaches the target (bracketed on the grid, then solved with the director at that voltage); `drive_v`, the
+  largest over the wavelengths, and `drive()` give the drive to hand `to_modulator_model` with the cell. Leakage
+  (`conversion`, the share of the reflected power in the polarization orthogonal to the incident one), axis coupling,
+  the phase-only field error and the amplitude ripple are maxima over the whole budget. Each target gives a relative
+  margin; a cell is feasible when none is negative.
+- **Search** (`search_cells`). An enumeration, not an optimizer: every candidate at every gap of the grid, the edges
+  of each feasible gap window refined (regula falsi on the smallest margin) to `gap_tol_um`, the feasible designs
+  ranked by `rank` (default `"drive_v"`; also `"margin"`, `"relaxation_time_s"`, `"conversion"`, `"field_error"`). A
+  key monotone in the gap is best at a window edge, which is refined; any other is ranked at the grid's resolution. An
+  infeasible target gives `best is None` and a statement that no cell of the declared range is feasible. Not searched:
+  anything not declared as a candidate (material constants, pretilts, azimuths, stacks), the drive curve between
+  levels, the flicker of a PWM or bit-plane drive (only the small-angle relaxation time: evaluate finalists with
+  `temporal_table`), fringing between pixels.
+- **Tolerance** (`tolerance_analysis`, `Tolerances`). Independent normal (standard deviations) or uniform (half widths)
+  errors of `gap_um`, `pretilt_deg`, `alignment_azimuth_deg`, `ne_a` (a birefringence offset) and `temperature_c`
+  (with a `Thermal` model). The incident polarization stays the nominal cell's, so an alignment error shows as
+  leakage, which is quadratic in it: the sensitivities are central differences with their curvatures, and the
+  predicted spread keeps the curvature term. A pretilt error across the substrate plane (ECB) or the normal (VA) is the
+  mirrored tilt with the azimuth turned by 180 deg, the same director; any other cell the model refuses is an invalid
+  sample and fails. The Monte Carlo draws with `numpy.random.default_rng(seed)`, so a run is reproduced by its seed and
+  its first `n` samples are those of a run of `n` (`yield_at(n)`); it reports the yield, its binomial standard error
+  and Wilson interval, the pass fraction per target, which parameter dominates each metric (`dominant`), and per sample
+  also the uncalibrated `phase_error_rad`: how far the nominal table's phases are off for that cell
+  (`Targets.max_phase_error_rad` can limit it).
+- **Costs.** One evaluation is about 50 ms per wavelength with the Jones method at the defaults (80 to 160 ms with the
+  Berreman method). A search costs one per candidate and grid gap plus about 2 to 15 per refined edge; a tolerance
+  analysis `2 + 2 P + samples` for `P` declared parameters.
+- **Checked** (`tests/test_design.py`): the gap of exactly a 2 pi stroke (the Jones stroke is proportional to the
+  gap), its approach to `lambda / (2 delta_n)` as `1 / V`, the response-time edge at `pi sqrt(tau K / gamma_1)`, the
+  stroke voltage against a direct solve, the sensitivities against independent finite differences and the exact gap
+  and `tau` slopes, the leakage of a turned retarder `sin^2(2 delta) sin^2(Gamma / 2)` sample by sample, and a yield
+  that converges to its analytic value and is reproduced by its seed.
 
 ## Limits
 
@@ -284,8 +551,9 @@ The full list of what is and is not modelled, with the issue that would change e
   across alignment layers. Temperature enters only through a declared linear `Thermal` model, with no heat transport
   and no self-heating.
 - Cover layers are plain isotropic layers, lossless or absorbing (`extinction`, the imaginary part of the index, the
-  same at every wavelength). `ReflectionResult.loss_ratio` is the power the stack and the mirror absorb. The mirror is
-  a scaled perfect conductor with no metal phase dispersion. A thick cover glass should be the incident medium
+  same at every wavelength). `ReflectionResult.loss_ratio` is the power the stack and the mirror absorb (and a
+  dielectric mirror's substrate carries away). The mirror is a scaled perfect conductor, or a declared multilayer
+  `Mirror` with its own phase and loss, at fixed indices (no dispersion). A thick cover glass should be the incident medium
   (`incident_index`), not a coherent layer. An absorbing cover lowers the orthogonal axis too, which the engine
   reflects with the mirror's `sqrt(reflectance)`: `phase_only_fidelity` reports it as `orthogonal_amplitude_error`.
 - `"jones"` is a normal-incidence model. Oblique incidence needs `"berreman"`, and its Jones vectors are tangential
@@ -296,8 +564,11 @@ The full list of what is and is not modelled, with the issue that would change e
   interface, or oblique incidence off the planes of the two axes). `to_phase_response` refuses the second case, or
   with `amplitude_overshoot="clip"` writes those amplitudes as 1 and states it in the table's `source`.
   `phase_only_fidelity` measures what the first case, and the cross-coupling of oblique incidence, cost.
-- No temporal response, no drive electronics (gamma tables, bit depth) and no measured device data. The tests and
-  examples use synthetic numbers only.
+- The design search (`os_optics_lc.design`) enumerates declared candidates and gaps; it searches no material constant
+  and assumes a calibrated look-up table. Its tolerances are independent, with no correlations between parameters.
+- The temporal drive model is opt-in, 1D and without backflow (*Temporal drive*); every static result, and the default
+  table, is for a steady RMS voltage. No drive electronics (gamma tables, the pixel circuit) and no measured device
+  data. The tests and examples use synthetic numbers only.
 
 ## Development
 
@@ -305,9 +576,11 @@ The full list of what is and is not modelled, with the issue that would change e
   `uv sync --frozen --extra test --extra engine`, then `OS_OPTICS_LC_REQUIRE_ENGINE=1 uv run --no-sync pytest`. With
   that variable the session must collect the `engine` tests, and a skipped test (an engine test without os-optics, or
   any other) fails, except an `engine_jones` test on an engine contract without the reflection-matrix fields and an
-  `engine_subpixel` test on one without the sub-pixel fields (any released os-optics today; os-optics `main` has
-  both). `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fail those too; each
-  implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable.
+  `engine_subpixel` test on one without the sub-pixel fields (os-optics older than 0.19).
+  `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fail those too; each
+  implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable. `OS_OPTICS_LC_EVIDENCE=<file>` writes the
+  figures the sub-pixel comparison tests assert (each with its bound) and the installed engine's version and build ID
+  to that file as a Markdown table (`tests/conftest.py`).
 - Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
   It runs two jobs, on Python 3.11, 3.13 or both, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
@@ -315,11 +588,11 @@ The full list of what is and is not modelled, with the issue that would change e
   - `engine`: builds os-optics from the public source commit pinned by `OS_OPTICS_COMMIT` in `ci.yml`, using that
     commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
     (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
-    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`. A further entry, `engine (Python 3.13, os-optics main)`, does the same
-    with the head of os-optics `main` at the time of the run, and writes the commit and build ID it built to its step
-    summary. That entry also sets `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`,
-    so the `engine_jones` and `engine_subpixel` tests must run there; the pinned entries let them skip until a joint
-    release moves the pin. `main` of this repository tracks the engine's `main`, and a joint release pins the versions
+    suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`, `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and
+    `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`, so no test may skip, and appends the sub-pixel comparison figures
+    (`OS_OPTICS_LC_EVIDENCE`) to its step summary; a passing run that records none fails. A further entry, `engine (Python 3.13, os-optics
+    main)`, does the same with the head of os-optics `main` at the time of the run, and writes the commit and build ID
+    it built to its step summary. `main` of this repository tracks the engine's `main`, and a joint release pins the versions
     against each other. A manual run of `ci` (*Run workflow*, `workflow_dispatch`) and a weekly scheduled run on `main`
     run only that entry, without a pull request; they belong to no pull request, so they never decide one's checks.
 - Releases: `.github/workflows/release.yml` (PyPI Trusted Publishing on a published GitHub release; a manual run is a

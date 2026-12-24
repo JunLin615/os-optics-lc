@@ -350,12 +350,12 @@ def _sample_region(plane: dict, oversampling: tuple[int, int]):
 
 
 @engine_subpixel
-def test_subpixel_field_device_plane_agrees_with_the_engine(tmp_path, lc_cell, drive16):
+def test_subpixel_field_device_plane_agrees_with_the_engine(tmp_path, lc_cell, drive16, evidence):
     # The blazed grating with its marker shown with a sub-pixel field (4 x 2 samples per pixel, a 1.5 um transition):
     # the engine's DEVICE_PLANE (os-optics PR #237) reports the field at the samples, from the beam sampled there and
     # each sample's a-a element. It equals the adapter's (device_plane_field with the samples) and the library's own
     # (subpixel_field, its own solves; ORTHOGONAL reference) within the maps' and the grids' rounding, and the powers
-    # agree as in the per-pixel test.
+    # agree as in the per-pixel test. The figures go to the evidence file with the engine's revision (conftest.py).
     pattern = _pattern("phase_grating")
     model = to_modulator_model(lc_cell, drive16, [WAVELENGTH_NM], pixel_count=PIXELS, pitch_mm=(PITCH_MM, PITCH_MM),
                                fill_factor=FILL)
@@ -373,7 +373,9 @@ def test_subpixel_field_device_plane_agrees_with_the_engine(tmp_path, lc_cell, d
     assert np.max(np.abs(x_mm - x_all[region[1].ravel()])) <= 1e-9 * float(np.max(np.abs(x_mm)))
     assert np.max(np.abs(y_mm - y_all[region[0].ravel()])) <= 1e-9 * float(np.max(np.abs(y_mm)))
     # the a-a elements it applied are the file's (the map rounding: 1e-9 of the largest)
-    assert np.max(np.abs(_complex(plane["subpixel_aa"]) - samples.values[region])) <= 2e-9
+    applied = float(np.max(np.abs(_complex(plane["subpixel_aa"]) - samples.values[region])))
+    evidence("a-a elements applied vs the file's (absolute)", applied, 2e-9)
+    assert applied <= 2e-9
 
     adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
                                  WAVELENGTH_NM, subpixel=samples)
@@ -384,9 +386,15 @@ def test_subpixel_field_device_plane_agrees_with_the_engine(tmp_path, lc_cell, d
     library = direct.reflected(np.broadcast_to(SOURCE_JONES, (*direct.index.shape, 2)), "ORTHOGONAL")[region]
     library = library * (incident[..., :1] / SOURCE_JONES[0])  # the beam's envelope at the samples
     scale = float(np.max(np.abs(library)))
-    assert np.max(np.abs(adapter.field[region] - library)) <= 1e-9 * scale  # (the samples' 1e-9 grid)
-    assert np.max(np.abs(engine - adapter.field[region])) <= FIELD_TOLERANCE * scale
-    assert np.max(np.abs(engine - library)) <= FIELD_TOLERANCE * scale
+    differences = {  # of the largest field value
+        "adapter vs library field": (float(np.max(np.abs(adapter.field[region] - library))) / scale, 1e-9),
+        "engine vs adapter field": (float(np.max(np.abs(engine - adapter.field[region]))) / scale, FIELD_TOLERANCE),
+        "engine vs library field": (float(np.max(np.abs(engine - library))) / scale, FIELD_TOLERANCE),
+    }
+    for what, (value, bound) in differences.items():
+        evidence(what + " (of the largest field value)", value, bound)
+    for value, bound in differences.values():
+        assert value <= bound  # (adapter vs library: the samples' 1e-9 grid)
     # the field is not the per-pixel one held over each pixel: the transition shows at the samples
     per_pixel = device_plane_field(model, pattern, (1.0, 0.0), WAVELENGTH_NM).field
     held = np.repeat(np.repeat(per_pixel, OVERSAMPLING[1], axis=0), OVERSAMPLING[0], axis=1)[region]
@@ -394,6 +402,8 @@ def test_subpixel_field_device_plane_agrees_with_the_engine(tmp_path, lc_cell, d
 
     delivered = _quantity(doc, "delivered_relative_power")
     assert delivered["state"] == "KNOWN"
+    power = abs(adapter.reflected_power_ratio / (delivered["value"] * reflectance) - 1)
+    evidence("adapter vs engine reflected power (relative)", power, POWER_TOLERANCE)
     assert adapter.reflected_power_ratio == pytest.approx(delivered["value"] * reflectance, rel=POWER_TOLERANCE)
 
 
@@ -423,7 +433,7 @@ def test_the_engine_binds_the_subpixel_file_by_its_sha256(tmp_path, lc_cell, dri
 
 @engine_jones
 @engine_subpixel
-def test_a_whole_matrix_subpixel_field_agrees_with_the_engine(tmp_path, drive16):
+def test_a_whole_matrix_subpixel_field_agrees_with_the_engine(tmp_path, drive16, evidence):
     # coupling="include": the response states each level's matrix, so the samples state each sample's whole matrix
     # (the engine refuses an a-a field there). An absorbing cover lowers the b-b element below 1.
     cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0,
@@ -445,9 +455,14 @@ def test_a_whole_matrix_subpixel_field_agrees_with_the_engine(tmp_path, drive16)
     reflectance = float(model["reflectance"])
     engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
     scale = float(np.max(np.abs(adapter.field[region])))
-    assert np.max(np.abs(engine - adapter.field[region])) <= JONES_FIELD_TOLERANCE * scale
-    for name, (i, j) in (("subpixel_aa", (0, 0)), ("subpixel_ab", (0, 1)), ("subpixel_ba", (1, 0)), ("subpixel_bb", (1, 1))):
-        assert np.max(np.abs(_complex(plane[name]) - samples.values[region][..., i, j])) <= 2e-9
+    field = float(np.max(np.abs(engine - adapter.field[region]))) / scale
+    evidence("engine vs adapter field, whole matrix (of the largest field value)", field, JONES_FIELD_TOLERANCE)
+    assert field <= JONES_FIELD_TOLERANCE
+    applied = max(float(np.max(np.abs(_complex(plane[name]) - samples.values[region][..., i, j])))
+                  for name, (i, j) in (("subpixel_aa", (0, 0)), ("subpixel_ab", (0, 1)), ("subpixel_ba", (1, 0)),
+                                       ("subpixel_bb", (1, 1))))
+    evidence("matrix elements applied vs the file's (absolute)", applied, 2e-9)
+    assert applied <= 2e-9
     assert adapter.reflected_power_ratio == pytest.approx(_quantity(doc, "delivered_relative_power")["value"] * reflectance,
                                                           rel=2 * JONES_FIELD_TOLERANCE)
     # an a-a field beside this response is refused by the adapter, as by the engine

@@ -192,3 +192,31 @@ def test_a_single_coefficient_fit_on_the_limit(ecb_cell, name, start, limit):
 def test_a_fit_away_from_the_limit_says_nothing_of_one_sided_uncertainties(ecb_cell, full_drive):
     fit = fit_stroke(ecb_cell, full_drive, _strokes(ecb_cell, full_drive))
     assert "one-sided" not in fit.statement and "closed the birefringence" not in fit.statement
+
+
+@pytest.mark.parametrize(("start", "data", "fit"), [
+    ((1.64, 0.008, 0.0), [(450.0, 1.3), (532.0, 1.0), (808.0, 0.55)], ("ne_a", "ne_b_um2")),
+    ((1.70, -0.004, 0.0), [(450.0, 1.0), (532.0, 0.8), (650.0, 0.6)], ("ne_a", "ne_b_um2")),
+    ((1.68, 0.015, -0.0004), [(450.0, 1.2), (532.0, 0.9), (650.0, 0.7), (808.0, 0.5)],
+     ("ne_a", "ne_b_um2", "ne_c_um4")),
+    ((1.68, 0.015, 0.0), [(532.0, 0.05)], ("gap_um",)),
+])
+def test_away_from_the_limit_the_jacobian_is_scipys_own(ecb_cell, monkeypatch, start, data, fit):
+    # Where scipy's forward-difference step is admissible, fit_stroke's Jacobian is scipy's "2-point" one bit for bit
+    # (#58: checked on the locked scipy 1.17.1, Python 3.11, and 1.18.1): the same solve with jac="2-point" ends at
+    # the same point after the same evaluations. Positive and negative coefficients (the step goes along sign(x)),
+    # and a gap fit that moves far towards its bound.
+    from os_optics_lc import fit as module
+
+    drive = DriveMap.linear(2, 0.0, 5.0)
+    cell = dataclasses.replace(ecb_cell, material=dataclasses.replace(ecb_cell.material, n_e=Cauchy(*start)))
+    if fit == ("gap_um",):
+        cell = dataclasses.replace(cell, gap_um=0.5)
+    own = fit_stroke(cell, drive, data, fit=fit)
+    real = module.least_squares
+    monkeypatch.setattr(module, "least_squares", lambda fun, x0, jac, **kw: real(fun, x0, jac="2-point", **kw))
+    theirs = fit_stroke(cell, drive, data, fit=fit)
+    assert "closed the birefringence" not in own.statement
+    assert own.parameters == theirs.parameters and own.rms_rad == theirs.rms_rad
+    assert own.evaluations == theirs.evaluations
+    assert np.array_equal(own.singular_values, theirs.singular_values)

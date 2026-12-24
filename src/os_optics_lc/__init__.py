@@ -1,6 +1,7 @@
 """os-optics-lc: liquid-crystal cell physics for reflective phase modulators (LCOS).
 
-* :mod:`~os_optics_lc.cell`: :class:`Material`, :class:`Cell`, :class:`DriveMap` (declared inputs).
+* :mod:`~os_optics_lc.cell`: :class:`Material`, :class:`Cell`, :class:`Layer`, :class:`Mirror`, :class:`DriveMap`
+  (declared inputs).
 * :func:`solve_director`: 1D Frank-Oseen director of an untwisted ECB / VA cell with the self-consistent field.
 * :func:`reflect`: polarized reflective round trip (Jones at normal incidence, own Berreman 4x4 at polar angles up
   to 80 deg, short of total internal reflection in the stack).
@@ -12,6 +13,11 @@
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
   phase-versus-temperature slope per level.
 * :func:`fit_stroke`: birefringence dispersion and/or gap from full-stroke phases at several wavelengths.
+* :func:`fit_cell` / :func:`table_uncertainty`: a cell, its material and its drive calibrated to measured level curves
+  (:class:`PhaseCurve`), with what the data constrain, and the fit's uncertainty carried to a table's entries.
+* :mod:`~os_optics_lc.temporal` (opt-in): :class:`Waveform` / :class:`WaveformDrive` (PWM, bit planes),
+  :func:`director_dynamics` (the director's transient), :func:`temporal_response` / :func:`temporal_table` (the periodic
+  steady state: time-resolved phase, frame-mean reflection, phase flicker), :func:`relaxation_time_s`.
 * :mod:`os_optics_lc.engine` (optional, needs os-optics): os-optics ``MODULATOR`` response tables and device-plane fields.
 
 Conventions follow the os-optics ``MODULATOR`` model: device frame with +Z the outward normal of the active face,
@@ -20,44 +26,65 @@ device frame, fields normalized to an ideal mirror at the reference plane.
 """
 
 from ._version import __version__
-from .cell import EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, freedericksz_threshold_v
-from .device import LookupTable, PatternField, lookup_table, pattern_field
+from .calibrate import CellCalibration, PhaseCurve, TableUncertainty, fit_cell, table_uncertainty
+from .cell import (EPSILON_0, Cauchy, Cell, DriveMap, Layer, Material, Mirror, MirrorDispersionWarning,
+                   freedericksz_threshold_v)
+from .device import LookupTable, PatternField, PhaseBranchWarning, lookup_table, pattern_field
 from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .fit import StrokeFit, fit_stroke
 from .subpixel import SubpixelField, subpixel_field
 from .optics import Incident, ReflectionResult, reflect
+from .temporal import (DirectorTrajectory, TemporalResponse, TemporalTable, Waveform, WaveformDrive,
+                       director_dynamics, relaxation_time_s, temporal_response, temporal_table)
 from .thermal import TemperatureSensitivity, Thermal, at_temperature, temperature_sensitivity
 
 __all__ = [
     "EPSILON_0",
     "Cauchy",
     "Cell",
+    "CellCalibration",
     "DirectorProfile",
+    "DirectorTrajectory",
     "DriveMap",
     "Incident",
     "Layer",
     "LookupTable",
     "Material",
+    "Mirror",
+    "MirrorDispersionWarning",
     "PatternField",
+    "PhaseBranchWarning",
+    "PhaseCurve",
     "PhaseOnlyFidelity",
     "ReflectionResult",
     "StrokeFit",
     "SubpixelField",
+    "TableUncertainty",
     "TemperatureSensitivity",
+    "TemporalResponse",
+    "TemporalTable",
     "Thermal",
+    "Waveform",
+    "WaveformDrive",
     "__version__",
     "at_temperature",
+    "director_dynamics",
     "discrete_threshold_v",
     "engine_frame",
     "engine_reflection_matrix",
+    "fit_cell",
     "fit_stroke",
     "freedericksz_threshold_v",
     "lookup_table",
     "pattern_field",
     "phase_only_fidelity",
     "reflect",
+    "relaxation_time_s",
     "solve_director",
     "subpixel_field",
+    "table_uncertainty",
     "temperature_sensitivity",
+    "temporal_response",
+    "temporal_table",
 ]
