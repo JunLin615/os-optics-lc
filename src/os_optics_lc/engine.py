@@ -888,7 +888,8 @@ def subpixel_samples(
         transition = (f"2D x-z Frank-Oseen director and self-consistent field solved across the row of pixels along "
                       f"{note['axis']} ({note['boundary']} ends, electrode gap "
                       f"{decimal_text(round(note['electrode_gap_um'], 9))} um, {row.nodes_per_pixel} nodes per pixel, "
-                      f"n_z {row.n_z}), local-column optics per sample")
+                      f"n_z {row.n_z}" + (", saddles left to both sides" if note.get("escapes") == "both" else "")
+                      + "), local-column optics per sample")
     source = (
         f"os-optics-lc {__version__} {method}; {transition}; {sx} x {sy} samples per pixel; "
         + ("a-a element relative to the b-b element" if form == "AA" else "whole matrix in the (a_t, b_t) frame")
