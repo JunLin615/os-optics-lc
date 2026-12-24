@@ -30,6 +30,9 @@ fitted birefringence lies within its linearized one-sigma uncertainty of the lim
 uncertainties of the combinations that change it are cut off by the limit there (one-sided where the fit ends on it:
 only more birefringence is admissible), not symmetric one-sigma intervals.
 
+The solver (``_Solver``: the trust-region least squares, the rejected steps, the one-sided Jacobian and the continuation
+on the limit) is shared with :func:`os_optics_lc.fit_cell`, which fits measured level curves.
+
 Method. The default optical model is the normal-incidence Jones round trip. With ``method="berreman"`` the declared
 interfaces add a Fabry-Perot ripple to every stroke that oscillates with the gap; a gap fit can then stop in a ripple
 minimum away from the global one.
@@ -109,10 +112,166 @@ def _admissible(cell: Cell, wavelengths: np.ndarray) -> bool:
     return True
 
 
-def _combination(vector: np.ndarray, names: Sequence[str]) -> str:
+def _combination(vector: np.ndarray, names: Sequence[str], scales: dict = PARAMETER_SCALES) -> str:
     vector = vector / np.max(np.abs(vector))
-    terms = [f"{v:+.3f} x ({n} / {PARAMETER_SCALES[n]:g})" for v, n in zip(vector, names) if abs(v) > 1e-3]
+    terms = [f"{v:+.3f} x ({n} / {scales[n]:g})" for v, n in zip(vector, names) if abs(v) > 1e-3]
     return " ".join(terms)
+
+
+#: The reason :class:`_Solver` gives for a trial point that closes the birefringence at a limit wavelength.
+_BIREFRINGENCE = "birefringence"
+#: Powers of ``1 / lambda^2`` of the fittable Cauchy coefficients of ``n_e`` (``None``: not a Cauchy coefficient).
+_CAUCHY_POWERS = {"ne_a": 0, "ne_b_um2": 1, "ne_c_um4": 2}
+
+
+def _cauchy_slopes(names: Sequence[str], wavelengths: Sequence[float]) -> np.ndarray:
+    """``d (n_e - n_o)(lambda_i) / d parameter j`` for the fitted ``names`` (0 for a parameter that is not a Cauchy
+    coefficient of ``n_e``): the birefringence at a wavelength is affine in those coefficients, and no other parameter
+    (a temperature shift adds a constant) enters it."""
+
+    return np.array([[0.0 if n not in _CAUCHY_POWERS else (w * 1e-3) ** (-2 * _CAUCHY_POWERS[n]) for n in names]
+                     for w in wavelengths], dtype=float).reshape(len(wavelengths), len(names))
+
+
+class _Solver:
+    """The least-squares solve of :func:`fit_stroke` and :func:`~os_optics_lc.calibrate.fit_cell` (module docstring,
+    *Admissible steps*), in the fitted parameters ``x`` (``scales``: one scale step of each).
+
+    * ``residuals(x)``: the residual vector (``size`` entries), called at admissible points only.
+    * ``lower`` / ``upper``: box bounds (the solver's own ``bounds``).
+    * ``check(x)``: ``None`` where the model admits ``x`` (within the box), else the reason it does not:
+      ``_BIREFRINGENCE`` where ``n_e <= n_o`` at a limit wavelength, any other text for another limit (a cell the
+      library refuses). A trial point it refuses gets ``REJECTED_STEP_RESIDUAL_RAD`` and is counted in ``rejected``
+      (by reason in ``rejected_by``), so the trust region shrinks instead of the fit aborting.
+    * ``slopes`` (limits x parameters) and ``birefringence(x)`` (per limit): the birefringence at each limit, affine in
+      the Cauchy coefficients (``slopes``' nonzero columns). After a solve that rejected birefringence steps the limit
+      closest to its end point becomes a solver bound of the next solve, and so on (module docstring).
+
+    The Jacobian (:meth:`jacobian`) is scipy's forward difference ("2-point"), its step flipped towards the admissible
+    side (and halved if need be) where scipy's leaves the box or the admissible region; where scipy's is admissible
+    it is scipy's, bit for bit."""
+
+    def __init__(self, residuals, size, scales, lower, upper, check, slopes, birefringence):
+        self.residuals, self.size, self.check, self.birefringence = residuals, int(size), check, birefringence
+        self.scales = np.asarray(scales, dtype=float)
+        self.lower, self.upper = np.asarray(lower, dtype=float), np.asarray(upper, dtype=float)
+        self.slopes = np.asarray(slopes, dtype=float)
+        self.cauchy = np.array([j for j in range(len(self.scales)) if np.any(self.slopes[:, j] != 0)], dtype=int)
+        self.rejected = 0
+        self.rejected_by: dict[str, int] = {}
+
+    def admissible(self, x: np.ndarray) -> bool:
+        return bool(np.all(x >= self.lower) and np.all(x <= self.upper)) and self.check(x) is None
+
+    def trial_residuals(self, x: np.ndarray) -> np.ndarray:
+        reason = self.check(x)
+        if reason is not None:
+            self.rejected += 1
+            self.rejected_by[reason] = self.rejected_by.get(reason, 0) + 1
+            return np.full(self.size, REJECTED_STEP_RESIDUAL_RAD)
+        return self.residuals(x)
+
+    def jacobian(self, x: np.ndarray) -> np.ndarray:
+        # scipy's forward difference ("2-point": step sqrt(eps) * max(1, |x|) along sign(x), flipped at a bound), with
+        # one change: a step that leaves the admissible region (n_e <= n_o at a data wavelength, or another limit) is
+        # flipped towards the admissible side (and halved if need be), so no difference meets the rejected-step
+        # residual and no probe is counted as a rejected step. Where the scipy step is admissible this is scipy's
+        # Jacobian, bit for bit. The solver asks for it only at accepted (admissible) points.
+        x = np.asarray(x, dtype=float)
+        f0 = self.residuals(x)
+        step = _FORWARD_STEP * np.where(x >= 0, 1.0, -1.0) * np.maximum(1.0, np.abs(x))
+        step = np.where(x + step < self.lower, -step, step)
+        step = np.where(x + step > self.upper, -step, step)
+        columns = []
+        for j in range(len(x)):
+            for h in (step[j] * 0.5**k * sign for k in range(64) for sign in (1.0, -1.0)):
+                probe = x.copy()
+                probe[j] = x[j] + h
+                if probe[j] != x[j] and self.admissible(probe):
+                    break
+            else:  # unreachable: an admissible point has an admissible neighbourhood
+                raise RuntimeError("no admissible finite-difference step")
+            columns.append((self.residuals(probe) - f0) / (probe[j] - x[j]))
+        return np.array(columns).T
+
+    def _rejected_birefringence(self) -> int:
+        return self.rejected_by.get(_BIREFRINGENCE, 0)
+
+    def solve(self, start: np.ndarray, bounded: list[int]):
+        # A least-squares solve from ``start`` in which the birefringence at the limits ``bounded`` is a solver
+        # variable bounded below by ``LIMIT_MARGIN`` (just above n_e = n_o): the fitted Cauchy coefficients, in scale
+        # steps, are mapped linearly to those birefringences (per unit of their gradient) and an orthonormal basis of
+        # the rest. With nothing bounded this is the solve in the fitted parameters themselves.
+        # Conditioning: with one bound ``transform`` is orthogonal (a unit normal and an orthonormal basis of its
+        # complement; condition number 1). With two or more its condition number is about 1 / the angle between their
+        # normals, large only for data wavelengths a fraction of a nanometre apart (for the three Cauchy coefficients
+        # at 450 nm about 8e2 at 1 nm, 8e3 at 0.1 nm, 8e4 at 0.01 nm), where the rounding of ``to_x`` reaches
+        # ``LIMIT_MARGIN`` (about 1e-12 in birefringence at 0.01 nm). A point the rounding takes across the limit is a
+        # rejected step like any other, and the caller keeps such a solve only if its end point is admissible and fits
+        # no worse, so the fit stays admissible either way.
+        scales, lower, upper, cauchy, slopes = self.scales, self.lower, self.upper, self.cauchy, self.slopes
+        if not bounded:
+            result = least_squares(
+                self.trial_residuals, start, jac=self.jacobian, x_scale=scales, bounds=(lower, upper), xtol=1e-14,
+                ftol=1e-14, gtol=1e-14,
+            )
+            return result, result.x
+        k, s_c = len(bounded), scales[cauchy]
+        normals = slopes[np.ix_(bounded, cauchy)] * s_c
+        norms = np.linalg.norm(normals, axis=1)
+        normals = normals / norms[:, None]
+        transform = np.vstack([normals, np.linalg.svd(normals)[2][k:]])
+        inverse = np.linalg.inv(transform)
+        shift = np.zeros(len(cauchy))
+        shift[:k] = (self.birefringence(start)[bounded] - slopes[bounded] @ start) / norms
+
+        def to_x(w: np.ndarray) -> np.ndarray:
+            x = np.array(w, dtype=float)
+            x[cauchy] = s_c * (inverse @ (w[cauchy] - shift))
+            return x
+
+        chain = np.eye(len(scales))
+        chain[np.ix_(cauchy, cauchy)] = s_c[:, None] * inverse
+        w0 = np.array(start, dtype=float)
+        w0[cauchy] = transform @ (start[cauchy] / s_c) + shift
+        w_lower, w_upper, w_scale = lower.copy(), upper.copy(), scales.copy()
+        w_lower[cauchy] = np.r_[LIMIT_MARGIN / norms, np.full(len(cauchy) - k, -np.inf)]
+        w_upper[cauchy] = np.inf
+        w_scale[cauchy] = 1.0
+        w0 = np.maximum(w0, w_lower)
+        result = least_squares(
+            lambda w: self.trial_residuals(to_x(w)), w0, jac=lambda w: self.jacobian(to_x(w)) @ chain,
+            x_scale=w_scale, bounds=(w_lower, w_upper), xtol=1e-14, ftol=1e-14, gtol=1e-14,
+        )
+        return result, to_x(result.x)
+
+    def run(self, x0: np.ndarray):
+        """The fit from ``x0``: ``(result, x_fit, evaluations)``. A trust-region solve cannot slide along n_e = n_o:
+        every step across it is rejected and the trust region shrinks to nothing short of the constrained optimum. When
+        a solve rejected birefringence steps, the limit closest to its end point (in scale steps) becomes a bound of
+        the next solve, from that point, until a solve rejects none or every independent limit is a bound. A solve
+        without such rejected steps (every fit that never meets the limit) is final."""
+
+        bounded: list[int] = []
+        before = self._rejected_birefringence()
+        result, x_fit = self.solve(x0, [])
+        evaluations = int(result.nfev)
+        cauchy = self.cauchy
+        rows = self.slopes[:, cauchy] * self.scales[cauchy]  # birefringence per scale step of each Cauchy coefficient
+        while self._rejected_birefringence() > before and len(bounded) < len(cauchy):
+            distance = self.birefringence(x_fit) / np.linalg.norm(rows, axis=1)
+            candidates = [i for i in np.argsort(distance, kind="stable") if i not in bounded
+                          and np.linalg.matrix_rank(rows[bounded + [i]]) == len(bounded) + 1]
+            if not candidates:
+                break
+            bounded = bounded + [int(candidates[0])]
+            before = self._rejected_birefringence()
+            trial, x_trial = self.solve(x_fit, bounded)
+            evaluations += int(trial.nfev)
+            if not (self.admissible(x_trial) and trial.cost <= result.cost):
+                break
+            result, x_fit = trial, x_trial
+        return result, x_fit, evaluations
 
 
 def fit_stroke(
@@ -164,123 +323,21 @@ def fit_stroke(
             out.append(abs(b - a))
         return np.array(out)
 
-    rejected = 0
-
-    def trial_residuals(x: np.ndarray) -> np.ndarray:
-        # A trial step that closes the birefringence at a data wavelength (noisy strokes near zero can ask for it) is
-        # outside the model: the solver rejects it rather than the fit aborting.
-        nonlocal rejected
-        if not _admissible(_with_parameters(cell, dict(zip(names, x))), wavelengths):
-            rejected += 1
-            return np.full(len(strokes), REJECTED_STEP_RESIDUAL_RAD)
-        return model(x) - strokes
-
-    lower = np.where(np.array(names) == "gap_um", 1e-3, -np.inf)
-
-    def admissible(x: np.ndarray) -> bool:
-        return bool(np.all(x >= lower)) and _admissible(_with_parameters(cell, dict(zip(names, x))), wavelengths)
-
-    def jacobian(x: np.ndarray) -> np.ndarray:
-        # scipy's forward difference ("2-point": step sqrt(eps) * max(1, |x|) along sign(x), flipped at a bound), with
-        # one change: a step that leaves the admissible region (n_e <= n_o at a data wavelength) is flipped towards the
-        # admissible side (and halved if need be), so no difference meets the rejected-step residual and no probe is
-        # counted as a rejected step. Where the scipy step is admissible this is scipy's Jacobian, bit for bit. The
-        # solver asks for it only at accepted (admissible) points.
-        x = np.asarray(x, dtype=float)
-        f0 = model(x) - strokes
-        step = _FORWARD_STEP * np.where(x >= 0, 1.0, -1.0) * np.maximum(1.0, np.abs(x))
-        step = np.where(x + step < lower, -step, step)
-        columns = []
-        for j in range(len(x)):
-            for h in (step[j] * 0.5**k * sign for k in range(64) for sign in (1.0, -1.0)):
-                probe = x.copy()
-                probe[j] = x[j] + h
-                if probe[j] != x[j] and admissible(probe):
-                    break
-            else:  # unreachable: an admissible point has an admissible neighbourhood
-                raise RuntimeError("no admissible finite-difference step")
-            columns.append((model(probe) - strokes - f0) / (probe[j] - x[j]))
-        return np.array(columns).T
-
-    # The birefringence at a data wavelength is affine in the fitted parameters (the gap does not enter it):
-    # n_e - n_o = offset + slopes @ x, slopes[i, j] = d n_e(lambda_i) / d parameter j.
-    powers = {"gap_um": None, "ne_a": 0, "ne_b_um2": 1, "ne_c_um4": 2}
-    slopes = np.array([[0.0 if powers[n] is None else (w * 1e-3) ** (-2 * powers[n]) for n in names]
-                       for w in wavelengths])
-    cauchy = np.array([j for j, n in enumerate(names) if n != "gap_um"], dtype=int)
-
     def birefringence(x: np.ndarray) -> np.ndarray:
         material = _with_parameters(cell, dict(zip(names, x))).material
         return np.array([material.n_e.index(w) - material.n_o.index(w) for w in wavelengths])
 
-    def solve(start: np.ndarray, bounded: list[int]):
-        # A least-squares solve from ``start`` in which the birefringence at the data wavelengths ``bounded`` is a
-        # solver variable bounded below by ``LIMIT_MARGIN`` (just above n_e = n_o): the fitted Cauchy coefficients, in
-        # scale steps, are mapped linearly to those birefringences (per unit of their gradient) and an orthonormal
-        # basis of the rest. With nothing bounded this is the solve in the fitted parameters themselves.
-        # Conditioning: with one bound ``transform`` is orthogonal (a unit normal and an orthonormal basis of its
-        # complement; condition number 1). With two or more its condition number is about 1 / the angle between their
-        # normals, large only for data wavelengths a fraction of a nanometre apart (for the three Cauchy coefficients
-        # at 450 nm about 8e2 at 1 nm, 8e3 at 0.1 nm, 8e4 at 0.01 nm), where the rounding of ``to_x`` reaches
-        # ``LIMIT_MARGIN`` (about 1e-12 in birefringence at 0.01 nm). A point the rounding takes across the limit is a
-        # rejected step like any other, and the caller keeps such a solve only if its end point is admissible and fits
-        # no worse, so the fit stays admissible either way.
-        if not bounded:
-            result = least_squares(
-                trial_residuals, start, jac=jacobian, x_scale=scales, bounds=(lower, np.inf), xtol=1e-14, ftol=1e-14,
-                gtol=1e-14,
-            )
-            return result, result.x
-        k, s_c = len(bounded), scales[cauchy]
-        normals = slopes[np.ix_(bounded, cauchy)] * s_c
-        norms = np.linalg.norm(normals, axis=1)
-        normals = normals / norms[:, None]
-        transform = np.vstack([normals, np.linalg.svd(normals)[2][k:]])
-        inverse = np.linalg.inv(transform)
-        shift = np.zeros(len(cauchy))
-        shift[:k] = (birefringence(start)[bounded] - slopes[bounded] @ start) / norms
+    def check(x: np.ndarray) -> str | None:
+        # A trial step that closes the birefringence at a data wavelength (noisy strokes near zero can ask for it) is
+        # outside the model: the solver rejects it rather than the fit aborting.
+        return None if _admissible(_with_parameters(cell, dict(zip(names, x))), wavelengths) else _BIREFRINGENCE
 
-        def to_x(w: np.ndarray) -> np.ndarray:
-            x = np.array(w, dtype=float)
-            x[cauchy] = s_c * (inverse @ (w[cauchy] - shift))
-            return x
-
-        chain = np.eye(len(names))
-        chain[np.ix_(cauchy, cauchy)] = s_c[:, None] * inverse
-        w0 = np.array(start, dtype=float)
-        w0[cauchy] = transform @ (start[cauchy] / s_c) + shift
-        w_lower, w_scale = lower.copy(), scales.copy()
-        w_lower[cauchy] = np.r_[LIMIT_MARGIN / norms, np.full(len(cauchy) - k, -np.inf)]
-        w_scale[cauchy] = 1.0
-        w0 = np.maximum(w0, w_lower)
-        result = least_squares(
-            lambda w: trial_residuals(to_x(w)), w0, jac=lambda w: jacobian(to_x(w)) @ chain, x_scale=w_scale,
-            bounds=(w_lower, np.inf), xtol=1e-14, ftol=1e-14, gtol=1e-14,
-        )
-        return result, to_x(result.x)
-
-    # A trust-region solve cannot slide along n_e = n_o: every step across it is rejected and the trust region
-    # shrinks to nothing short of the constrained optimum. When a solve rejected steps, the limit closest to its end
-    # point (in scale steps) becomes a bound of the next solve, from that point, until a solve rejects none or every
-    # independent limit is a bound. A solve without rejected steps (every fit that never meets the limit) is final.
-    bounded: list[int] = []
-    before = rejected
-    result, x_fit = solve(x0, [])
-    evaluations = int(result.nfev)
-    rows = slopes[:, cauchy] * scales[cauchy]  # birefringence per scale step of each fitted Cauchy coefficient
-    while rejected > before and len(bounded) < len(cauchy):
-        distance = birefringence(x_fit) / np.linalg.norm(rows, axis=1)
-        candidates = [i for i in np.argsort(distance, kind="stable") if i not in bounded
-                      and np.linalg.matrix_rank(rows[bounded + [i]]) == len(bounded) + 1]
-        if not candidates:
-            break
-        bounded = bounded + [int(candidates[0])]
-        before = rejected
-        trial, x_trial = solve(x_fit, bounded)
-        evaluations += int(trial.nfev)
-        if not (admissible(x_trial) and trial.cost <= result.cost):
-            break
-        result, x_fit = trial, x_trial
+    lower = np.where(np.array(names) == "gap_um", 1e-3, -np.inf)
+    slopes = _cauchy_slopes(names, wavelengths)
+    solver = _Solver(lambda x: model(x) - strokes, len(strokes), scales, lower, np.full(len(names), np.inf), check,
+                     slopes, birefringence)
+    result, x_fit, evaluations = solver.run(x0)
+    rejected, jacobian = solver.rejected, solver.jacobian
     fitted = dict(zip(names, (float(v) for v in x_fit)))
     final_cell = _with_parameters(cell, fitted)
     model_strokes = model(x_fit)
