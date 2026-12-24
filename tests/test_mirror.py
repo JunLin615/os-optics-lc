@@ -368,6 +368,38 @@ def test_fidelity_reports_the_mirror_loss_the_engine_orthogonal_axis_misses():
     assert labelled._physical() == ENHANCED._physical() and labelled != ENHANCED
 
 
+def test_a_mirror_mismatch_names_what_differs_when_the_names_are_shared():
+    # #74: two stacks under one name gave "mirror 'mirror', not mirror 'mirror'". The error now states the differing
+    # layer, layer count or substrate, with the values.
+    drive = DriveMap.linear(4, 0.0, 5.0)
+    base = Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, alignment_azimuth_deg=ALIGNMENT_DEG,
+                mirror=Mirror((Layer(1.46, 0.1), Layer(2.35, 0.07)), substrate_index=1.37, substrate_extinction=7.62))
+    table = lookup_table(base, drive, WAVELENGTH)
+    cases = {
+        Mirror((Layer(1.46, 0.1), Layer(2.35, 0.08)), substrate_index=1.37, substrate_extinction=7.62):
+            r"mirror stack \(layer 2 from the liquid crystal is 2\.35 \+ 0i, 0\.08 um, not 2\.35 \+ 0i, 0\.07 um\)",
+        Mirror((Layer(1.46, 0.1),), substrate_index=1.37, substrate_extinction=7.62):
+            r"mirror stack \(1 layer\(s\), not 2\)",
+        Mirror((Layer(1.46, 0.1), Layer(2.35, 0.07)), substrate_index=1.37, substrate_extinction=7.0):
+            r"mirror stack \(substrate 1\.37 \+ 7i, not 1\.37 \+ 7\.62i\)",
+        Mirror((Layer(1.46, 0.1), Layer(2.35, 0.07))):
+            r"mirror stack \(substrate a perfect conductor, not 1\.37 \+ 7\.62i\)",
+        # a difference beyond ten significant digits still prints two different values
+        Mirror((Layer(1.46, 0.1), Layer(2.35, 0.07 * (1 + 1e-12))), substrate_index=1.37, substrate_extinction=7.62):
+            r"layer 2 from the liquid crystal is 2\.35 \+ 0i, 0\.07000000000007 um, not 2\.35 \+ 0i, 0\.07 um\)",
+    }
+    for mirror, message in cases.items():
+        assert mirror.name == base.mirror.name == "mirror"
+        held = lookup_table(dataclasses.replace(base, mirror=mirror), drive, WAVELENGTH)
+        with pytest.raises(ValueError, match=message) as refused:
+            phase_only_fidelity(base, table, engine_table=held)
+        assert "'mirror', not mirror 'mirror'" not in str(refused.value)
+    # a declared mirror against the scalar one names the kinds
+    scalar = lookup_table(dataclasses.replace(base, mirror=None), drive, WAVELENGTH)
+    with pytest.raises(ValueError, match=r"mirror stack \(the scalar mirror, not mirror 'mirror'\)"):
+        phase_only_fidelity(base, table, engine_table=scalar)
+
+
 def test_a_thermal_model_keeps_the_mirror():
     from os_optics_lc import Thermal, at_temperature
 
@@ -467,6 +499,50 @@ def test_a_mirror_declared_at_one_wavelength_warns_at_another():
         dataclasses.replace(ALUMINIUM, wavelength_nm=0.0)
 
 
+def test_a_table_warns_of_a_declared_mirror_once_per_call_at_the_caller():
+    # #74: lookup_table warned once per level, and attributed the warning to the package. One check per call now, at
+    # the caller, also through the functions that build several tables (temperature_sensitivity builds three).
+    from os_optics_lc import MirrorDispersionWarning, Thermal, temperature_sensitivity
+
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=ALIGNMENT_DEG,
+                mirror=dataclasses.replace(ALUMINIUM, wavelength_nm=WAVELENGTH))
+    drive = DriveMap.linear(5, 0.0, 4.0)
+    calls = {
+        "lookup_table": lambda: lookup_table(cell, drive, 532.0),
+        "berreman lookup_table": lambda: lookup_table(cell, drive, 532.0, method="berreman"),
+        "temperature_sensitivity": lambda: temperature_sensitivity(cell, Thermal(reference_c=25.0), drive, 532.0,
+                                                                   30.0),
+    }
+    for name, call in calls.items():
+        with pytest.warns(MirrorDispersionWarning, match="used at 532 nm") as caught:
+            call()
+        assert [w.filename for w in caught] == [__file__], name
+    # a second call warns again (once per call, not once per session)
+    for _ in range(2):
+        with pytest.warns(MirrorDispersionWarning) as caught:
+            lookup_table(cell, drive, 532.0)
+        assert len(caught) == 1
+    # a single reflection still warns once, at the caller
+    with pytest.warns(MirrorDispersionWarning) as caught:
+        reflect(cell, 532.0, voltage_v=1.0)
+    assert len(caught) == 1 and caught[0].filename == __file__
+    # a fit reflects inside scipy's least_squares callback: its warnings are still the caller's, once per wavelength
+    from os_optics_lc import PhaseCurve, fit_cell, fit_stroke
+
+    small = DriveMap.linear(3, 0.0, 4.0)
+    data = [(w, 1.0) for w in (532.0, 808.0)]
+    fits = {
+        "fit_stroke": lambda: fit_stroke(cell, small, data, fit=("ne_a",)),
+        "fit_cell": lambda: fit_cell(cell, small, [PhaseCurve(w, (0, 2), (0.0, -s), 0.02) for w, s in data],
+                                     fit=("ne_a",)),
+    }
+    for name, call in fits.items():
+        with pytest.warns(MirrorDispersionWarning) as caught:
+            call()
+        assert sorted(str(w.message).split(" used at ")[1].split(" nm")[0] for w in caught) == ["532", "808"], name
+        assert [w.filename for w in caught] == [__file__] * 2, name
+
+
 def test_a_mirror_substrate_past_its_critical_angle_reflects_totally():
     # A lossless low-index substrate under a spacer, past its critical angle in the liquid crystal: the substrate's
     # wave is evanescent (Im q > 0), and the lossless stack keeps all the power.
@@ -495,3 +571,22 @@ def test_a_phase_response_over_a_mirror_stack_carries_its_reflection():
     model = to_modulator_model(cell, drive, [WAVELENGTH, 532.0], pixel_count=(4, 4), pitch_mm=(0.008, 0.008),
                                fill_factor=0.9)
     assert model["reflectance"] == "1"
+
+
+@engine
+def test_an_engine_model_warns_of_a_declared_mirror_once_per_wavelength_at_the_caller():
+    # #74: the adapter's tables warn once per call and wavelength, at the caller, not once per level inside the package
+    from os_optics_lc import MirrorDispersionWarning
+    from os_optics_lc.engine import to_modulator_model, to_phase_response
+
+    cell = dataclasses.replace(TABLE_CELLS["enhanced"],
+                               mirror=dataclasses.replace(ENHANCED, wavelength_nm=WAVELENGTH))
+    drive = DriveMap.linear(6, 0.0, 5.0)
+    with pytest.warns(MirrorDispersionWarning, match="used at 532 nm") as caught:
+        to_phase_response(cell, drive, 532.0)
+    assert [w.filename for w in caught] == [__file__]
+    with pytest.warns(MirrorDispersionWarning) as caught:
+        to_modulator_model(cell, drive, [WAVELENGTH, 532.0, 450.0], pixel_count=(4, 4), pitch_mm=(0.008, 0.008),
+                           fill_factor=0.9)
+    assert sorted(str(w.message).split("used at ")[1][:6] for w in caught) == ["450 nm", "532 nm"]
+    assert {w.filename for w in caught} == {__file__}

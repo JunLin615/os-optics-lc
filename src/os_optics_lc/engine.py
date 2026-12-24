@@ -121,7 +121,7 @@ from typing import Literal, Sequence
 import numpy as np
 
 from ._version import __version__
-from .cell import Cell, DriveMap
+from .cell import Cell, DriveMap, _one_warning_per_call
 from .device import lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Incident, Method
@@ -270,6 +270,7 @@ def quantized_text(value: float, places: int = TABLE_DECIMAL_PLACES) -> str:
     return text
 
 
+@_one_warning_per_call
 def to_phase_response(
     cell: Cell,
     drive: DriveMap,
@@ -386,6 +387,7 @@ def _phase_response(cell: Cell, drive: DriveMap, wavelength_nm: float, *, refere
     return payload
 
 
+@_one_warning_per_call
 def to_calibrated_phase_response(
     calibration,
     wavelength_nm: float,
@@ -606,6 +608,7 @@ def _incidence(cell: Cell, polar_deg: float, azimuth_deg: float) -> Incident | N
     return Incident((math.cos(a), math.sin(a)), polar_deg=polar, azimuth_deg=azimuth)
 
 
+@_one_warning_per_call
 def to_modulator_model(
     cell: Cell,
     drive: DriveMap,
@@ -656,6 +659,7 @@ def to_modulator_model(
     return payload
 
 
+@_one_warning_per_call
 def to_frame_mean_phase_response(
     cell: Cell,
     drive,
@@ -807,6 +811,7 @@ def _on_grid(values: np.ndarray) -> np.ndarray:
     return (np.rint(values.real * scale) / scale + 0.0) + 1j * (np.rint(values.imag * scale) / scale + 0.0)
 
 
+@_one_warning_per_call
 def subpixel_samples(
     cell: Cell,
     drive: DriveMap,
@@ -900,6 +905,7 @@ def subpixel_samples(
                            levels=field.levels)
 
 
+@_one_warning_per_call
 def to_subpixel_field(
     samples: SubpixelSamples,
     file_name: str,

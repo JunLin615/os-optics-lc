@@ -73,7 +73,7 @@ from typing import Literal, Sequence
 import numpy as np
 from scipy.linalg import get_lapack_funcs, lu_factor, lu_solve
 
-from .cell import Cell, DriveMap
+from .cell import Cell, DriveMap, _one_warning_per_call
 from .director import DEFAULT_N_Z, DEFAULT_TOL, DirectorProfile, _Energy, _residual, solve_director
 from .optics import Incident, Method, reflect
 
@@ -756,6 +756,7 @@ def _default_incident(cell: Cell, incident: Incident | None) -> Incident:
     return Incident((math.cos(a), math.sin(a)))
 
 
+@_one_warning_per_call
 def temporal_response(
     cell: Cell,
     waveform: Waveform,
@@ -812,6 +813,7 @@ class TemporalTable:
     sampling: dict = field(default_factory=dict)
 
 
+@_one_warning_per_call
 def temporal_table(
     cell: Cell,
     drive: WaveformDrive,

@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .cell import Cauchy, Cell, DriveMap
+from .cell import Cauchy, Cell, DriveMap, _one_warning_per_call
 from .device import lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Incident, Method
@@ -152,6 +152,7 @@ class TemperatureSensitivity:
         return self.retardance_slope_rad_per_k[pos]
 
 
+@_one_warning_per_call
 def temperature_sensitivity(
     cell: Cell,
     thermal: Thermal,

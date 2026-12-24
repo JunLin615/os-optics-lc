@@ -124,6 +124,19 @@
   declared mirror is compared by what it reflects: its `name` and its layers' names are labels and no longer refuse it.
 - **`coherent_fraction` is at most 1 (#69).** It could exceed 1 by rounding (a few `1e-16`) where the modulus is
   constant; it is now clipped to 1. The ratio cannot exceed 1 otherwise (`_coherent_fraction`).
+- **`MirrorDispersionWarning` once per call, at the caller (#74).** `lookup_table` warned once per level and
+  `temporal_table` once per sample (about 240 warnings for a 3-level bit-plane table), and both attributed the warning
+  to a line inside the package. A table, a fit, a search, `temperature_sensitivity` and the `engine` adapter's
+  functions now warn once per call for each mirror and wavelength, at the first caller outside the package, as
+  `reflect` and `Mirror.reflection_coefficient` already did. In a fit the reflections run inside scipy's
+  `least_squares` callback; the warning still goes to the caller of `fit_stroke` / `fit_cell`, not to scipy.
+- **A mirror mismatch says what differs when the names do not (#74).** Two stacks under one name made
+  `phase_only_fidelity` refuse with "mirror 'mirror', not mirror 'mirror'". The error now states the first layer that
+  differs (its index, extinction and thickness), the layer counts or the substrates, with the names only where they
+  differ. The values in this error (and in its alignment-azimuth and mirror-reflectance parts) are printed at
+  round-trip precision, so values that differ beyond ten significant digits no longer print alike. An equal copy of
+  `table` that records no cell now reports `table`'s own labels in
+  `inputs["engine_table"]` (its `method` could read otherwise).
 
 ### Changed
 
@@ -132,6 +145,9 @@
   per-level arrays, bit for bit), which is the same table to the report; the check was on identity, so a copy without
   `sampling["cell"]` was refused. The 0.3.0 entry on `fit_stroke` now says that fits which never meet the limit keep
   their numbers, and that their statement gains the one-sided line where a birefringence is within one sigma of it.
+- **Project links in the package metadata (#78).** `pyproject.toml` declares `[project.urls]` (homepage,
+  documentation, source, issues and changelog, as os-optics-kit does), so the wheel's metadata carries `Project-URL`
+  entries and the next release's PyPI page links the repository, its issues and this changelog.
 
 ### Changed
 

@@ -532,7 +532,7 @@ def _reflect(
     if (voltage_v is None) == (director is None):
         raise ValueError("give exactly one of voltage_v and director")
     if cell.mirror is not None:
-        cell.mirror._check_wavelength(wavelength_nm, stacklevel=3)  # the caller of reflect (or of a table's solve)
+        cell.mirror._check_wavelength(wavelength_nm)  # at the caller outside the package, once per table call
     if director is None:
         director = solve_director(cell, voltage_v, n_z=n_z, tol=tol)
     elif abs(director.gap_um - cell.gap_um) > 1e-12 * cell.gap_um:

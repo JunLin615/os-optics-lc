@@ -70,7 +70,7 @@ from typing import Sequence
 import numpy as np
 from scipy.special import erf
 
-from .cell import Cell, DriveMap
+from .cell import Cell, DriveMap, _one_warning_per_call
 from .device import LookupTable, PhaseReference, _lookup_table, _Point, _solve_voltages
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .director2d import Director2D, RowDirector, solve_director_row
@@ -250,6 +250,7 @@ class SubpixelField:
         return np.einsum("rcij,rcj->rci", self.jones(phase_reference), jones_in)
 
 
+@_one_warning_per_call
 def subpixel_field(
     cell: Cell,
     drive: DriveMap,
