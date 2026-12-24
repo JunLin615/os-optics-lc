@@ -174,3 +174,55 @@ def pytest_runtest_makereport(item, call):
 def pytest_collection_finish(session):
     if REQUIRE_ENGINE and not any(item.get_closest_marker("engine") for item in session.items):
         raise pytest.UsageError("OS_OPTICS_LC_REQUIRE_ENGINE=1 but no test marked 'engine' was collected")
+
+
+#: Figures the engine comparison tests record with the ``evidence`` fixture: at the end of the session they are written as
+#: a Markdown table, headed by the installed engine's version and build id, to the file ``OS_OPTICS_LC_EVIDENCE`` names
+#: (unset: not written). CI's engine job appends that file to its step summary, so each run shows the figures it got
+#: against the Engine it built, beside the tolerances the tests assert.
+EVIDENCE_FILE = os.environ.get("OS_OPTICS_LC_EVIDENCE") or None
+_EVIDENCE: list[tuple[str, str, float, float]] = []
+
+
+@pytest.fixture
+def evidence(request):
+    """``record(what, value, bound)``: note a figure the test also asserts (``value <= bound``) for the evidence file."""
+
+    def record(what: str, value: float, bound: float) -> None:
+        _EVIDENCE.append((request.node.name, what, float(value), float(bound)))
+
+    return record
+
+
+def engine_revision() -> str:
+    """The installed os-optics's version and Engine build id (the hash of its sources), or why it is not known."""
+
+    import importlib.metadata
+
+    try:
+        version = importlib.metadata.version("os-optics")
+    except importlib.metadata.PackageNotFoundError:
+        return "os-optics not installed"
+    try:
+        from os_optics.manifest import engine_build_id
+
+        build = engine_build_id()
+    except Exception as exc:  # an engine without the call: the version alone
+        build = f"unknown ({type(exc).__name__})"
+    return f"os-optics {version}, Engine build {build}"
+
+
+def evidence_markdown(rows, revision: str) -> str:
+    """The evidence table: one row per recorded figure, with its bound and whether it holds."""
+
+    lines = [f"### Engine comparison figures ({revision})", "", "| Test | Figure | Value | Bound | Holds |",
+             "| --- | --- | --- | --- | --- |"]
+    for test, what, value, bound in rows:
+        lines.append(f"| `{test}` | {what} | {value:.3g} | {bound:.3g} | {'yes' if value <= bound else 'NO'} |")
+    return "\n".join(lines) + "\n"
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if EVIDENCE_FILE is not None and _EVIDENCE:
+        with open(EVIDENCE_FILE, "w", encoding="utf-8") as out:
+            out.write(evidence_markdown(_EVIDENCE, engine_revision()))

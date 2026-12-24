@@ -66,6 +66,14 @@
   `sampling["cell"]` was refused. The 0.3.0 entry on `fit_stroke` now says that fits which never meet the limit keep
   their numbers, and that their statement gains the one-sided line where a birefringence is within one sigma of it.
 
+### Changed
+
+- **CI states the sub-pixel comparison figures (#60).** The sub-pixel equivalence tests record the figures they assert
+  (the engine's `DEVICE_PLANE` field against the adapter's and the library's, the applied elements against the file's,
+  the reflected power), and with `OS_OPTICS_LC_EVIDENCE=<file>` the session writes them with their bounds and the
+  installed engine's version and Engine build ID as a Markdown table (`tests/conftest.py`). Each entry of CI's `engine`
+  job appends that table to its step summary, and fails when the tests passed without recording it.
+
 ## 0.3.0
 
 Whole reflection matrices and sub-pixel fields for os-optics 0.19, tables at the setup's angle and temperature, absorbing

@@ -313,12 +313,30 @@ jobs:
           print('os-optics', m.version('os-optics'), os_optics.__file__)
           print('numpy', numpy.__version__, 'scipy', scipy.__version__)"
       - name: Tests (full suite with the engine; a skipped test fails)
+        id: tests
         env:
           OS_OPTICS_LC_REQUIRE_ENGINE: "1"
           # the engine_jones and engine_subpixel tests must run too: the pinned commit and os-optics main have the fields
           OS_OPTICS_LC_REQUIRE_ENGINE_JONES: "1"
           OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL: "1"
+          # the sub-pixel comparison figures the tests assert, with the engine's version and build id (tests/conftest.py)
+          OS_OPTICS_LC_EVIDENCE: ${{ runner.temp }}/engine-evidence.md
         run: uv run --no-sync pytest
+      - name: Engine comparison figures (to the step summary)
+        # after a failure too, when the tests wrote them; a passing run that wrote none fails here
+        if: always() && steps.tests.outcome != 'skipped'
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          evidence="$RUNNER_TEMP/engine-evidence.md"
+          if [ -s "$evidence" ]; then
+            tee -a "$GITHUB_STEP_SUMMARY" < "$evidence"
+          elif [ "$OUTCOME" = success ]; then
+            echo "::error::the tests passed but recorded no engine comparison figures ($evidence)"; exit 1
+          else
+            echo "no engine comparison figures (the tests: $OUTCOME)"
+          fi
 
   gate:
     # The one result to read: it fails unless `changes` succeeded and every job entry it selected ran and succeeded

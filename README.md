@@ -253,7 +253,10 @@ merged; the same figures as at its head `c796039`), the blazed grating with its 
 x 2 samples per pixel and `fringing_um=1.5` gives the engine's `DEVICE_PLANE` field at the samples within `7.1e-10` of
 the largest field value of `device_plane_field(..., subpixel=...)` and within `1.1e-9` of the library's own field
 (tolerance `5e-9`), the a-a elements it applied are the file's, its powers agree within `1e-9`, a whole-matrix field
-agrees within the reflection matrix test's tolerance, and other bytes under the field's name are refused.
+agrees within the reflection matrix test's tolerance, and other bytes under the field's name are refused. These
+figures are from a local run at that commit; os-optics 0.19.0 (the commit `ci.yml` pins) gives the same. Every run of
+CI's `engine` job writes the figures it got, with the version and Engine build ID of the os-optics it built and the
+bound each test asserts, to its step summary (*Development*).
 
 **Equivalence evidence** (`tests/test_engine_equivalence.py`). These tests run the engine through its normal entry
 points: a declared model, a `FILE` pattern, `run_optical_project`, `load_run` and `RunResults.modulator_field`. They
@@ -411,7 +414,9 @@ The full list of what is and is not modelled, with the issue that would change e
   any other) fails, except an `engine_jones` test on an engine contract without the reflection-matrix fields and an
   `engine_subpixel` test on one without the sub-pixel fields (os-optics older than 0.19).
   `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1` fail those too; each
-  implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable.
+  implies `OS_OPTICS_LC_REQUIRE_ENGINE=1`, so it needs no second variable. `OS_OPTICS_LC_EVIDENCE=<file>` writes the
+  figures the sub-pixel comparison tests assert (each with its bound) and the installed engine's version and build ID
+  to that file as a Markdown table (`tests/conftest.py`).
 - Supported Python: 3.11 and later. CI (`.github/workflows/ci.yml`) checks pull requests and their merges into `main`.
   It runs two jobs, on Python 3.11, 3.13 or both, when a change needs them (see *Choosing the checks*):
   - `test`: the suite in the locked environment without the `engine` extra, so the `engine` tests skip there, then
@@ -420,7 +425,8 @@ The full list of what is and is not modelled, with the issue that would change e
     commit's `scripts/build_dist.py` and hashed build tools. The job verifies the commit and the Engine build ID
     (`OS_OPTICS_BUILD_ID`), installs the wheel, checks that the locked packages are unchanged, and runs the full
     suite with `OS_OPTICS_LC_REQUIRE_ENGINE=1`, `OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1` and
-    `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`, so no test may skip. A further entry, `engine (Python 3.13, os-optics
+    `OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1`, so no test may skip, and appends the sub-pixel comparison figures
+    (`OS_OPTICS_LC_EVIDENCE`) to its step summary; a passing run that records none fails. A further entry, `engine (Python 3.13, os-optics
     main)`, does the same with the head of os-optics `main` at the time of the run, and writes the commit and build ID
     it built to its step summary. `main` of this repository tracks the engine's `main`, and a joint release pins the versions
     against each other. A manual run of `ci` (*Run workflow*, `workflow_dispatch`) and a weekly scheduled run on `main`
