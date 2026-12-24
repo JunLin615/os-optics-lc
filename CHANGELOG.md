@@ -58,6 +58,14 @@
 - **`coherent_fraction` is at most 1 (#69).** It could exceed 1 by rounding (a few `1e-16`) where the modulus is
   constant; it is now clipped to 1. The ratio cannot exceed 1 otherwise (`_coherent_fraction`).
 
+### Changed
+
+- **`phase_only_fidelity` accepts an equal copy of `table` as `engine_table` (#58).** An `engine_table` that records
+  no cell is still refused, unless it is `table` itself or an equal copy of it (the same wavelength, incidence and
+  per-level arrays, bit for bit), which is the same table to the report; the check was on identity, so a copy without
+  `sampling["cell"]` was refused. The 0.3.0 entry on `fit_stroke` now says that fits which never meet the limit keep
+  their numbers, and that their statement gains the one-sided line where a birefringence is within one sigma of it.
+
 ## 0.3.0
 
 Whole reflection matrices and sub-pixel fields for os-optics 0.19, tables at the setup's angle and temperature, absorbing
@@ -227,8 +235,10 @@ such a stack before using its stroke (#36).
   cannot slide along the limit, so a solve that rejected steps continues with the nearest limit as a solver bound
   and ends at the constrained optimum on `n_e = n_o`. Its statement counts the rejected trial steps, gives the
   smallest fitted birefringence and, where a fitted birefringence lies within its one-sigma uncertainty of the limit,
-  says that the uncertainties are one-sided there. Fits that never meet the limit are unchanged. A starting cell that is
-  refused at a data wavelength is refused before the fit. The docs of the default incident medium say that it
+  says that the uncertainties are one-sided there. Fits that never meet the limit keep their numbers bit for bit; their
+  statement gains that line where a fitted birefringence lies within its one-sigma uncertainty of the limit (e.g. an
+  `ne_a` fit to one stroke of 0.01 rad at 650 nm: 0.000199, one sigma 0.0004). A starting cell that is refused at a
+  data wavelength is refused before the fit. The docs of the default incident medium say that it
   matches the ordinary wave, and so the orthogonal axis only at normal incidence.
 - **Thermal model consistency (#34).** `at_temperature` (and so the adapter's `thermal=` and
   `temperature_sensitivity`) refuses a `thermal` that is not a `Thermal` with a `ValueError` instead of an

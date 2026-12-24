@@ -172,3 +172,16 @@ def test_refuses_an_engine_table_without_its_cell():
     # the table itself, given as its own engine table, needs no cell of its own (it is checked by its gap)
     own = dataclasses.replace(table, sampling={k: v for k, v in table.sampling.items() if k != "cell"})
     assert phase_only_fidelity(cell, own, engine_table=own).max_matrix_error < 1e-12
+    # nor does an equal copy of it (#58): the same wavelength, incidence and per-level arrays are the same table,
+    # however its sampling reads; a copy with any value changed is another table and is refused
+    report = phase_only_fidelity(cell, table)
+    for engine_table in (own, dataclasses.replace(own, amplitude=own.amplitude.copy())):
+        copied = phase_only_fidelity(cell, table, engine_table=engine_table)
+        assert np.array_equal(copied.engine_matrix, report.engine_matrix)
+        assert copied.max_matrix_error == report.max_matrix_error
+    assert phase_only_fidelity(cell, own, engine_table=table).max_matrix_error < 1e-12
+    for name, changed in (("amplitude", own.amplitude * (1 - 1e-12)), ("jones", own.jones * np.exp(1e-12j))):
+        with pytest.raises(ValueError, match="records no cell"):
+            phase_only_fidelity(cell, table, engine_table=dataclasses.replace(own, **{name: changed}))
+    with pytest.raises(ValueError, match="records no cell"):
+        phase_only_fidelity(cell, table, engine_table=dataclasses.replace(own, incident=Incident(polar_deg=1e-9)))
