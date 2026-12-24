@@ -1226,16 +1226,26 @@ def _table_uncertainty(calibration, wavelength_nm, *, drive, levels, incident, t
 
     if not admissible(x_fit):
         reason = ""
-        try:
-            cell = model.cell_of(model.values(x_fit))
-            if temperature_c is not None:
-                cell = at_temperature(cell, thermal, temperature_c)
-            cell.material.indices(wavelength_nm)
-        except ValueError as error:
-            reason = f" ({error})"
+        outside = [f"{n} {v:.6g} outside [{lo:.6g}, {hi:.6g}]"
+                   for n, v, lo, hi in zip(names, x_fit, lower, upper) if not lo <= v <= hi]
+        if outside:  # the same checks as admissible(), in its order, for the first that fails
+            reason = f" ({'; '.join(outside)})"
+        else:
+            try:
+                values = model.values(x_fit)
+                cell = model.cell_of(values)
+                model.drive_of(values, declared)
+                if temperature_c is not None:
+                    cell = at_temperature(cell, thermal, temperature_c)
+                cell.material.indices(wavelength_nm)
+            except ValueError as error:
+                reason = f" ({error})"
+        try:  # a hint only: a failure here must not hide the refusal
+            hint = _dispersion_hint(model, x_fit, scales, wavelength_nm)
+        except Exception:  # noqa: BLE001 - any failure of the hint, which must not hide the refusal
+            hint = ""
         raise ValueError(f"the calibrated cell is not admitted at {wavelength_nm:g} nm"
-                         + ("" if temperature_c is None else f" and {temperature_c:g} C") + reason
-                         + _dispersion_hint(model, x_fit, scales, wavelength_nm))
+                         + ("" if temperature_c is None else f" and {temperature_c:g} C") + reason + hint)
     centre = table_at(x_fit)
     t0 = entries(centre)
     n = len(t0[0])

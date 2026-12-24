@@ -11,7 +11,9 @@ Geometry. A row of ``N`` pixels of pitch ``p`` along the pattern axis ``s`` (an 
 electrodes, which are the mirror) and ``z = d`` (the common counter electrode at 0 V). The row is periodic with period
 ``N p`` (wrap the pattern, or pad it: :class:`Director2D`, ``boundary``). Pixel ``j`` (centre ``s_j``) drives its
 electrode, of width ``p - g``, at RMS voltage ``V_j``; across each gap ``g`` between two electrodes the potential on
-``z = 0`` is taken linear between their voltages (the usual LCOS idealisation of the backplane below a gap). As in
+``z = 0`` is taken linear between their voltages (the usual LCOS idealisation of the backplane below a gap), and
+enters at the node columns only: a gap no wider than their spacing ``p / nodes_per_pixel`` holds no column and has no
+effect (the call warns, :class:`UnresolvedGapWarning`; a wider one is resolved only to that spacing). As in
 :mod:`os_optics_lc.subpixel`, every pixel is taken to share one waveform shape and polarity (frame inversion), so the
 torque follows the RMS field of the RMS potentials; PWM or bit-plane drive breaks this.
 
@@ -66,7 +68,8 @@ as it does when it does not converge. Where more than one minimum exists, it ret
 escapes lead to: a true minimum, not always the lowest (the high-contrast ECB grating of the tests, 1 V / 5 V at
 3.74 um pitch, escapes to ``G / K11 = -254.778`` while a minimum at ``-254.857`` lies on the other side of its unstable
 mode). ``escapes="both"`` follows both sides of every saddle and returns the lower minimum found, which is still not
-proof of the ground state. A converged state is polished by its last Newton step unless that step leaves its residual
+proof of the ground state; it merges no duplicate branches, so it costs one more minimization per saddle met on any
+path, up to ``2 ** MAX_SADDLE_RESTARTS`` in the worst case. A converged state is polished by its last Newton step unless that step leaves its residual
 above both ``tol`` and the residual before it (then the converged state is checked and returned, ``step_rad`` 0).
 
 Optics. :meth:`RowDirector.profile_at` gives the 1D tilt profile of the column at any ``s`` (linear between node
@@ -80,6 +83,7 @@ from __future__ import annotations
 
 import math
 import time
+import warnings
 from dataclasses import dataclass, field
 from typing import Literal, Sequence
 
@@ -87,7 +91,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.linalg import ArpackError, ArpackNoConvergence, LinearOperator, eigsh, splu
 
-from .cell import EPSILON_0, Cell
+from .cell import EPSILON_0, Cell, _caller_stacklevel
 from .director import DirectorProfile, solve_director
 from .optics import Incident, Method, _reflect
 
@@ -119,6 +123,14 @@ INERTIA_BACKWARD_ERROR = 1e-10
 DENSE_STABILITY_LIMIT = 3000
 #: Bisection steps on the inertia where Lanczos does not return the smallest eigenvalue.
 BISECTION_STEPS = 60
+
+
+
+class UnresolvedGapWarning(UserWarning):
+    """A :func:`solve_director_row` electrode gap no wider than the spacing of its node columns: no column lies in the
+    gap, so the potential on ``z = 0`` is sampled as if there were none, and the row is the gapless one (module
+    docstring, *Geometry*). Raise ``nodes_per_pixel`` above ``pitch / gap`` to resolve the gap."""
+
 
 Boundary = Literal["periodic", "edge"]
 Escapes = Literal["lower", "both"]
@@ -653,8 +665,13 @@ def solve_director_row(
     n_z + 1)`` to start from (default: each column's 1D solution at its bottom potential). ``escapes``: which side of a
     saddle's unstable mode is followed (module docstring, *Solve*): ``"lower"`` (default) the side of lower ``G`` at
     the push, ``"both"`` both sides of every saddle met, each minimized, the lowest minimum returned (one more
-    minimization per saddle; a side that does not reach a minimum is dropped, and the solve raises only where none
-    does)."""
+    minimization per saddle met on any path, and the minimization from the other side can meet saddles of its own:
+    duplicate branches are not merged, so the worst case is ``2 ** MAX_SADDLE_RESTARTS`` minimizations; a side that
+    does not reach a minimum is dropped, and the solve raises only where none does, saying how many sides failed).
+
+    The potential on ``z = 0`` is sampled at the node columns only (``pitch / nodes_per_pixel`` apart, the first half a
+    spacing from a pixel's edge): a gap no wider than that spacing holds no column and has no effect, and the call
+    warns (:class:`UnresolvedGapWarning`)."""
 
     started = time.perf_counter()
     volts = np.asarray([float(v) for v in voltages_v], dtype=float)
@@ -674,6 +691,12 @@ def solve_director_row(
     if escapes not in ("lower", "both"):
         raise ValueError("escapes is 'lower' or 'both'")
     nodes_per_pixel, n_z, pad = int(nodes_per_pixel), int(n_z), int(pad_pixels)
+    spacing = pitch / nodes_per_pixel
+    if 0 < gap <= spacing:
+        warnings.warn(f"the electrode gap ({gap:.4g} um) is no wider than the node columns' spacing ({spacing:.4g} um "
+                      f"= pitch / nodes_per_pixel): no column lies in the gap, so the row is solved as without one; "
+                      f"raise nodes_per_pixel above {pitch / gap:.4g} to resolve it", UnresolvedGapWarning,
+                      stacklevel=_caller_stacklevel())
     relative = cell.alignment_azimuth_deg - float(axis_azimuth_deg)
     if abs(math.sin(math.radians(relative))) > 1e-12:
         if k22_pn is None:
@@ -712,15 +735,21 @@ def solve_director_row(
         failure = None
     except RuntimeError as error:
         best, failure = None, error
+    tried = failed = 0
     while alternatives:  # escapes="both": the other side of every saddle met, minimized in turn; the lowest G wins
         start, done_iterations, done_restarts = alternatives.pop(0)
+        tried += 1
         try:
             other = _minimize(row, start, bottom, tol, done_iterations, done_restarts, alternatives)
         except RuntimeError:
+            failed += 1
             continue
         if best is None or other["st"]["value"] < best["st"]["value"]:
             best = other
     if best is None:
+        if tried:  # escapes="both": every side failed, not only the first path
+            raise RuntimeError(f"{failure} (the first path); the other side of each of the {tried} saddle(s) met "
+                               f"did not reach a minimum either ({failed} of {tried} failed)") from failure
         raise failure
     st = best["st"]
     theta = st["theta"].reshape(n_s, n_z + 1)
@@ -926,6 +955,7 @@ __all__ = [
     "Director2D",
     "RowDirector",
     "RowResponse",
+    "UnresolvedGapWarning",
     "bottom_potential",
     "row_response",
     "solve_director_row",

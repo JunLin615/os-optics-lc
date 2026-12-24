@@ -102,7 +102,8 @@ def test_the_row_converges_with_the_grid(cell, volts):
 @pytest.mark.parametrize("cell, volts", [(_va(), (1.0, 5.0)), (_ecb(), (1.5, 3.5))], ids=["VA", "ECB"])
 def test_fringing_lowers_the_phase_step_and_more_as_the_pitch_shrinks(cell, volts):
     # A binary grating at high contrast: the retardance step between the two pixel centres against the local 1D one, at
-    # pitch / gap 4, 2, 1 and 0.75 (electrode gaps 5 % of the pitch). Below 1 at every pitch, falling monotonically,
+    # pitch / gap 4, 2, 1 and 0.75 (electrode gaps 5 % of the pitch; at 1 and 0.75 narrower than the column spacing,
+    # so those two rows are gapless: UnresolvedGapWarning). Below 1 at every pitch, falling monotonically,
     # within 1 % of the 1D step at 4 gaps and well below it at one gap.
     low, high = (reflect(cell, WAVELENGTH, voltage_v=v, n_z=24) for v in volts)
     local = (high.phase_rad - high.orthogonal_phase_rad) - (low.phase_rad - low.orthogonal_phase_rad)
@@ -394,6 +395,47 @@ def test_both_escapes_return_the_lower_minimum():
         solve_director_row(_va(), [1.0, 5.0], pitch_um=3.0, escapes="lowest")
     with pytest.raises(ValueError, match="escapes"):
         Director2D(escapes="lowest")
+
+
+def test_both_escapes_say_when_every_side_fails(monkeypatch):
+    # #88: with escapes="both", where the first path and the other side of every saddle it met all fail, the error
+    # says so (not only the first path's error).
+    calls = []
+
+    def failing(row, x, bottom, tol, iterations, restarts, alternatives):
+        calls.append(restarts)
+        if alternatives is not None and not restarts:
+            alternatives.extend([(x, 1, 1), (x, 2, 2)])
+        raise RuntimeError("the 2D director solve did not converge (stub)")
+
+    monkeypatch.setattr(director2d, "_minimize", failing)
+    with pytest.raises(RuntimeError, match=r"\(stub\) \(the first path\); the other side of each of the 2 saddle\(s\) "
+                                           r"met did not reach a minimum either \(2 of 2 failed\)"):
+        solve_director_row(_va(), [1.0, 5.0], pitch_um=3.0, nodes_per_pixel=4, n_z=8, escapes="both")
+    assert calls == [0, 1, 2]
+    with pytest.raises(RuntimeError, match=r"^the 2D director solve did not converge \(stub\)$"):
+        solve_director_row(_va(), [1.0, 5.0], pitch_um=3.0, nodes_per_pixel=4, n_z=8)
+
+
+def test_a_gap_no_wider_than_the_columns_warns_and_has_no_effect():
+    # #88: the bottom potential is sampled at the node columns only, half a spacing from each pixel edge; a gap no
+    # wider than the spacing (0.375 um here) holds no column, so the row is exactly the gapless one, and the call says
+    # so. A wider gap is resolved and changes the row.
+    import warnings
+
+    from os_optics_lc import UnresolvedGapWarning
+
+    kw = {"pitch_um": 3.0, "nodes_per_pixel": 8, "n_z": 12}
+    plain = solve_director_row(_va(), [1.0, 5.0], **kw)
+    for gap in (0.2, 0.375):
+        with pytest.warns(UnresolvedGapWarning, match="no wider than the node columns' spacing"):
+            narrow = solve_director_row(_va(), [1.0, 5.0], electrode_gap_um=gap, **kw)
+        assert np.array_equal(narrow.bottom_v, plain.bottom_v) and np.array_equal(narrow.tilt_rad, plain.tilt_rad)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UnresolvedGapWarning)
+        wide = solve_director_row(_va(), [1.0, 5.0], electrode_gap_um=0.5, **kw)
+    assert not np.array_equal(wide.bottom_v, plain.bottom_v)
+    assert np.max(np.abs(wide.tilt_rad - plain.tilt_rad)) > 1e-3
 
 
 def test_arguments_are_checked():

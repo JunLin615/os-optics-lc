@@ -139,6 +139,23 @@
 
 ### Fixed
 
+- **2D row, cross-talk and calibration follow-ups (#88).** `pattern_efficiency` now refuses a row whose node columns
+  are too coarse for its transitions, as the step functions do: where a column's liquid-crystal round trip (its Jones
+  phase, whole turns counted) or the solved modulated phase changes by more than `0.9 pi` from one column to the next,
+  it raises and asks for more `nodes_per_pixel` instead of returning aliased orders. The ECB P = 4 blaze of the tests
+  on 0.75 um columns turned its round trip by up to a whole turn between two columns; its documented deficits (0.332,
+  0.175, 0.089 at 6, 12 and 24 um pitch) were aliased and are now those of 0.3 um columns (0.441, 0.226, 0.096, still
+  not grid-converged: 0.446, 0.240, 0.127 on 0.25 um columns). `solve_director_row` warns
+  (`UnresolvedGapWarning`) where the electrode gap is no wider than the column spacing: the bottom potential is
+  sampled at the columns only, so such a gap has no effect (the 0.2 um gap of the documented default-grid figures at
+  3.74 um pitch is one: those are the gapless row's). With `escapes="both"`, an error where every side fails now says
+  so, and the docs give the worst-case cost (`2 ** MAX_SADDLE_RESTARTS` minimizations; duplicates are not merged), not
+  "one more minimization per saddle". A calibrated cell refused at another wavelength now says why also where a fitted
+  value lies outside its bounds or the fitted drive is not a drive map, and a failure of the dispersion hint no longer
+  hides the refusal. `docs/MODEL_BOUNDARIES.md`: the soft-mode plateau figures (now 0.09, 3e-3, 6e-6) are those of 16
+  nodes per pixel, not 8 (where the call raises), and a shouldered edge's 10-90 % width depends on the grid (VA 1 /
+  5 V falling: 1.27 um at the default grid, 0.97 um on finer columns) while its `smoothing_um` (0.36 um) does not. No
+  numerical result changes; `pattern_efficiency` raises for rows it returned aliased orders for.
 - **2D director follow-ups (#84).** A row that reaches `MAX_ITERATIONS` after a saddle push now says it did not
   converge (and how many pushes it made), not that it "keeps N negative eigenvalue(s)" of an earlier stationary point.
   The polishing Newton step is kept only where it leaves the residual below `tol` or below the converged state's;

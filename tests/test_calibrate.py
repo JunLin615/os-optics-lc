@@ -760,3 +760,29 @@ def test_a_cell_refused_away_from_the_measured_wavelength_says_why(ecb_cell, dri
         table_uncertainty(moved, 400.0, levels=LEVELS)
     assert "2 Cauchy terms of n_e for 1 measured wavelength(s) (532 nm)" in str(error.value)
     assert "fit fewer Cauchy terms, or add curves at more wavelengths" in str(error.value)
+
+
+def test_every_refusal_at_another_wavelength_says_why(va_cell, monkeypatch):
+    # #88: a calibrated cell refused because a fitted value lies outside its bounds or because the fitted drive is
+    # not a drive map got no reason text (only the cell, temperature and indices were checked again); and the
+    # dispersion hint, which runs inside the error path, could hide the refusal if it failed itself.
+    from os_optics_lc import calibrate
+
+    declared = DriveMap.linear(32, 0.0, 6.0)
+    levels = tuple(range(0, 32, 4)) + (31,)
+    true_drive = DriveMap(tuple(0.95 * v + 0.2 for v in declared.voltages_v), declared.kind)
+    curves = _curves(va_cell, true_drive, levels, 0.01, wavelengths=(532.0, 650.0))
+    fit = fit_cell(va_cell, declared, curves, fit=("drive_scale", "drive_offset_v", "ne_a"))
+    below = dataclasses.replace(fit, parameters={**fit.parameters, "drive_scale": -0.1})
+    with pytest.raises(ValueError, match=r"not admitted at 600 nm \(drive_scale -0\.1 outside \[1e-06, inf\]\)"):
+        table_uncertainty(below, 600.0, levels=levels)
+    negative = dataclasses.replace(fit, parameters={**fit.parameters, "drive_offset_v": -0.5})
+    with pytest.raises(ValueError, match=r"not admitted at 600 nm \(drive voltages are RMS values: not negative\)"):
+        table_uncertainty(negative, 600.0, levels=levels)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the hint failed")
+
+    monkeypatch.setattr(calibrate, "_exact_null_space", broken)
+    with pytest.raises(ValueError, match=r"not admitted at 600 nm \(drive voltages are RMS values: not negative\)$"):
+        table_uncertainty(negative, 600.0, levels=levels)
