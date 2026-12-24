@@ -41,6 +41,24 @@
   the temperature dependence of `gamma_1`; the time-dependent rest of the power is not carried to the engine
   (docs/MODEL_BOUNDARIES.md). Every existing function, default and table is unchanged; a material without
   `gamma1_pa_s` behaves as before.
+- **Cell specification search and fabrication tolerance, opt-in (#16).** `os_optics_lc.design` (imported on its own,
+  not from the package's top level): `Targets` (a stroke at each wavelength within a voltage budget `[v_min, v_max]`,
+  and optional limits on polarization leakage, axis coupling, the engine's phase-only field error, amplitude ripple,
+  the small-angle relaxation time and the uncalibrated phase error), `evaluate_cell` / `CellPerformance` (per
+  wavelength the largest stroke over the budget, the voltage that reaches the target, solved with the director at
+  that voltage, and the maxima of `phase_only_fidelity`'s leakage, coupling, field error and ripple; relative margins;
+  `drive()` for `to_modulator_model`), `candidate_cells` (the product of declared materials, pretilts, azimuths and
+  stacks) and `search_cells` (every candidate at every gap of a grid, the edges of each feasible gap window refined by
+  regula falsi to `gap_tol_um`, the feasible designs ranked by a declared key, and "no feasible cell in the declared
+  range" when there is none). `Tolerances` / `tolerance_analysis`: central-difference slopes and curvatures of every
+  metric over gap, pretilt, alignment azimuth, `n_e` Cauchy `a` and temperature errors, the parameter that dominates
+  each metric, and a Monte Carlo yield drawn with `numpy.random.default_rng(seed)` (reproduced by its seed, its first
+  `n` samples those of a run of `n`) with its binomial standard error, Wilson interval and per-target pass fractions.
+  No new physics and no new dependency: every number is from `lookup_table`, `phase_only_fidelity`, `solve_director`
+  / `reflect`, `at_temperature` and `relaxation_time_s`. Checked against the exact gap of a 2 pi Jones stroke, its
+  `1 / V` approach to `lambda / (2 delta_n)`, the analytic response-time edge, independent finite differences and the
+  leakage `sin^2(2 delta) sin^2(Gamma / 2)` of a turned retarder (`tests/test_design.py`). Costs: about 50 ms per
+  wavelength and evaluation (Jones, defaults). Every existing function, default and table is unchanged.
 - **`Mirror.wavelength_nm` and `MirrorDispersionWarning` (#69).** A mirror may state the wavelength its indices hold at;
   a reflection, a table or `Mirror.reflection_coefficient` at another wavelength then warns, since the indices are not
   dispersive. `None` (default) checks nothing, and the reflection is unchanged either way.
