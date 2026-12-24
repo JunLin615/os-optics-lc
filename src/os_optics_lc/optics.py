@@ -19,16 +19,22 @@ Methods:
 
 * ``"jones"`` (default): the classical Jones round trip at normal incidence (no internal reflections): the
   extraordinary component accumulates ``2 k0 sum n_eff(tilt) h``, the ordinary ``2 k0 n_o d``; plain cover layers add
-  ``2 k0 n t`` to both. This is the usual device-level LCOS model; it refuses oblique incidence.
+  ``2 k0 n t`` to both. A declared multilayer mirror (``Cell.mirror``) multiplies each wave by the stack's own
+  normal-incidence reflection seen from the liquid crystal next to it (``n_o``, and ``n_eff`` of the bottom sublayer
+  for the extraordinary wave), relative to a perfect conductor. This is the usual device-level LCOS model; it refuses
+  oblique incidence.
 * ``"berreman"``: an own implementation of the Berreman 4x4 transfer-matrix method (Berreman, J. Opt. Soc.
   Am. 62, 502 (1972)) on the director's midpoint sublayers plus the plain cover layers, with the mirror as a perfect
   electric conductor scaled by ``sqrt(mirror_reflectance)`` in the eigenmode basis of the bottom sublayer. Rigorous
   for a stratified medium at polar angles up to ``MAX_POLAR_DEG`` (80 deg), short of total internal reflection in the
   liquid crystal: includes interface and gradient reflections (Fabry-Perot effects) and the coupling of the eigenmodes
-  at oblique incidence. A cover layer may carry an evanescent or absorbed wave (a low-index layer past its critical
-  angle: frustrated total internal reflection; an absorbing one at any angle): its transfer matrix is exact for
-  those too. Interface reflections make the phase ripple with gap and voltage
-  (an extraordinary wave meets an index step wherever the declared stack is not matched to it).
+  at oblique incidence. A declared multilayer mirror (``Cell.mirror``) replaces the scaled conductor: the fields its
+  stack admits at its top (the substrate's downgoing waves, or a conductor's ``E_t = 0``, carried up through its
+  layers by their exact transfer matrices) are the boundary condition below the liquid crystal, so its phase, its
+  s / p difference and its loss enter at every angle. A cover layer may carry an evanescent or absorbed wave (a
+  low-index layer past its critical angle: frustrated total internal reflection; an absorbing one at any angle): its
+  transfer matrix is exact for those too. Interface reflections make the phase ripple with gap and voltage (an
+  extraordinary wave meets an index step wherever the declared stack is not matched to it).
 """
 
 from __future__ import annotations
@@ -41,7 +47,7 @@ from typing import Literal
 import numpy as np
 from scipy.linalg import expm
 
-from .cell import Cell
+from .cell import _MIRROR_RANGE, Cell, Mirror
 from .director import DEFAULT_N_Z, DEFAULT_TOL, DirectorProfile, solve_director
 
 Method = Literal["berreman", "jones"]
@@ -83,8 +89,11 @@ class ReflectionResult:
       the round-trip optical path, so it is the full round-trip phase, e.g. ``2 k0 n_e d`` for an undeformed ECB
       cell); ``orthogonal_phase_rad``: the same for ``R_bb``; ``retardance_rad = phase_rad - orthogonal_phase_rad``.
       The estimate adds ``2 k0 t Re q`` for each cover layer, ``q = sqrt((n + i k)^2 - xi^2)`` its normal wavenumber
-      over ``k0``. Each phase is rounded to its estimate on its own, so behind a thin metal front, a strongly absorbing
-      cover or a high-finesse stack the phases of neighbouring voltages can be whole turns apart; where the
+      over ``k0``, and a declared multilayer mirror's own phase relative to a perfect conductor: the ordinary wave's
+      on its principal branch ``(-pi, pi]``, the extraordinary wave's within ``pi`` of it (a whole-turn convention:
+      the light a dielectric mirror sends back has not crossed all its layers). Each phase is rounded to its estimate
+      on its own, so behind a thin metal front, a strongly absorbing cover or a high-finesse stack the phases of
+      neighbouring voltages can be whole turns apart; where the
       extraordinary and the ordinary wave are decoupled (normal incidence, or incidence in the director's plane), a
       Berreman :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage where its
       sampled check of the regime holds (:class:`~os_optics_lc.LookupTable`, *Branch*).
@@ -119,7 +128,9 @@ class ReflectionResult:
     @property
     def loss_ratio(self) -> float:
         """``1 - power_ratio``: the share of the incident power the stack absorbs, its absorbing layers and the mirror
-        (``1 - mirror_reflectance`` of what reaches it) together. Zero for a lossless stack on an ideal mirror."""
+        (``1 - mirror_reflectance`` of what reaches it) together, and a declared mirror's
+        (:class:`~os_optics_lc.Mirror`) absorption and what its substrate carries away. Zero for a lossless stack on an
+        ideal mirror."""
 
         return 1.0 - self.power_ratio
 
@@ -333,12 +344,27 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
     delta = _berreman_matrix(eps, xi)
     steps = expm(1j * k0 * h * delta)
 
-    # Mirror: perfect electric conductor (E_t = 0) in the eigenmodes of the bottom sublayer, scaled by sqrt(R).
+    # Mirror: perfect electric conductor (E_t = 0) in the eigenmodes of the bottom sublayer, scaled by sqrt(R); or a
+    # declared multilayer mirror, the fields its stack admits written in those eigenmodes (rho: the reflected upgoing
+    # modes' amplitudes per downgoing one; sqrt(R) pec for the scalar mirror).
     q0, vec = np.linalg.eig(delta[0])
     order = np.argsort(q0.real)
     v_down, v_up = vec[:, order[:2]], vec[:, order[2:]]
     pec = -np.linalg.solve(v_up[:2], v_down[:2])
-    bottom = v_down + math.sqrt(cell.mirror_reflectance) * v_up @ pec
+    q_o = math.sqrt(n_o * n_o - xi * xi)
+    q_up = q0[order[2:]]
+    e_col = int(np.argmax(np.abs(q_up - q_o)))
+    degenerate = abs(q_up[e_col] - q_up[1 - e_col]) <= 1e-9 * q_o  # no extraordinary wave to tell
+    if cell.mirror is None:
+        rho = None
+        bottom = v_down + math.sqrt(cell.mirror_reflectance) * v_up @ pec
+        mirror_deltas, mirror_e, mirror_o = [], 0.0, 0.0
+    else:
+        admitted, mirror_deltas = _mirror_fields(cell.mirror, k0, xi)
+        amplitudes = np.linalg.solve(vec[:, order], admitted)  # (down, up) eigenmode amplitudes of each column
+        rho = np.linalg.solve(amplitudes[:2].T, amplitudes[2:].T).T
+        bottom = v_down + v_up @ rho
+        mirror_e, mirror_o = _mirror_phases(np.linalg.solve(pec, rho), q0[order[:2]], q_o, degenerate)
 
     transfer = np.eye(4, dtype=complex)
     for step in steps:
@@ -364,22 +390,71 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
     e_phase, o_phase = _wkb_phases(np.linalg.eigvals(delta), n_o, xi, k0, h)
     cos_inc = math.sqrt(1 - (xi / n_i) ** 2)
     a_est, b_est = e_phase + cover_phase, o_phase + cover_phase
+    if cell.mirror is not None:
+        a_est, b_est = a_est + mirror_e, b_est + mirror_o
     if not branching:
         return matrix, a_est, b_est, cos_inc, rot
     # the extraordinary one of the two modes the mirror reflects into (the bottom sublayer's)
-    q_up = q0[order[2:]]
-    q_o = math.sqrt(n_o * n_o - xi * xi)
-    e_col = int(np.argmax(np.abs(q_up - q_o)))
-    if abs(q_up[e_col] - q_up[1 - e_col]) <= 1e-9 * q_o:  # degenerate: no extraordinary wave to tell
+    if degenerate:
         return matrix, a_est, b_est, cos_inc, rot, _Branching()
     probe_angle = math.radians(cell.alignment_azimuth_deg) - psi
     media = np.concatenate([delta, np.array(cover_deltas).reshape(-1, 4, 4),
-                            _berreman_matrix(np.eye(3)[None] * (n_i * n_i), xi)])
+                            _berreman_matrix(np.eye(3)[None] * (n_i * n_i), xi),
+                            np.array(mirror_deltas).reshape(-1, 4, 4)])
     coupling = _coupling(media, probe_angle, v_up[:, e_col])
     axis = _rotation(math.radians(cell.alignment_azimuth_deg))
-    return matrix, a_est, b_est, cos_inc, rot, _e_sweep(system, np.linalg.solve(system, down), transfer,
-                                                        math.sqrt(cell.mirror_reflectance) * v_up[:, e_col],
-                                                        pec[e_col], rot.T @ axis, (a_est, b_est), coupling)
+    # w multiplies the mirror's reflection into the upgoing extraordinary mode: the scalar mirror's sqrt(R) pec[e],
+    # a declared mirror's rho[e] (from both downgoing modes; from the extraordinary one alone where decoupled)
+    extra_up, mirror_row = ((math.sqrt(cell.mirror_reflectance) * v_up[:, e_col], pec[e_col]) if rho is None
+                            else (v_up[:, e_col], rho[e_col]))
+    return matrix, a_est, b_est, cos_inc, rot, _e_sweep(system, np.linalg.solve(system, down), transfer, extra_up,
+                                                        mirror_row, rot.T @ axis, (a_est, b_est), coupling)
+
+
+def _mirror_fields(mirror: Mirror, k0: float, xi: float) -> tuple[np.ndarray, list[np.ndarray]]:
+    """The two columns ``Psi = (E_x, E_y, eta_x, eta_y)`` (incidence frame) that span the fields a declared mirror
+    admits at its top surface (the bottom of the liquid crystal): the substrate's two downgoing waves (transmitted, or
+    decaying into an absorbing or a totally reflecting substrate: ``q = sqrt(N^2 - xi^2)``, the root with
+    ``Im q >= 0``), or ``E_t = 0`` on a perfect conductor, carried up through the layers by their exact transfer
+    matrices; and the Berreman matrices of the substrate and the layers (for :func:`_coupling`)."""
+
+    deltas = []
+    n_s = mirror.substrate_complex_index
+    if n_s is None:
+        fields = np.array([[0, 0], [0, 0], [1, 0], [0, 1]], dtype=complex)
+    else:
+        q = cmath.sqrt(n_s * n_s - xi * xi)
+        if q == 0:
+            raise ValueError("the incidence grazes the mirror's substrate (n_i sin(polar) equals its index): not "
+                             "modelled")
+        fields = np.array([[1, 0], [0, 1], [0, q], [-n_s * n_s / q, 0]], dtype=complex)
+        deltas.append(_berreman_matrix(np.eye(3)[None] * (n_s * n_s), xi)[0])
+    for layer in reversed(mirror.layers):  # from the substrate upward
+        n_l = layer.complex_index
+        deltas.append(_berreman_matrix(np.eye(3)[None] * (n_l * n_l), xi)[0])
+        fields = expm(1j * k0 * layer.thickness_um * deltas[-1]) @ fields
+        scale = np.abs(fields).max(axis=0)  # the span is what matters: keep each column in floating-point range
+        if not (np.all(np.isfinite(fields)) and np.all(scale > 0)):
+            raise ValueError(_MIRROR_RANGE)
+        fields = fields / scale
+    return fields, deltas
+
+
+def _mirror_phases(relative: np.ndarray, q_down: np.ndarray, q_o: float, degenerate: bool) -> tuple[float, float]:
+    """The phases a declared mirror adds to the round-trip estimates of the extraordinary and the ordinary wave: the
+    arguments of its reflection relative to a perfect conductor's, ``relative = pec^-1 rho`` (bottom-sublayer
+    eigenmodes; diagonal where the waves are decoupled), on the ordinary wave's principal branch, ``(-pi, pi]``, and
+    the extraordinary wave's within ``pi`` of it (continuous in voltage: only the extraordinary one changes with the
+    director). Where the bottom sublayer's two modes are degenerate both take the mean of the two diagonal entries."""
+
+    if degenerate:
+        m_e = m_o = complex(np.trace(relative)) / 2
+    else:
+        e_row = int(np.argmax(np.abs(q_down + q_o)))
+        m_e, m_o = complex(relative[e_row, e_row]), complex(relative[1 - e_row, 1 - e_row])
+    o_phase = cmath.phase(m_o) if m_o != 0 else 0.0
+    e_phase = o_phase + (cmath.phase(m_e / m_o) if m_e != 0 and m_o != 0 else 0.0)
+    return e_phase, o_phase
 
 
 def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident):
@@ -396,11 +471,21 @@ def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident
     # absorbing layers: the round trip keeps exp(-2 k0 k t) of the field (the phase estimates stay real)
     cover_decay = math.exp(-sum(2 * k0 * layer.extinction * layer.thickness_um for layer in cell.cover_layers))
     rot = _rotation(math.radians(director.azimuth_deg))
-    diag = np.diag([np.exp(1j * e_phase), np.exp(1j * o_phase)])
-    matrix = math.sqrt(cell.mirror_reflectance) * np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
+    if cell.mirror is None:
+        diag = np.diag([np.exp(1j * e_phase), np.exp(1j * o_phase)])
+        matrix = math.sqrt(cell.mirror_reflectance) * np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
+        mirror_e = mirror_o = 0.0
+    else:
+        # each wave reflects off the stack as from the liquid crystal next to it: the extraordinary one with the
+        # bottom sublayer's n_eff (as the Berreman mirror sees it), relative to a perfect conductor's -1
+        m_e = -cell.mirror.reflection_coefficient(wavelength_nm, float(n_eff[0]))
+        m_o = -cell.mirror.reflection_coefficient(wavelength_nm, n_o)
+        diag = np.diag([m_e * np.exp(1j * e_phase), m_o * np.exp(1j * o_phase)])
+        matrix = np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
+        mirror_e, mirror_o = _mirror_phases(np.diag([m_e, m_o]), np.array([-n_eff[0], -n_o]), n_o, False)
     if cover_decay != 1.0:
         matrix = cover_decay * matrix
-    return matrix, e_phase + cover_phase, o_phase + cover_phase, 1.0, np.eye(2)
+    return matrix, e_phase + cover_phase + mirror_e, o_phase + cover_phase + mirror_o, 1.0, np.eye(2)
 
 
 def _on_branch(value: complex, estimate: float) -> float:

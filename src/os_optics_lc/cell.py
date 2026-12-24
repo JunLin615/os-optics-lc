@@ -13,6 +13,7 @@ incident medium fills ``z > 0``. The director lies in the plane spanned by +Z an
 
 from __future__ import annotations
 
+import cmath
 import math
 from dataclasses import dataclass, field
 from typing import Literal, Sequence
@@ -142,6 +143,86 @@ class Layer:
 
 
 @dataclass(frozen=True)
+class Mirror:
+    """A multilayer pixel mirror below the liquid crystal, in place of the scalar ``Cell.mirror_reflectance``: plain
+    isotropic ``layers`` (:class:`Layer`, lossless or absorbing; dielectric pairs, a protective or enhancing coat, a
+    thin metal), listed from the liquid crystal downward, on a semi-infinite substrate.
+
+    * ``substrate_index`` / ``substrate_extinction``: the substrate's complex index ``n + i k`` (the convention of
+      :class:`Layer`): a metal pixel electrode (aluminium near 633 nm is about ``1.4 + 7.6i``), a silicon backplane, a
+      glass that carries the light away. ``None`` (default): a perfect electric conductor (the tangential electric
+      field vanishes on it), so ``Mirror()`` is the ideal mirror of the default cell and ``Mirror(layers)`` the layers
+      on it.
+
+    The reflection follows from the stack itself, its phase included (a metal's is not that of a perfect conductor),
+    at every incidence and for each polarization. Light the substrate absorbs or carries away is lost from the
+    reflection (:attr:`ReflectionResult.loss_ratio <os_optics_lc.ReflectionResult.loss_ratio>`). The values hold at
+    every wavelength (no dispersion): declare them at the wavelength of the table."""
+
+    layers: tuple[Layer, ...] = ()
+    substrate_index: float | None = None
+    substrate_extinction: float = 0.0
+    name: str = "mirror"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "layers", tuple(self.layers))
+        if not all(isinstance(layer, Layer) for layer in self.layers):
+            raise ValueError("a mirror's layers are Layer objects")
+        if _finite("substrate_extinction", self.substrate_extinction) < 0:
+            raise ValueError("a mirror's substrate_extinction must not be negative (a negative k would be gain)")
+        if self.substrate_index is None:
+            if self.substrate_extinction != 0:
+                raise ValueError("substrate_extinction needs a substrate_index (None is a perfect conductor)")
+        else:
+            if _finite("substrate_index", self.substrate_index) <= 0:
+                raise ValueError("a mirror's substrate_index must be positive")
+            object.__setattr__(self, "substrate_index", float(self.substrate_index))
+        object.__setattr__(self, "substrate_extinction", float(self.substrate_extinction))
+
+    @property
+    def substrate_complex_index(self) -> complex | None:
+        """``substrate_index + i substrate_extinction``; ``None`` for a perfect conductor."""
+
+        if self.substrate_index is None:
+            return None
+        return complex(self.substrate_index, self.substrate_extinction)
+
+    def reflection_coefficient(self, wavelength_nm: float, medium_index: float) -> complex:
+        """The mirror's reflection coefficient at normal incidence for a plane wave arriving from a lossless isotropic
+        medium of index ``medium_index``: the reflected over the incident tangential electric field at the mirror's top
+        surface (time dependence ``exp(-i omega t)``; ``-1`` for a bare perfect conductor). ``abs(r) ** 2`` is the
+        mirror's power reflectance in that medium. The ``"jones"`` method takes it with the liquid crystal's index
+        next to the mirror for each of the two waves."""
+
+        lam = _finite("wavelength_nm", wavelength_nm)
+        if lam <= 0:
+            raise ValueError("wavelength_nm must be positive")
+        n_b = _finite("medium_index", medium_index)
+        if n_b <= 0:
+            raise ValueError("medium_index must be positive")
+        k0 = 2 * math.pi / (lam * 1e-3)
+        # (E, eta = Z0 H) tangential at the substrate's surface: a downgoing wave (E, -N E), or E = 0 on a conductor
+        n_s = self.substrate_complex_index
+        e, eta = (0j, 1 + 0j) if n_s is None else (1 + 0j, -n_s)
+        for layer in reversed(self.layers):  # up from the substrate: (E, eta) at a layer's top from its bottom
+            n_l, phi = layer.complex_index, k0 * layer.complex_index * layer.thickness_um
+            try:
+                c, s = cmath.cos(phi), cmath.sin(phi)
+            except OverflowError:
+                raise ValueError(_MIRROR_RANGE) from None
+            e, eta = c * e + 1j * s / n_l * eta, 1j * n_l * s * e + c * eta
+            scale = max(abs(e), abs(eta))
+            if not math.isfinite(scale):
+                raise ValueError(_MIRROR_RANGE)
+            e, eta = e / scale, eta / scale
+        return complex((n_b * e + eta) / (n_b * e - eta))
+
+
+_MIRROR_RANGE = ("a mirror layer attenuates the field beyond floating-point range (a thick absorbing layer): "
+                 "declare it as the mirror's substrate instead")
+
+
+@dataclass(frozen=True)
 class Cell:
     """A reflective nematic cell.
 
@@ -153,6 +234,10 @@ class Cell:
       the modulated polarization axis.
     * ``mirror_reflectance``: power reflectance of the pixel mirror (a perfect electric conductor scaled by
       ``sqrt(mirror_reflectance)``).
+    * ``mirror``: a multilayer mirror (:class:`Mirror`: dielectric or metal layers on a substrate) in place of that
+      scalar mirror; ``None`` (default) keeps it. A declared mirror sets the reflection itself, so
+      ``mirror_reflectance`` then stays 1 (the normalization of the engine's amplitudes: relative to an ideal mirror,
+      with the stack's loss in them).
     * ``cover_layers``: plain isotropic layers (lossless or absorbing) between the liquid crystal and the reference
       plane, listed from the
       reference plane downward.
@@ -170,6 +255,7 @@ class Cell:
     mirror_reflectance: float = 1.0
     cover_layers: tuple[Layer, ...] = field(default_factory=tuple)
     incident_index: float | None = None
+    mirror: Mirror | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in ("ECB", "VA"):
@@ -193,6 +279,11 @@ class Cell:
         object.__setattr__(self, "cover_layers", tuple(self.cover_layers))
         if not all(isinstance(layer, Layer) for layer in self.cover_layers):
             raise ValueError("cover_layers holds Layer objects")
+        if self.mirror is not None:
+            if not isinstance(self.mirror, Mirror):
+                raise ValueError("mirror is a Mirror (or None: the scalar mirror_reflectance)")
+            if self.mirror_reflectance != 1:
+                raise ValueError("a declared mirror sets the mirror's reflection: leave mirror_reflectance at 1")
         if self.incident_index is not None and _finite("incident_index", self.incident_index) <= 0:
             raise ValueError("incident_index must be positive")
         for name in ("gap_um", "pretilt_deg", "alignment_azimuth_deg", "mirror_reflectance"):

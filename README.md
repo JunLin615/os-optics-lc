@@ -35,7 +35,7 @@ os-optics*). Both are marked `engine`; with `OS_OPTICS_LC_REQUIRE_ENGINE=1` a sk
 
 | Part | What it does |
 | --- | --- |
-| `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance, optional plain cover layers (lossless or absorbing, `Layer(..., extinction=k)`) and incident index; gray level -> RMS voltage (linear or table). |
+| `Material`, `Cell`, `DriveMap` | Nematic (Cauchy `n_o`/`n_e`, `K11`, `K33`, `eps_par`, `eps_perp`), an untwisted ECB (positive anisotropy, homogeneous) or VA (negative anisotropy, vertical) cell with strong-anchoring pretilt, alignment azimuth, mirror reflectance or a multilayer `Mirror` (dielectric or metal layers on a metal, dielectric or perfectly conducting substrate), optional plain cover layers (lossless or absorbing, `Layer(..., extinction=k)`) and incident index; gray level -> RMS voltage (linear or table). |
 | `solve_director` | 1D Frank-Oseen splay-bend energy plus the self-consistent field (constant charge: uniform `D_z`, `integral E_z dz = V` across the non-uniform `eps_zz`), minimized by damped Newton with the analytic Hessian on `n_z` intervals (default 128). Converged at a stable point when the dimensionless Euler-Lagrange residual is below `1e-10`, or when the Newton step is below `1e-10 / 8` rad (fine grids, where the residual's roundoff floor grows as `eps n_z^2`); the converged state takes that last Newton step, so it is the discrete minimizer to roundoff. `discrete_threshold_v` gives the discrete Freedericksz threshold. |
 | `reflect` | Polarized round trip through the layer on a mirror. `method="jones"` (default): normal-incidence Jones without internal reflections. `method="berreman"`: own Berreman 4x4 transfer matrices at polar angles up to 80 deg (incidence beyond total internal reflection in the liquid crystal is refused; an evanescent or absorbing cover layer is exact), including interface reflections and eigenmode coupling. |
 | `lookup_table`, `pattern_field` | Per-level Jones matrices, phases, retardance, amplitudes and power ratios; the field of a `[row][column]` level array for a uniform or per-pixel incident field. |
@@ -90,7 +90,25 @@ These are the conventions of the os-optics `MODULATOR` model.
   by whole turns, and its label is a strong but not absolute indication: near critical coupling, check a coarse table
   against a finer one.
 - **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
-  mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`.
+  mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`, or a declared multilayer mirror
+  (`Cell(..., mirror=Mirror(layers, substrate_index=..., substrate_extinction=...))`, below).
+- **Mirror stack.** A `Mirror` lists plain isotropic layers from the liquid crystal downward on a semi-infinite
+  substrate (complex index `n + i k`; `None` is a perfect conductor). Both methods take its reflection from the stack
+  itself, its phase and loss included: `"berreman"` as the boundary condition below the liquid crystal at every angle
+  and polarization (exact transfer matrices, the substrate's transmitted or evanescent waves), `"jones"` as each wave's
+  normal-incidence reflection seen from the liquid crystal next to the mirror (`Mirror.reflection_coefficient`). A
+  declared mirror keeps `mirror_reflectance` at 1: amplitudes and the engine model's `reflectance` are then relative to
+  an ideal mirror, and the stack's loss is in the amplitudes. The phases' round-trip estimate adds the mirror's own
+  phase relative to a perfect conductor, the ordinary wave's in `(-pi, pi]` (a whole-turn convention); a table's
+  branch test covers the mirror's layers and its extraordinary reflection (`LookupTable`, *Branch*). The values hold at
+  every wavelength (no dispersion): a metal's index changes across the visible, so declare a cell per wavelength.
+
+  ```python
+  from os_optics_lc import Layer, Mirror
+
+  quarter = lambda n: Layer(n, 0.633 / (4 * n))  # a quarter wave at 633 nm
+  enhanced_aluminium = Mirror(layers=(quarter(2.35), quarter(1.46)) * 2, substrate_index=1.37, substrate_extinction=7.62)
+  ```
 - **Temperature.** A `Cell` holds at one temperature. A `Thermal` model states its coefficients about `reference_c`
   (deg C), to first order, and holds only in its `valid_c` range (default 10 K either side), which `at_temperature`
   enforces. os-optics evaluates a native Project's materials at its environment's `temperature_c` (20 C when the
@@ -102,7 +120,9 @@ These are the conventions of the os-optics `MODULATOR` model.
 - **Engine tables.** The engine reflects the orthogonal axis unmodulated with phase 0. A table entry is therefore the
   modulated-axis phase relative to the orthogonal axis (`reference="ORTHOGONAL"`, the default), or relative to level
   0 (`"LEVEL_0"`). Amplitudes are `|R_aa| / sqrt(mirror_reflectance)`, to be used with
-  `reflectance = mirror_reflectance` on the model. `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
+  `reflectance = mirror_reflectance` on the model (1 with a declared `Mirror`, whose reflection the amplitudes carry;
+  the phase-only model then reflects the orthogonal axis without the mirror's loss, which `phase_only_fidelity`
+  reports). `pattern_field(..., phase_reference="ORTHOGONAL")` gives the
   library field in this convention. `device_plane_field` reproduces it from an os-optics model.
   `coupling="include"` (opt-in, below) also writes the rest of each level's reflection matrix; it needs os-optics 0.19
   or newer.
@@ -353,8 +373,9 @@ The full list of what is and is not modelled, with the issue that would change e
   across alignment layers. Temperature enters only through a declared linear `Thermal` model, with no heat transport
   and no self-heating.
 - Cover layers are plain isotropic layers, lossless or absorbing (`extinction`, the imaginary part of the index, the
-  same at every wavelength). `ReflectionResult.loss_ratio` is the power the stack and the mirror absorb. The mirror is
-  a scaled perfect conductor with no metal phase dispersion. A thick cover glass should be the incident medium
+  same at every wavelength). `ReflectionResult.loss_ratio` is the power the stack and the mirror absorb (and a
+  dielectric mirror's substrate carries away). The mirror is a scaled perfect conductor, or a declared multilayer
+  `Mirror` with its own phase and loss, at fixed indices (no dispersion). A thick cover glass should be the incident medium
   (`incident_index`), not a coherent layer. An absorbing cover lowers the orthogonal axis too, which the engine
   reflects with the mirror's `sqrt(reflectance)`: `phase_only_fidelity` reports it as `orthogonal_amplitude_error`.
 - `"jones"` is a normal-incidence model. Oblique incidence needs `"berreman"`, and its Jones vectors are tangential

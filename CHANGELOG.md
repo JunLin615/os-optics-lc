@@ -4,6 +4,29 @@
 
 ### Added
 
+- **Multilayer mirrors below the liquid crystal (#12).** `Cell(..., mirror=Mirror(layers, substrate_index=...,
+  substrate_extinction=...))` declares the pixel mirror as plain isotropic layers (lossless or absorbing, listed from
+  the liquid crystal downward) on a semi-infinite substrate of complex index, or on a perfect conductor
+  (`substrate_index=None`): a metal electrode with its own phase, an enhanced metal, a quarter-wave dielectric mirror on
+  glass or silicon. The Berreman path takes the fields the stack admits at its top (the substrate's transmitted or
+  evanescent waves, carried up through the layers by exact transfer matrices) as the boundary condition below the
+  liquid crystal, so the mirror's phase, its s / p difference and its loss enter at every angle; the Jones path
+  multiplies each wave by the stack's normal-incidence reflection seen from the liquid crystal next to it
+  (`Mirror.reflection_coefficient`; `n_eff` of the bottom sublayer for the extraordinary wave, as the Berreman mirror
+  sees it). Both are checked against an independent Abeles characteristic-matrix calculation of the whole stack (0, 30
+  and 60 deg, s and p, metal, enhanced metal, a lossless `(H L)^8 H` mirror on glass, an absorbing film on a conductor),
+  the quarter-wave mirror's stopband (its centre reflectance and width), energy closure (reflected plus transmitted
+  into the glass) and passivity at any incidence. `loss_ratio` includes what the stack absorbs and what its substrate
+  carries away. A declared mirror keeps `mirror_reflectance` at 1 (refused otherwise): amplitudes, and the engine
+  model's `reflectance`, are relative to an ideal mirror, so the tables carry the mirror's reflection. The round-trip
+  estimate adds the mirror's own phase relative to a perfect conductor (the ordinary wave's in `(-pi, pi]`, the
+  extraordinary wave's within `pi` of it), the same in both methods. A table's branch test treats the stack as it
+  treated the scaled conductor: its layers and substrate are in the decoupling check, and `w` multiplies the mirror's
+  reflection into the bottom sublayer's upgoing extraordinary mode; decoupled tables over metal, enhanced and Bragg
+  mirrors (`"round_trip"`) and over a weak one under a reflecting front (`"centre"`) follow a continuous reference at
+  every level count, and coupled ones keep `reflect()`'s rows. `Mirror()` gives the default ideal mirror to rounding;
+  without a declared mirror every result, payload and hash is unchanged. Not modelled: dispersion of the mirror's
+  indices (declare a cell per wavelength), roughness and structured mirrors (`docs/MODEL_BOUNDARIES.md`).
 - **Temporal drive and phase flicker, opt-in (#13).** `Waveform` (one period of a piecewise-constant voltage:
   `Waveform.pwm`, `Waveform.bit_planes` with binary-weighted planes and repeats, or declared segments) and
   `WaveformDrive` (level -> waveform; `rms_drive()` is the static `DriveMap`). `Material.gamma1_pa_s` (optional,
