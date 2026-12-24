@@ -282,8 +282,9 @@ def to_phase_response(
     interface reflections of a Berreman stack can raise ``|R_aa|`` above ``sqrt(mirror_reflectance)``. For generic
     cells at ``mirror_reflectance`` 0.9 it ranges from about ``1e-4`` (a VA cell) to several ``1e-3`` (an ECB cell),
     and it grows as the mirror loses more (at 0.5 up to about ``1e-3`` for a VA cell, several percent for an ECB
-    cell). At oblique incidence off the planes of the two axes a lossless mirror can overshoot too, since the
-    tangential reflection matrix is not unitary there. The refusal names the causes that apply to the table.
+    cell). At oblique incidence off the planes of the two axes a lossless mirror can overshoot too, since the modulated
+    axis is neither s nor p there and the tangential reflection matrix is not unitary; in those planes it cannot. The
+    refusal names the causes that apply to the table.
     ``amplitude_overshoot="refuse"`` (default) raises ``ValueError`` then; ``"clip"`` writes those entries as 1, so the
     engine's field of such a level is low by the overshoot, and the table's ``source`` states how many levels were
     clipped and the largest amplitude. A table that needs no clip is the same either way. Amplitudes within ``1e-9``
@@ -378,16 +379,32 @@ def _scalar_values(cell: Cell, table, reference: TableReference, amplitude_overs
 
 def _overshoot_causes(cell: Cell, table) -> str:
     """What can lift a modulated-axis amplitude of ``table`` above ``sqrt(mirror_reflectance)``: interface resonances
-    over a lossy mirror, and at oblique incidence the tangential reflection matrix, not unitary off the planes of the
-    two axes (also over a lossless mirror)."""
+    over a lossy mirror, and oblique incidence off the planes of the two axes, also over a lossless mirror. In those
+    planes (the incidence azimuth at ``alignment_azimuth_deg`` or 90 deg from it, either way round) ``a`` is s or p, so
+    ``R_aa`` is a diagonal element of the s / p reflection matrix, at most 1 over a lossless mirror, even across the
+    director's plane, where a tilted director couples s and p and the tangential matrix is not unitary. Off them ``a``
+    mixes s and p, and the tangential matrix, not unitary, can lift ``|R_aa|`` above 1."""
 
     causes = []
     if cell.mirror_reflectance < 1:
         causes.append("interface resonances of the declared stack over a lossy mirror")
-    if table.incident.polar_deg != 0:
-        causes.append("oblique incidence, where the tangential reflection matrix is not unitary off the planes of the "
-                      "two axes")
+    if table.incident.polar_deg != 0 and not _in_axis_plane(table.incident.azimuth_deg, cell.alignment_azimuth_deg):
+        causes.append("oblique incidence off the planes of the two axes, where the modulated axis is neither s nor p "
+                      "and the tangential reflection matrix is not unitary")
     return " or ".join(causes) or "interface resonances of the declared stack"
+
+
+#: How close (deg) an incidence azimuth must be to an axis plane to count as in it (:func:`_in_axis_plane`): about
+#: ``2e-11`` rad, which mixes s and p into ``a`` far too little to lift ``|R_aa|`` by ``AMPLITUDE_SLACK``.
+AXIS_PLANE_TOL_DEG = 1e-9
+
+
+def _in_axis_plane(azimuth_deg: float, alignment_azimuth_deg: float) -> bool:
+    """Whether the plane of incidence at ``azimuth_deg`` contains a cell axis: the azimuth is the alignment azimuth or
+    90 deg from it, either way round (within ``AXIS_PLANE_TOL_DEG``)."""
+
+    offset = math.fmod(float(azimuth_deg) - float(alignment_azimuth_deg), 90.0) % 90.0
+    return min(offset, 90.0 - offset) <= AXIS_PLANE_TOL_DEG
 
 
 def _on_branch(values: np.ndarray, estimate: np.ndarray) -> np.ndarray:
@@ -422,6 +439,15 @@ def _jones_columns(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     return columns, clipped
 
 
+def _matrix_overshoot_cause(cell: Cell) -> str:
+    """What can lift a level's matrix in the engine frame above ``sqrt(mirror_reflectance)`` (``coupling="include"``):
+    interface resonances over a lossy mirror alone. In that frame a lossless stack's matrix is unitary at any angle
+    (:mod:`os_optics_lc.fidelity`), so oblique incidence lifts nothing."""
+
+    lossy = cell.mirror_reflectance < 1
+    return "interface resonances of the declared stack" + (" over a lossy mirror" if lossy else "")
+
+
 def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     """Per row of ``table``: the reflection matrix as written (engine ``(a_t, b_t)`` frame, each row whose largest
     singular value exceeds 1 scaled to 1 when allowed), its a-a phase relative to the b-b element and amplitude, the
@@ -446,8 +472,8 @@ def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     if np.any(over) and amplitude_overshoot == "refuse":
         raise ValueError(
             f"a level's reflection matrix reflects up to {float(np.max(gain)):.10g} of sqrt(mirror_reflectance) in field "
-            "(its largest singular value): interface resonances of the declared stack, not a passive matrix the engine "
-            "can carry (amplitude_overshoot='clip' scales those levels to 1)"
+            f"(its largest singular value): {_matrix_overshoot_cause(cell)}, not a matrix the engine can carry "
+            "(amplitude_overshoot='clip' scales those levels to 1)"
         )
     clipped = "" if not np.any(over) else (
         f"; matrix scaled to a largest singular value of 1 at {int(np.count_nonzero(over))} "
@@ -946,9 +972,8 @@ def device_plane_field(
 
     oversampling = None
     if subpixel is not None:
-        if content == "LEVELS" and subpixel.levels is not None and not np.array_equal(subpixel.levels, pattern):
-            raise ValueError("the sub-pixel field was computed for another level pattern than gray_pattern")
-        phase, amp, matrix, x_mm, y_mm = _subpixel_response(model, subpixel, wavelength_nm)
+        phase, amp, matrix, x_mm, y_mm = _subpixel_response(model, subpixel, wavelength_nm,
+                                                            pattern if content == "LEVELS" else None)
         oversampling = subpixel.oversampling
     shape = phase.shape
     if callable(incident):
@@ -992,14 +1017,17 @@ def device_plane_field(
     )
 
 
-def _subpixel_response(model, samples: SubpixelSamples, wavelength_nm: float):
+def _subpixel_response(model, samples: SubpixelSamples, wavelength_nm: float, levels: np.ndarray | None):
     """``(phase, amplitude, matrix, x_mm, y_mm)`` per sample of ``samples`` on ``model``'s grid (see
-    :func:`device_plane_field`)."""
+    :func:`device_plane_field`); ``levels``: the ``LEVELS`` pattern shown (``None`` for ``PHASE_RAD``), checked against
+    the one the samples state, after the pixel count (samples for another pixel count are named as such)."""
 
     nx, ny = model.pixel_count
     sx, sy = samples.oversampling
     if tuple(samples.pixel_count) != (nx, ny):
         raise ValueError(f"the sub-pixel field is for {list(samples.pixel_count)} pixels, the model has {[nx, ny]}")
+    if levels is not None and samples.levels is not None and not np.array_equal(samples.levels, levels):
+        raise ValueError("the sub-pixel field was computed for another level pattern than gray_pattern")
     pitch = [float(Decimal(p)) for p in model.pitch_mm]
     fill = float(Decimal(model.fill_factor))
     # compared as decimal numbers, so a model that spells an equal value otherwise ("0.0080", "8e-3") is accepted

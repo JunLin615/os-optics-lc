@@ -393,6 +393,10 @@ def test_device_plane_field_compares_the_geometry_as_numbers_and_checks_the_patt
         device_plane_field(dict(model, fill_factor="0.9300001"), pattern, (1, 0), WAVELENGTH, subpixel=samples)
     with pytest.raises(ValueError, match="another level pattern"):
         device_plane_field(model, np.roll(pattern, 1, axis=1), (1, 0), WAVELENGTH, subpixel=samples)
+    # samples for another pixel count name the count, not the pattern (whose shape differs as well)
+    narrow = subpixel_samples(cell, drive, pattern[:, :12], WAVELENGTH, oversampling=(2, 2), fringing_um=1.0, **grid)
+    with pytest.raises(ValueError, match=r"is for \[12, 4\] pixels, the model has \[24, 4\]"):
+        device_plane_field(model, pattern, (1, 0), WAVELENGTH, subpixel=narrow)
     unstated = dataclasses.replace(samples, levels=None)  # a hand-built SubpixelSamples states no pattern
     assert np.array_equal(device_plane_field(model, np.roll(pattern, 1, axis=1), (1, 0), WAVELENGTH,
                                              subpixel=unstated).field, expected)

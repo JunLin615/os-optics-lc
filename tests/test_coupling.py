@@ -299,8 +299,11 @@ def test_included_matrix_overshoot_is_refused_or_scaled(drive):
     # sqrt(R_m) (the scalar table's amplitude overshoot), refused by default and scaled to 1 per level with "clip".
     cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=ALIGNMENT_DEG,
                 mirror_reflectance=0.5, cover_layers=(Layer(1.9, 0.08),))
-    with pytest.raises(ValueError, match="largest singular value"):
+    with pytest.raises(ValueError, match="largest singular value") as refused:
         to_phase_response(cell, drive, WAVELENGTH, method="berreman", coupling="include")
+    # the one cause in the engine frame, where a lossless stack is unitary at any angle
+    assert ("): interface resonances of the declared stack over a lossy mirror, not a matrix the engine can carry"
+            in str(refused.value))
     payload = to_phase_response(cell, drive, WAVELENGTH, method="berreman", coupling="include", amplitude_overshoot="clip")
     assert "matrix scaled to a largest singular value of 1 at" in payload["source"]
     response = adapter._contract().TabulatedPhaseResponseV1.model_validate(payload)
@@ -308,23 +311,28 @@ def test_included_matrix_overshoot_is_refused_or_scaled(drive):
     assert np.max(gains) <= 1.0 + 1e-8 and np.max(gains) >= 1.0 - 1e-8
 
 
-def test_at_normal_incidence_include_differs_from_omit_only_where_the_matrix_overshoots(drive):
+def test_at_normal_incidence_include_differs_from_omit_only_where_the_matrix_is_scaled(drive):
     # Normal incidence, a reflecting cover over a lossy mirror: the phase is always the "omit" table's, the amplitude
-    # too wherever the matrix needs no scaling. "include" tests the largest singular value, which |N_bb| alone lifts
-    # above 1 at some levels: "clip" then writes a lower amplitude than "omit", and "refuse" refuses a level that
-    # "omit" accepts.
+    # too wherever the matrix needs no scaling (its largest singular value at most 1; one above 1 by no more than
+    # AMPLITUDE_SLACK is scaled too, as rounding, but not counted as an overshoot). "include" tests the largest singular
+    # value, which |N_bb| alone lifts above 1 at some levels: "clip" then writes a lower amplitude than "omit", and
+    # "refuse" refuses a level that "omit" accepts.
     cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=ALIGNMENT_DEG,
                 mirror_reflectance=0.5, cover_layers=(Layer(1.9, 0.10),))
     table = lookup_table(cell, drive, WAVELENGTH, method="berreman")
     phase_omit, amplitude_omit, _ = adapter._scalar_values(cell, table, "ORTHOGONAL", "clip")
-    _, phase_include, amplitude_include, _, _ = adapter._jones_values(cell, table, "clip")
+    _, phase_include, amplitude_include, psi, _ = adapter._jones_values(cell, table, "clip")
     assert np.array_equal(phase_omit, phase_include)
-    gain = _singular_values(engine_reflection_matrix(table))[:, 0]
+    # the matrix the code tests: the engine-frame matrix with its a-a element written from the omit entries
+    written = engine_reflection_matrix(table, cell)
+    written[:, 0, 0] = table.amplitude / math.sqrt(cell.mirror_reflectance) * np.exp(1j * (phase_include + psi))
+    gain = _singular_values(written)[:, 0]
     scaled = gain > 1.0
     assert np.array_equal(amplitude_omit[~scaled], amplitude_include[~scaled])
     assert np.all(amplitude_include[scaled] <= amplitude_omit[scaled])
     assert np.max(amplitude_omit - amplitude_include) > 1e-4
-    only_the_matrix = scaled & (table.amplitude / math.sqrt(cell.mirror_reflectance) <= 1.0)
+    refused = gain > 1.0 + adapter.AMPLITUDE_SLACK
+    only_the_matrix = refused & (table.amplitude / math.sqrt(cell.mirror_reflectance) <= 1.0)
     assert only_the_matrix.any()
     levels = DriveMap(tuple(np.asarray(drive.voltages_v)[only_the_matrix][:2]))
     accepted = lookup_table(cell, levels, WAVELENGTH, method="berreman")

@@ -244,3 +244,28 @@ def test_a_stricter_engine_requirement_implies_the_engine_requirement():
     assert require_flags({f"{prefix}_JONES": "1"}) == (True, True, False)
     assert require_flags({f"{prefix}_SUBPIXEL": "1"}) == (True, False, True)
     assert require_flags({prefix: "0", f"{prefix}_JONES": "0", f"{prefix}_SUBPIXEL": "yes"}) == (False, False, False)
+
+
+def test_a_skip_passes_only_when_no_missing_field_kind_is_required():
+    # A test marked engine_jones and engine_subpixel on a contract with neither kind of field: under
+    # OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1 alone its skip fails (the sub-pixel fields are required), whichever marker
+    # is looked at first; with neither stricter requirement it passes.
+    from conftest import allowed_skip
+
+    both = {"engine", "engine_jones", "engine_subpixel"}
+    old = dict(contract=True, jones=False, subpixel=False)
+    assert allowed_skip(both, **old, require_jones=False, require_subpixel=False)
+    assert not allowed_skip(both, **old, require_jones=False, require_subpixel=True)
+    assert not allowed_skip(both, **old, require_jones=True, require_subpixel=False)
+    # only the jones fields missing: the sub-pixel requirement is met, so the skip passes unless jones is required
+    jones_missing = dict(contract=True, jones=False, subpixel=True)
+    assert allowed_skip(both, **jones_missing, require_jones=False, require_subpixel=True)
+    assert not allowed_skip(both, **jones_missing, require_jones=True, require_subpixel=True)
+    # one marker: its own kind decides; a test whose fields are present, or one with no such marker, never passes
+    assert allowed_skip({"engine", "engine_subpixel"}, **old, require_jones=True, require_subpixel=False)
+    assert not allowed_skip({"engine", "engine_subpixel"}, **old, require_jones=False, require_subpixel=True)
+    assert not allowed_skip({"engine", "engine_jones"}, contract=True, jones=True, subpixel=True, require_jones=False,
+                            require_subpixel=False)
+    assert not allowed_skip({"engine"}, **old, require_jones=False, require_subpixel=False)
+    assert not allowed_skip(both, contract=False, jones=False, subpixel=False, require_jones=False,
+                            require_subpixel=False)
