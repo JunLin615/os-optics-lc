@@ -2,9 +2,8 @@
 (``engine_reflection_matrix``) and its opt-in export (``coupling="include"``).
 
 The physics checks need no engine. The export tests are engine tests: ``coupling="omit"`` (default) writes exactly what
-it wrote before and ``"include"`` is refused by an engine contract without the reflection-matrix fields (the 0.18.0
-release); the ``engine_jones`` tests run only on a contract that has them (os-optics PR #237, on engine ``main``) and
-skip otherwise.
+it wrote before and ``"include"`` is refused by an engine contract without the reflection-matrix fields (os-optics
+older than 0.19); the ``engine_jones`` tests run only on a contract that has them and skip otherwise.
 """
 
 from __future__ import annotations

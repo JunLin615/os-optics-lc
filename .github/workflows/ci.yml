@@ -200,14 +200,12 @@ jobs:
     # own build entry point and pinned build tools, installed into this repository's locked environment. The packages
     # only os-optics needs take the versions and hashes of its own uv.lock; the packages this lock pins keep their
     # locked versions (checked). The full suite then runs with OS_OPTICS_LC_REQUIRE_ENGINE=1: the engine adapter and
-    # library vs engine equivalence tests must be collected and a skipped test fails the job, except, on the pinned entries,
-    # an engine_jones or engine_subpixel test on an engine contract without the reflection-matrix or sub-pixel fields
-    # (tests/conftest.py): the pinned 0.18.0 commit has neither, and the pin moves only at a joint release.
+    # library vs engine equivalence tests must be collected and a skipped test fails the job. The pinned commit and
+    # os-optics main have the reflection-matrix and sub-pixel fields (os-optics 0.19 and later), so every entry also sets
+    # OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1 and OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1: the engine_jones and
+    # engine_subpixel tests must run, and a skip of theirs fails the job too (tests/conftest.py).
     # One more entry (os-optics main) builds the head of os-optics main at the time of the run instead of the pinned
     # commit: main of this repository accumulates changes against the engine's main, which a joint release later pins.
-    # os-optics main has both sets of fields (os-optics PR #237), so that entry also sets
-    # OS_OPTICS_LC_REQUIRE_ENGINE_JONES=1 and OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL=1: those tests must run there, and a
-    # skip of theirs fails the job too.
     # That entry states the commit and build id it resolved; the pinned entries check theirs. A manual or scheduled run
     # keeps only that entry (the exclude below drops the pinned ones; include adds its entry after exclude).
     name: engine (Python ${{ matrix.python }}${{ matrix.engine_ref && ', os-optics main' || '' }})
@@ -227,10 +225,10 @@ jobs:
           - python: "3.13"
             engine_ref: main
     env:
-      # JunLin615/os-optics main at the 0.18.0 release commit (merge of #235).
-      OS_OPTICS_COMMIT: ee8e93ef04428ec7772466016399085b44078442
+      # JunLin615/os-optics main at the 0.19.0 release commit (merge of #277).
+      OS_OPTICS_COMMIT: e3a0f7dc13b72c06d41ee3602e4062ba37318d71
       # The Engine build id of that commit (computed from the wheel's sources): another source gives another id.
-      OS_OPTICS_BUILD_ID: 0.18.0+cd16114a0476ab78
+      OS_OPTICS_BUILD_ID: 0.19.0+0c8f6196e11809df
       # Empty: the pinned commit above; "main": the head of os-optics main.
       OS_OPTICS_REF: ${{ matrix.engine_ref }}
     steps:
@@ -317,10 +315,9 @@ jobs:
       - name: Tests (full suite with the engine; a skipped test fails)
         env:
           OS_OPTICS_LC_REQUIRE_ENGINE: "1"
-          # os-optics main only (empty, so not required, on the pinned entries): the engine_jones and engine_subpixel
-          # tests must run too
-          OS_OPTICS_LC_REQUIRE_ENGINE_JONES: ${{ matrix.engine_ref == 'main' && '1' || '' }}
-          OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL: ${{ matrix.engine_ref == 'main' && '1' || '' }}
+          # the engine_jones and engine_subpixel tests must run too: the pinned commit and os-optics main have the fields
+          OS_OPTICS_LC_REQUIRE_ENGINE_JONES: "1"
+          OS_OPTICS_LC_REQUIRE_ENGINE_SUBPIXEL: "1"
         run: uv run --no-sync pytest
 
   gate:
