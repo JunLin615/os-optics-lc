@@ -232,11 +232,22 @@ def phase_only_fidelity(
         raise ValueError("engine_table records no cell (sampling['cell'], which lookup_table records): its "
                          "alignment azimuth and mirror reflectance, which set the engine model's axes and "
                          "normalization, cannot be checked")
-    if given is not None and (given.alignment_azimuth_deg != cell.alignment_azimuth_deg
-                              or given.mirror_reflectance != cell.mirror_reflectance
-                              or given.mirror != cell.mirror):
-        raise ValueError("engine_table belongs to a cell of another alignment azimuth or mirror reflectance: the engine "
-                         "model's axes and normalization would differ")
+    if given is not None:
+        differ = []
+        if given.alignment_azimuth_deg != cell.alignment_azimuth_deg:
+            differ.append(f"alignment azimuth ({given.alignment_azimuth_deg:.10g} deg, not "
+                          f"{cell.alignment_azimuth_deg:.10g})")
+        if given.mirror_reflectance != cell.mirror_reflectance:
+            differ.append(f"mirror reflectance ({given.mirror_reflectance:.10g}, not {cell.mirror_reflectance:.10g})")
+        # a declared mirror by what it reflects: its name and its layers' names are labels
+        mine, theirs = (None if m is None else m._physical() for m in (cell.mirror, given.mirror))
+        if mine != theirs:
+            describe = (lambda m: "the scalar mirror" if m is None else f"mirror {m.name!r}")
+            differ.append(f"mirror stack ({describe(given.mirror)}, not {describe(cell.mirror)}: their layers or "
+                          "substrate differ)")
+        if differ:
+            raise ValueError("engine_table belongs to a cell of another " + " and ".join(differ) + ": the engine "
+                             "model's axes and normalization would differ")
     if engine_table is None:
         engine_table = table
     elif not (np.array_equal(engine_table.levels, table.levels)

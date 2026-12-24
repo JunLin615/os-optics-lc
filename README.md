@@ -102,6 +102,9 @@ These are the conventions of the os-optics `MODULATOR` model.
   phase relative to a perfect conductor, the ordinary wave's in `(-pi, pi]` (a whole-turn convention); a table's
   branch test covers the mirror's layers and its extraordinary reflection (`LookupTable`, *Branch*). The values hold at
   every wavelength (no dispersion): a metal's index changes across the visible, so declare a cell per wavelength.
+  `Mirror(..., wavelength_nm=633.0)` records the wavelength the indices hold at; a reflection or a table at another
+  wavelength then warns (`MirrorDispersionWarning`). `name` is a label: `phase_only_fidelity` compares mirrors
+  without it.
 
   ```python
   from os_optics_lc import Layer, Mirror
@@ -327,7 +330,8 @@ for hz in (60, 240, 960, 3840):
 With this synthetic cell (`tau = gamma_1 d^2 / (K11 pi^2) = 7.6 ms`) one 3 V pulse of duty 0.5 per frame flickers by
 7.68, 3.05, 0.90 and 0.23 rad peak to peak (2.68, 0.90, 0.26 and 0.067 rad RMS) at 60, 240, 960 and 3840 Hz, and the
 frame-mean field keeps 0.18, 0.41, 0.93 and 0.995 of the reflected power (`coherent_fraction`). The usual rule holds:
-a higher refresh rate, or the same planes repeated within the frame (`repeats=4` at 240 Hz gives 0.90 rad), shrinks the
+a higher refresh rate, or the same pulse repeated within the frame (`Waveform.pwm(0.5, 1 / 240, 3.0, pulses=4)`
+gives 0.90 rad, as one pulse at 960 Hz; `repeats` does the same for the planes of `Waveform.bit_planes`), shrinks the
 ripple, about as `1 / f` once the frame is short against the director's response. More bits at the same frame rate do
 not by themselves: the most significant plane still lasts half the frame.
 
@@ -340,11 +344,19 @@ The model (`os_optics_lc/temporal.py`):
   (`step_tol`, default `1e-5` rad of tilt); steps end on every voltage switch. The periodic steady state is solved by
   shooting (Newton on the period map with its monodromy matrix) to `periodic_tol` (default `1e-10` rad), from the
   static director at the RMS voltage. At the defaults the phases, the flicker and the coherent fraction are within
-  about `2e-5` of a run at `step_tol=1e-8` for the cell above; a level takes about 0.4 to 2.5 s.
+  `3.6e-5` of a run at `step_tol=1e-8` for the cell above (the RMS flicker at 60 Hz; `1.3e-5` at 240 Hz, under `5e-6`
+  at 960 and 3840 Hz). A level of that example takes about 0.4 s (3840 Hz) to 2.5 s (60 Hz) on one core. A full 8-bit
+  table is 256 such responses: for the cell above at 60 Hz, `temporal_table` of `WaveformDrive.bit_planes(8, 1 / 60,
+  3.0)` takes about 8 min and that of `WaveformDrive.pwm(256, 1 / 60, 3.0)` about 7.5 min (2 s per level, the slowest
+  3.8 s); a stiffer cell or drive takes longer per level. Give `levels=` the levels a design uses.
 - **Optics.** Each sample is reflected as a static state (Jones or Berreman). Phases are carried continuously in time
   from the quasi-static level's branch. Frame means are time averages over one period: `mean_jones`, the phase and
   modulus of the mean modulated element (`mean_phase_rad`, `mean_amplitude`), and `coherent_fraction = |<R_aa>|^2 /
-  <|R_aa|^2>`.
+  <|R_aa|^2>`, at most 1. This is a coherent-field model, not a time-averaged intensity model: `1 - coherent_fraction`
+  is the power outside the frame-mean field, not power lost. When every pixel flickers in step (a uniform level, whose
+  flicker only moves a piston), an intensity detector loses no power, yet the frame-mean amplitude is lowered
+  (`mean_amplitude` is `sqrt(0.18)` of the RMS reflected amplitude in the 60 Hz example above), so do not read
+  `coherent_fraction` as lost efficiency.
 - **Checked limits** (`tests/test_temporal.py`): a 0 % or 100 % duty is the static level; a small tilt relaxes with
   `tau = gamma_1 d^2 / (K pi^2)` (`K11` ECB, `K33` VA, `relaxation_time_s`) and grows above threshold with
   `tau / ((V / V_th)^2 - 1)`; at a constant voltage the free energy falls by the dissipated `gamma_1 integral

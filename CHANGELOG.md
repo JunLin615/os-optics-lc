@@ -41,6 +41,22 @@
   the temperature dependence of `gamma_1`; the time-dependent rest of the power is not carried to the engine
   (docs/MODEL_BOUNDARIES.md). Every existing function, default and table is unchanged; a material without
   `gamma1_pa_s` behaves as before.
+- **`Mirror.wavelength_nm` and `MirrorDispersionWarning` (#69).** A mirror may state the wavelength its indices hold at;
+  a reflection, a table or `Mirror.reflection_coefficient` at another wavelength then warns, since the indices are not
+  dispersive. `None` (default) checks nothing, and the reflection is unchanged either way.
+
+### Fixed
+
+- **A negative-zero extinction no longer picks the growing root (#69).** `Mirror(..., substrate_extinction=-0.0)`
+  passed validation and made `Im(N^2) = -0`; past a lossless substrate's critical angle `cmath.sqrt` then took the
+  growing root and the reflection came out as the conjugate of the `k = 0` one. `Mirror` and `Layer` now store a
+  negative-zero extinction as `0.0`, and the substrate's normal wavenumber is taken with `Im q >= 0` whatever the sign
+  of zero.
+- **`phase_only_fidelity` names what differs (#69).** An `engine_table` of another cell now says which of the alignment
+  azimuth, the scalar mirror reflectance and the declared mirror stack differ (with their values or names), and a
+  declared mirror is compared by what it reflects: its `name` and its layers' names are labels and no longer refuse it.
+- **`coherent_fraction` is at most 1 (#69).** It could exceed 1 by rounding (a few `1e-16`) where the modulus is
+  constant; it is now clipped to 1. The ratio cannot exceed 1 otherwise (`_coherent_fraction`).
 
 ## 0.3.0
 
