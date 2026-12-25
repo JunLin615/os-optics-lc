@@ -13,7 +13,8 @@
   :mod:`~os_optics_lc.crosstalk`) a step's cross-talk kernel and smoothing length (:func:`step_crosstalk`) and a
   periodic row's diffraction efficiency against a target (:func:`pattern_efficiency`); or (opt-in,
   :class:`Director3D`) by :func:`solve_director_tile`: the 3D x-y-z director (tilt and azimuth free) and field of a
-  doubly periodic tile of pixels, for patterns that vary along both axes (:func:`tile_response` for its columns).
+  doubly periodic tile of pixels, for patterns that vary along both axes (:func:`tile_response` for its columns;
+  :func:`tile_efficiency` for its 2D orders against a target, beside the local 1D answer, :mod:`~os_optics_lc.crosstalk3d`).
 * :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table;
   :func:`engine_reflection_matrix`: a table's whole per-level reflection matrix in the engine's ``(a_t, b_t)`` frame.
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
@@ -42,6 +43,7 @@ from .director2d import Director2D, RowDirector, RowResponse, UnresolvedGapWarni
 from .director3d import Director3D, TileDirector, TileResponse, solve_director_tile, tile_response
 from .crosstalk import (EdgeTransition, PatternEfficiency, StepCrosstalk, pattern_efficiency, step_crosstalk,
                         voltage_step_crosstalk)
+from .crosstalk3d import TileEfficiency, tile_efficiency
 from .fit import StrokeFit, fit_stroke
 from .subpixel import SubpixelField, subpixel_field
 from .optics import Incident, ReflectionResult, reflect
@@ -83,6 +85,7 @@ __all__ = [
     "TemporalTable",
     "Thermal",
     "TileDirector",
+    "TileEfficiency",
     "TileResponse",
     "UnresolvedGapWarning",
     "Waveform",
@@ -112,6 +115,7 @@ __all__ = [
     "temperature_sensitivity",
     "temporal_response",
     "temporal_table",
+    "tile_efficiency",
     "tile_response",
     "voltage_step_crosstalk",
 ]
