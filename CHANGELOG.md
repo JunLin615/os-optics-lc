@@ -23,7 +23,13 @@
   director); a uniform tile is the 1D cell; a 90 deg turn of pattern and alignment turns the solution; grid
   convergence; the gradient and Hessian against finite differences; the minimum check against a dense eigensolve;
   twisted Jones against Berreman; the solved x-y field through the engine's `DEVICE_PLANE`. Cost: a 4 x 4 tile at the
-  defaults (4 nodes per pixel per axis, `n_z` 12) takes 10 to 26 s and about 0.8 GB single-threaded. Without the new
+  defaults (4 nodes per pixel per axis, `n_z` 12) with a 1.2 um electrode gap takes 10 to 32 s and about 0.8 GB
+  single-threaded; with no gap (or an unresolved one) 12 to 41 s, and a high-contrast ECB checkerboard can reach the
+  chart's singular direction after about 2 min and raise. A twisted tile's samples need `coupling="include"`: the a-a
+  form (`"omit"`) takes each sample's a-a element against its own pixel's level's b-b element (one constant at normal
+  incidence) and refuses a tile whose dropped coupling or change of the b-b element exceeds
+  `os_optics_lc.engine.OMIT_TWIST_TOL` (`1e-3` of a sample's field); an untwisted tile passes and gives the 2D row's
+  a-a samples. `TileResponse.order_efficiency(m_x, m_y)` is the orders of the a->a element `R_aa` (`output="b"`: a->b). Without the new
   arguments every result, table, payload and hash is unchanged. Limits: `docs/MODEL_BOUNDARIES.md`.
 - **Derived answers of the 2D row for patterns: a step's cross-talk kernel and smoothing length, a pattern's
   efficiency against a target (#10).** `step_crosstalk(cell, drive, wavelength_nm, level_pairs, pitch_um=...)` (and

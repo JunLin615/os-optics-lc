@@ -471,9 +471,13 @@ def _newton_factor(st: dict, beta: float, mu: float):
         return None
 
 
-def _newton_solve(factor, rhs: np.ndarray) -> np.ndarray:
+def _newton_solve(factor, rhs: np.ndarray) -> np.ndarray | None:
+    """``factor``'s solution of the Newton system for ``rhs`` (``None`` where a solver that is not an exact factor, the
+    3D tile's, meets an exactly singular system)."""
+
     n = rhs.size
-    return factor.solve(np.concatenate([rhs, np.zeros(factor.shape[0] - n)]))[:n]
+    x = factor.solve(np.concatenate([rhs, np.zeros(factor.shape[0] - n)]))
+    return None if x is None else x[:n]
 
 
 def _reduced_hessian(st: dict, beta: float) -> LinearOperator:
@@ -799,8 +803,9 @@ def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iteratio
     while True:
         residual = row.residual(st["grad"])
         factor = newton_factor(st, beta, 0.0)
-        if factor is not None:
-            newton = -_newton_solve(factor, st["grad"])
+        newton = None if factor is None else _newton_solve(factor, st["grad"])
+        if newton is not None:
+            newton = -newton
             newton_step = float(np.max(np.abs(newton))) if newton.size else 0.0
             descent = float(st["grad"] @ newton) < 0 or newton_step == 0.0
         else:
@@ -841,10 +846,11 @@ def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iteratio
             else:
                 mu = max(mu, 1e-8 * scale)
                 damped = newton_factor(st, beta, mu)
-                if damped is None:
+                step = None if damped is None else _newton_solve(damped, st["grad"])
+                if step is None:
                     mu *= 10.0
                     continue
-                step = -_newton_solve(damped, st["grad"])
+                step = -step
             biggest = float(np.max(np.abs(step)))
             if biggest > MAX_STEP_RAD:
                 step *= MAX_STEP_RAD / biggest

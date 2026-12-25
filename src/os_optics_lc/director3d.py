@@ -70,8 +70,10 @@ one): the *local-column* optical approximation. No lateral propagation, diffract
 which columns narrower than the gap do not strictly allow: an approximation, stated.
 
 Cost. The saddle-point system has three unknowns per interior node, coupled to 26 neighbours, and its sparse LU fills
-quickly with the grid: a 4 x 4 tile at the defaults (16 x 16 x 13 nodes, about 8.4k unknowns) takes 10 to 26 s and
-about 0.8 GB single-threaded (``docs/MODEL_BOUNDARIES.md``).
+quickly with the grid: a 4 x 4 tile of 3.74 um pixels at the defaults (16 x 16 x 13 nodes, about 8.4k unknowns) with a
+1.2 um electrode gap, which the 0.94 um columns resolve, takes 10 to 32 s and about 0.8 GB single-threaded; with no gap
+(or one the grid does not resolve) 12 to 41 s, and a 1 / 5 V ECB checkerboard reaches the chart's singular direction
+after about 2 min and raises (``docs/MODEL_BOUNDARIES.md``).
 """
 
 from __future__ import annotations
@@ -100,7 +102,7 @@ from .director2d import (
     _minimize_escaping,
     _saddle_matrix,
 )
-from .optics import Incident, Method, _reflect
+from .optics import Incident, Method, _reflect, _rotation
 
 #: Default number of node columns per pixel along each in-plane axis.
 DEFAULT_NODES_PER_PIXEL_3D = 4
@@ -310,12 +312,14 @@ class _Points:
 
 class _Krylov:
     """A Newton system ``K x = b`` solved by GMRES preconditioned with an earlier exact factor of a nearby system; where
-    it does not converge in ``KRYLOV_ITERATIONS``, ``K`` is factorized afresh (and becomes the preconditioner)."""
+    it does not converge in ``KRYLOV_ITERATIONS``, ``K`` is factorized afresh (and becomes the preconditioner); where
+    that factor is exactly singular, ``solve`` returns ``None``, as ``director2d._newton_factor`` does for the factor, so
+    the Newton loop damps the step instead."""
 
     def __init__(self, kkt: sp.csc_matrix, tile: _Tile):
         self.kkt, self.tile, self.shape = kkt, tile, kkt.shape
 
-    def solve(self, rhs: np.ndarray) -> np.ndarray:
+    def solve(self, rhs: np.ndarray) -> np.ndarray | None:
         rhs = np.asarray(rhs, dtype=float)
         lu = self.tile._preconditioner
         scale = float(np.linalg.norm(rhs))
@@ -327,9 +331,7 @@ class _Krylov:
         if np.all(np.isfinite(x)) and np.linalg.norm(self.kkt @ x - rhs) <= KRYLOV_ACCEPT * scale:
             return x
         lu = self.tile._factor(self.kkt)
-        if lu is None:
-            raise RuntimeError("the 3D director solve met an exactly singular Newton system")
-        return lu.solve(rhs)
+        return None if lu is None else lu.solve(rhs)
 
 
 class _Tile:
@@ -802,12 +804,17 @@ class Director3D:
 @dataclass(frozen=True)
 class TileResponse:
     """The local-column reflection of a solved tile at every node column (module docstring, *Optics*): ``jones``
-    ``(n_x, n_y, 2, 2)`` (device frame, relative to an ideal mirror), ``phase_rad`` / ``retardance_rad`` /
-    ``amplitude`` ``(n_x, n_y)`` of the modulated element (on :func:`~os_optics_lc.reflect`'s branch per column)."""
+    ``(n_x, n_y, 2, 2)`` (device frame, relative to an ideal mirror) and ``axes_jones`` the same in the alignment's
+    ``(a, b)`` frame (``[[R_aa, R_ab], [R_ba, R_bb]]``, ``a`` along the alignment azimuth; a Jones vector in, the
+    reflected one out); ``phase_rad`` / ``amplitude`` ``(n_x, n_y)`` the argument (on :func:`~os_optics_lc.reflect`'s
+    branch per column) and modulus of ``R_aa``; ``retardance_rad`` ``phase_rad`` less each column's own ``arg R_bb``,
+    which a twisted column turns too, so it is not the a-a phase against one reference (``order_efficiency`` takes
+    ``R_aa`` itself)."""
 
     x_um: np.ndarray
     y_um: np.ndarray
     jones: np.ndarray
+    axes_jones: np.ndarray
     phase_rad: np.ndarray
     retardance_rad: np.ndarray
     amplitude: np.ndarray
@@ -815,16 +822,20 @@ class TileResponse:
     wavelength_nm: float
     scope: str = field(default="local-column optics of a 3D x-y-z director solution")
 
-    def order_efficiency(self, order_x: int, order_y: int) -> float:
-        """The share of the incident power (normal incidence, polarized along the modulated axis, an ideal mirror's
-        reflection = 1) diffracted into order ``(order_x, order_y)`` by the doubly periodic tile, in the modulated
-        element ``a = amplitude exp(i retardance)`` (light converted to the orthogonal polarization by the twist is not
-        in it): ``|mean(a exp(-2 pi i (m_x x / P_x + m_y y / P_y)))|^2`` over the equally spaced node columns."""
+    def order_efficiency(self, order_x: int, order_y: int, output: Literal["a", "b"] = "a") -> float:
+        """The share of the incident power (light polarized along the alignment axis ``a``, as :func:`tile_response`'s
+        default incidence; an ideal mirror's reflection = 1) diffracted by the doubly periodic tile into order
+        ``(order_x, order_y)`` and analysed along ``output``: ``"a"`` (default) the a->a element ``R_aa``, ``"b"`` the
+        a->b element ``R_ba`` (light the twist turns into the orthogonal polarization): ``|mean(R exp(-2 pi i (m_x x /
+        P_x + m_y y / P_y)))|^2`` over the equally spaced node columns. Over a lossless cell on an ideal mirror the
+        orders of both outputs together hold all the power."""
 
-        a = self.amplitude * np.exp(1j * self.retardance_rad)
+        if output not in ("a", "b"):
+            raise ValueError("output is 'a' (the a->a element) or 'b' (a->b)")
+        element = self.axes_jones[..., 0, 0] if output == "a" else self.axes_jones[..., 1, 0]
         kx = np.exp(-2j * math.pi * int(order_x) * (self.x_um - self.x_um[0]) / self.period_um[0])
         ky = np.exp(-2j * math.pi * int(order_y) * (self.y_um - self.y_um[0]) / self.period_um[1])
-        return float(abs(np.mean(a * kx[:, None] * ky[None, :])) ** 2)
+        return float(abs(np.mean(element * kx[:, None] * ky[None, :])) ** 2)
 
 
 def tile_response(tile: TileDirector, wavelength_nm: float, *, method: Method = "jones",
@@ -839,10 +850,13 @@ def tile_response(tile: TileDirector, wavelength_nm: float, *, method: Method = 
                 for j in range(n_y)] for i in range(n_x)]
     phase = np.array([[r.phase_rad for r in row] for row in results])
     ortho = np.array([[r.orthogonal_phase_rad for r in row] for row in results])
+    jones = np.array([[r.jones_matrix for r in row] for row in results])
+    axis = _rotation(math.radians(tile.cell.alignment_azimuth_deg))
     return TileResponse(
-        x_um=tile.x_um.copy(), y_um=tile.y_um.copy(), jones=np.array([[r.jones_matrix for r in row] for row in results]),
-        phase_rad=phase, retardance_rad=phase - ortho, amplitude=np.array([[r.amplitude for r in row] for row in results]),
-        period_um=tile.period_um, wavelength_nm=float(wavelength_nm),
+        x_um=tile.x_um.copy(), y_um=tile.y_um.copy(), jones=jones,
+        axes_jones=np.einsum("ji,...jk,kl->...il", axis, jones, axis), phase_rad=phase, retardance_rad=phase - ortho,
+        amplitude=np.array([[r.amplitude for r in row] for row in results]), period_um=tile.period_um,
+        wavelength_nm=float(wavelength_nm),
     )
 
 

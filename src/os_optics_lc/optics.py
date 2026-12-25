@@ -495,7 +495,10 @@ def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident
     if twisted is not None:
         # a twisted column (each sublayer a retarder at its own azimuth): down through the sublayers to the mirror (in
         # the bottom sublayer's axes) and back up through the same symmetric retarders in reverse order,
-        # R = F^T M F with F = J_0 J_1 .. J_(n_z - 1) (sublayer 0 at the mirror); a constant azimuth gives the above
+        # R = F^T M F with F = J_0 J_1 .. J_(n_z - 1) (sublayer 0 at the mirror); a constant azimuth gives the above.
+        # The e / o phase estimates returned below stay the untwisted column's: for a twisted one they only choose the
+        # branches of arg R_aa and arg R_bb and are approximate (the twist mixes the two waves), so those branches can
+        # be whole turns from a continuous one (the sub-pixel path re-branches each sample against its pixel's level)
         forward = np.eye(2, dtype=complex)
         for k in range(director.n_z):
             r = _rotation(float(twisted[k]))

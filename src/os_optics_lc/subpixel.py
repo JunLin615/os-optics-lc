@@ -244,13 +244,19 @@ class SubpixelField:
     def jones(self, phase_reference: PhaseReference = "MIRROR") -> np.ndarray:
         """Each sample's reflection matrix (device frame, relative to an ideal mirror, ``sqrt(mirror_reflectance)``
         included), shape ``(rows s_y, columns s_x, 2, 2)``; ``"ORTHOGONAL"`` divides each by ``exp(i
-        orthogonal_phase_rad)`` of its response, as :func:`pattern_field` does."""
+        orthogonal_phase_rad)`` of its response, as :func:`pattern_field` does. On the ``director_3d`` path it divides
+        each by that of its own pixel's level instead (one constant at normal incidence): a twisted column's own b-b
+        phase turns from sample to sample, and dividing by it would change the field's phase sample by sample."""
 
         if phase_reference not in ("MIRROR", "ORTHOGONAL"):
             raise ValueError("phase_reference is 'MIRROR' or 'ORTHOGONAL'")
         matrices = self.table.jones[self.index]
         if phase_reference == "ORTHOGONAL":
-            matrices = matrices * np.exp(-1j * self.table.orthogonal_phase_rad[self.index])[..., None, None]
+            rows = self.index
+            if self.director_3d is not None:
+                sx, sy = self.oversampling
+                rows = np.repeat(np.repeat(self.levels, sy, axis=0), sx, axis=1)
+            matrices = matrices * np.exp(-1j * self.table.orthogonal_phase_rad[rows])[..., None, None]
         return matrices
 
     def reflected(self, incident, phase_reference: PhaseReference = "MIRROR") -> np.ndarray:

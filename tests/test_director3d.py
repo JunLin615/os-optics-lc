@@ -240,6 +240,27 @@ def test_a_saddle_is_left_and_a_state_at_the_charts_singular_direction_raises(mo
                             initial=(theta, np.zeros_like(theta)), **GRID)
 
 
+def test_an_exactly_singular_newton_system_is_left_to_the_damping():
+    # Where GMRES does not converge and the fresh factor is exactly singular, the Krylov solver gives None, as the
+    # exact factor does, so the Newton loop damps the step instead of raising.
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import splu
+
+    from os_optics_lc.director2d import _newton_solve
+    from os_optics_lc.director3d import _Krylov
+
+    class Stub:
+        _preconditioner = splu(sp.identity(3, format="csc"))
+
+        def _factor(self, kkt):
+            return None
+
+    singular = sp.csc_matrix(np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]))
+    solver = _Krylov(singular, Stub())
+    assert solver.solve(np.array([1.0, 1.0, 1.0])) is None
+    assert _newton_solve(solver, np.array([1.0, 1.0])) is None
+
+
 # ------------------------------------------------------------------------------------------------ 6. derivatives
 
 
@@ -318,18 +339,60 @@ def test_a_twisted_column_reflects_through_both_methods():
     assert twisted.with_gap(4.0).azimuth_profile_deg is twisted.azimuth_profile_deg
 
 
+def _alignment_frame(jones: np.ndarray, alignment_azimuth_deg: float) -> np.ndarray:
+    a = math.radians(alignment_azimuth_deg)
+    rot = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    return rot.T @ jones @ rot
+
+
+def _fourier_power(element: np.ndarray, x_um, y_um, period_um, mx: int, my: int) -> float:
+    kx = np.exp(-2j * math.pi * mx * (x_um - x_um[0]) / period_um[0])
+    ky = np.exp(-2j * math.pi * my * (y_um - y_um[0]) / period_um[1])
+    return float(abs(np.mean(element * kx[:, None] * ky[None, :])) ** 2)
+
+
 def test_the_tiles_orders_hold_its_power():
-    # A lossless cell on an ideal mirror: the doubly periodic orders of the modulated element sum to its mean power
-    # (Parseval), below 1 where the twist converts light to the orthogonal polarization.
+    # A lossless cell on an ideal mirror: the doubly periodic orders of the a->a element sum to its mean power
+    # (Parseval), below 1 where the twist converts light to the orthogonal polarization, and with the a->b orders they
+    # hold all of it.
     tile = solve_director_tile(_ecb(alignment_azimuth_deg=20.0), np.array([[1.5, 3.5], [3.0, 2.0]]), pitch_um=PITCH,
                                k22_pn=K22, electrode_gap_um=0.8, nodes_per_pixel=3, n_z=8)
     response = tile_response(tile, WAVELENGTH)
     n_x, n_y = response.amplitude.shape
     total = sum(response.order_efficiency(mx, my) for mx in range(n_x) for my in range(n_y))
+    turned = sum(response.order_efficiency(mx, my, output="b") for mx in range(n_x) for my in range(n_y))
     assert total == pytest.approx(float(np.mean(response.amplitude ** 2)), rel=1e-12)
-    assert total < 1.0 - 1e-4
+    assert total < 1.0 - 1e-4 and turned > 1e-4
+    assert total + turned == pytest.approx(1.0, abs=1e-12)
     cross = np.abs(response.jones[..., 0, 1])
     assert np.max(cross) > 1e-3
+    with pytest.raises(ValueError, match="output"):
+        response.order_efficiency(0, 0, output="x")
+
+
+@pytest.mark.parametrize("cell, volts", [(_va(), [[1.0, 4.0], [4.0, 1.0]]),
+                                         (_ecb(alignment_azimuth_deg=20.0), [[1.5, 3.5], [3.0, 2.0]])])
+def test_a_twisted_tiles_orders_are_those_of_its_a_to_a_element(cell, volts):
+    # The orders are the Fourier coefficients of R_aa itself (the alignment frame's a->a element of each column's
+    # matrix), summed here independently of TileResponse. A twisted column's b-b phase turns from column to column, so
+    # amplitude exp(i retardance) (phase less each column's own b-b phase) is not R_aa up to one constant phase and
+    # gives other orders: by up to 0.056 here (VA checkerboard, order (1, 1): 0.100 against 0.044 at 4 nodes per
+    # pixel).
+    tile = solve_director_tile(cell, np.array(volts), pitch_um=PITCH, k22_pn=K22, electrode_gap_um=0.8,
+                               nodes_per_pixel=3, n_z=8)
+    response = tile_response(tile, WAVELENGTH)
+    axes = _alignment_frame(response.jones, cell.alignment_azimuth_deg)
+    assert np.max(np.abs(response.axes_jones - axes)) < 1e-15
+    grid = (response.x_um, response.y_um, response.period_um)
+    retarded = response.amplitude * np.exp(1j * response.retardance_rad)
+    worst = 0.0
+    for mx, my in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 1)]:
+        assert response.order_efficiency(mx, my) == pytest.approx(_fourier_power(axes[..., 0, 0], *grid, mx, my),
+                                                                  rel=1e-12, abs=1e-15)
+        assert response.order_efficiency(mx, my, output="b") == pytest.approx(
+            _fourier_power(axes[..., 1, 0], *grid, mx, my), rel=1e-12, abs=1e-15)
+        worst = max(worst, abs(response.order_efficiency(mx, my) - _fourier_power(retarded, *grid, mx, my)))
+    assert worst > 1e-3  # the twist moves the b-b phase: the retardance form is not the a->a element
 
 
 # ------------------------------------------------------------------------------------------------ 7. sub-pixel field
@@ -394,19 +457,64 @@ def test_the_solved_x_y_transition_refuses_what_it_does_not_model(drive):
 
 
 def test_the_engine_samples_carry_the_solved_x_y_transition(drive):
+    # A VA checkerboard-like tile twists, so its samples go to the engine as whole matrices; the a-a form refuses it.
     pattern = np.array([[0, 6], [12, 3]])
     kw = {"pitch_mm": (0.004, 0.004), "fill_factor": 0.9, "oversampling": (2, 2), "fringing_um": 0.0, "n_z": 8,
               "director_3d": OPTIONS}
-    samples = subpixel_samples(_va(), drive, np.tile(pattern, (2, 2)), WAVELENGTH, **kw)
-    assert samples.values.shape == (8, 8) and samples.form == "AA"
+    samples = subpixel_samples(_va(), drive, np.tile(pattern, (2, 2)), WAVELENGTH, coupling="include", **kw)
+    assert samples.values.shape == (8, 8, 2, 2) and samples.form == "MATRIX"
     assert "3D x-y-z Frank-Oseen director" in samples.source and len(samples.source) <= 500
-    assert np.all(np.abs(samples.values) <= 1 + 1e-9)
     field = subpixel_field(_va(), drive, np.tile(pattern, (2, 2)), WAVELENGTH, **kw)
-    aa = field.jones("ORTHOGONAL")[..., 0, 0]  # the modulated axis is X (alignment azimuth 0)
-    assert np.max(np.abs(samples.values - aa)) < 1e-9
-    both = subpixel_samples(_va(), drive, pattern, WAVELENGTH, **{
+    from os_optics_lc.fidelity import engine_reflection_matrix
+
+    assert np.max(np.abs(samples.values - engine_reflection_matrix(field.table, _va())[field.index])) < 1e-9
+    assert np.max(np.abs(samples.values[..., 0, 1])) > 0.05
+    with pytest.raises(ValueError, match="coupling='include'"):
+        subpixel_samples(_va(), drive, pattern, WAVELENGTH, **kw)
+    both = subpixel_samples(_va(), drive, pattern, WAVELENGTH, coupling="include", **{
         **kw, "director_3d": dataclasses.replace(OPTIONS, escapes="both")})
     assert "saddles left to both sides" in both.source and len(both.source) <= 500
+
+
+@pytest.mark.parametrize("cell", [_va(), _ecb(alignment_azimuth_deg=30.0, mirror_reflectance=0.9)])
+def test_the_a_a_form_of_a_twisted_tile_keeps_one_reference_and_is_refused(drive, cell, monkeypatch):
+    # The a-a form takes each sample's a-a element against one b-b reference (its pixel's level's, one constant at
+    # normal incidence), not against the sample's own b-b element, which the twist turns from sample to sample. With
+    # the refusal lifted, the written a-a samples are R_aa / sqrt(R_m) up to that one constant phase (to the 1e-9
+    # grid), where the phase against each sample's own b-b element is off by far more; as it stands the call refuses.
+    from os_optics_lc import engine
+
+    pattern = np.array([[3, 12], [12, 3]])
+    kw = {"pitch_mm": (0.004, 0.004), "fill_factor": 0.9, "oversampling": (2, 2), "fringing_um": 0.0, "n_z": 8,
+          "director_3d": OPTIONS}
+    field = subpixel_field(cell, drive, pattern, WAVELENGTH, **kw)
+    axes = _alignment_frame(field.jones(), cell.alignment_azimuth_deg) / math.sqrt(cell.mirror_reflectance)
+    levels = field.table.orthogonal_phase_rad[: drive.levels]
+    assert np.ptp(levels) == 0.0  # the untwisted levels' b-b phase: one constant
+    with pytest.raises(ValueError, match="would drop up to .* coupling='include'"):
+        subpixel_samples(cell, drive, pattern, WAVELENGTH, **kw)
+    monkeypatch.setattr(engine, "OMIT_TWIST_TOL", math.inf)
+    samples = subpixel_samples(cell, drive, pattern, WAVELENGTH, **kw)
+    assert samples.form == "AA" and "relative to the b-b element of its own level" in samples.source
+    truth = axes[..., 0, 0] * np.exp(-1j * levels[0])
+    assert np.max(np.abs(samples.values - truth)) < 2e-9
+    own = np.abs(axes[..., 0, 0]) * np.exp(1j * (np.angle(axes[..., 0, 0]) - np.angle(axes[..., 1, 1])))
+    assert np.max(np.abs(own - truth)) > 0.1
+    # the library's own ORTHOGONAL reference is the same constant on this path
+    assert np.max(np.abs(field.jones("ORTHOGONAL") - field.jones() * np.exp(-1j * levels[0]))) < 1e-15
+
+
+def test_the_a_a_form_of_an_untwisted_tile_is_the_rows(drive):
+    # Alignment along the pattern's axis: the tile does not twist, the a-a form passes and its samples are the 2D
+    # row's a-a samples on the same grid.
+    pattern = np.tile(np.array([4, 12, 8]), (2, 1))
+    kw = {"pitch_mm": (0.00374, 0.00374), "fill_factor": 0.9, "oversampling": (3, 1), "fringing_um": 0.0, "n_z": 12}
+    tile = subpixel_samples(_ecb(), drive, pattern, WAVELENGTH, director_3d=Director3D(
+        k22_pn=K22, nodes_per_pixel=6, n_z=12, electrode_gap_um=0.5), **kw)
+    row = subpixel_samples(_ecb(), drive, pattern, WAVELENGTH, director_2d=Director2D(
+        nodes_per_pixel=6, n_z=12, electrode_gap_um=0.5, boundary="periodic"), **kw)
+    assert tile.form == row.form == "AA"
+    assert np.max(np.abs(tile.values - row.values)) < MATCH_TOL
 
 
 def test_a_twisted_column_profile_is_a_director_profile():

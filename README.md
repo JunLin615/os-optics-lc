@@ -273,8 +273,12 @@ smoothing length, about 2.7 um and 0.95 um for a 1 V to 5 V step of the syntheti
 target order beside the ideal-step answer (a P = 8 blaze there: 0.829 against 0.947). For a pattern that varies
 along both axes (a vortex, a lens or a checkerboard tile), `director_3d=Director3D(k22_pn=7.0)` solves it as one tile
 of a doubly periodic pattern with the 3D x-y-z director, azimuth free (`solve_director_tile`; a 4 x 4 tile at the
-defaults takes 10 to 26 s and about 0.8 GB single-threaded); pass `coupling="include"` to `subpixel_samples`, since a
-twisted column couples the two axes. The model's
+defaults with a 1.2 um electrode gap takes 10 to 32 s and about 0.8 GB single-threaded; with no gap, or one the
+0.94 um columns do not resolve, 12 to 41 s, and a high-contrast ECB checkerboard can reach the chart's singular
+direction after about 2 min and raise); pass `coupling="include"` to `subpixel_samples`, since a twisted column
+couples the two axes and turns its b-b element (the a-a form, `coupling="omit"`, refuses a tile whose samples it
+would change by more than `OMIT_TWIST_TOL`, `1e-3`). `tile_response(...).order_efficiency(m_x, m_y)` gives the
+orders of the a->a element `R_aa` (`output="b"`: of the a->b element). The model's
 limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 For an 8-pixel blaze of 4 um pixels on the synthetic ECB cell of the tests, the first order falls from the
 staircase's 0.950 to 0.887, 0.821 and 0.676 at `fringing_um` 0.5, 1 and 2, and the zero order rises to 0.003, 0.011
