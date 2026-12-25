@@ -128,6 +128,7 @@ from .device import lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Incident, Method
 from .director2d import Director2D
+from .director3d import Director3D
 from .subpixel import sample_centres_mm, subpixel_field
 from .thermal import Thermal, at_temperature
 
@@ -836,6 +837,7 @@ def subpixel_samples(
     temperature_c: float | None = None,
     voltage_step_v: float | None = None,
     director_2d: Director2D | None = None,
+    director_3d: Director3D | None = None,
 ) -> SubpixelSamples:
     """The sub-pixel field of the ``[row][column]`` level array ``gray_pattern`` of a device with this ``pitch_mm`` /
     ``fill_factor`` (those of its :func:`to_modulator_model`) at ``wavelength_nm``, with the declared inter-pixel
@@ -853,7 +855,13 @@ def subpixel_samples(
     ``director_2d`` (a :class:`~os_optics_lc.Director2D`, with ``fringing_um=0``): the transition solved instead of
     declared, by the 2D x-z director and potential of the pattern's row of pixels (:mod:`os_optics_lc.director2d`;
     the pattern varies along one axis only), each sample reflecting as its local column. The written samples, their
-    layout, grid and the engine's field entry are as for the Gaussian transition; the ``source`` names the solve."""
+    layout, grid and the engine's field entry are as for the Gaussian transition; the ``source`` names the solve.
+    ``director_3d`` (a :class:`~os_optics_lc.Director3D`, with ``fringing_um=0``): the same for a pattern that may vary
+    along both axes, by the 3D x-y-z director and potential of the pattern as a doubly periodic tile
+    (:mod:`os_optics_lc.director3d`); the samples go to the engine in the same ``SubpixelFieldV1`` layout. Its columns
+    twist, so a sample's reflection couples the two axes: ``coupling="include"`` carries each sample's whole matrix,
+    while the a-a form (``"omit"``) keeps the a-a element alone and drops the coupling and the change of the b-b
+    element."""
 
     if amplitude_overshoot not in ("refuse", "clip"):
         raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
@@ -869,7 +877,7 @@ def subpixel_samples(
     incident = _incidence(cell, polar_deg, azimuth_deg)
     field = subpixel_field(cell, drive, gray_pattern, wavelength_nm, pitch_mm=pitch_mm, fill_factor=fill_factor,
                            oversampling=oversampling, fringing_um=fringing_um, incident=incident, method=method, n_z=n_z,
-                           tol=tol, voltage_step_v=voltage_step_v, director_2d=director_2d)
+                           tol=tol, voltage_step_v=voltage_step_v, director_2d=director_2d, director_3d=director_3d)
     if coupling == "omit":
         phase, amplitude, clipped = _scalar_values(cell, field.table, "ORTHOGONAL", amplitude_overshoot)
         values = (amplitude * np.exp(1j * phase))[field.index]
@@ -882,7 +890,18 @@ def subpixel_samples(
     sx, sy = field.oversampling
     rows, columns = field.levels.shape
     row = field.director_2d
-    if row is None:
+    tile = field.director_3d
+    if tile is not None:
+        note = field.table.sampling["director_3d"]
+        gx, gy = note["electrode_gap_um"]
+        transition = (f"3D x-y-z Frank-Oseen director (K22 {decimal_text(tile.k22_pn)} pN, azimuth {tile.azimuth}) "
+                      f"and self-consistent field on a doubly periodic tile of {note['tile_pixels'][0]} x "
+                      f"{note['tile_pixels'][1]} pixels ({note['boundary']}, electrode gaps "
+                      f"{decimal_text(round(gx, 9))} x {decimal_text(round(gy, 9))} um, {tile.nodes_per_pixel} nodes "
+                      f"per pixel, n_z {tile.n_z}"
+                      + (", saddles left to both sides" if note.get("escapes") == "both" else "")
+                      + "), local-column optics per sample")
+    elif row is None:
         transition = (f"1D Frank-Oseen director per sample, n_z {n_z}, at the local RMS voltage: pixel voltages "
                       f"smoothed by a Gaussian of sigma {decimal_text(field.fringing_um)} um (a declared inter-pixel "
                       "transition, edges extended)")

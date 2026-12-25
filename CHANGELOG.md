@@ -4,6 +4,27 @@
 
 ### Added
 
+- **3D director of a doubly periodic tile of pixels: x-y patterns get fringing, lateral elasticity and twist (#10).**
+  `solve_director_tile(cell, voltages_v, pitch_um=..., k22_pn=..., electrode_gap_um=...)` solves the x-y-z director,
+  tilt and azimuth both free, and the self-consistent potential of a tile of pixels periodic along both axes
+  (`os_optics_lc.director3d`): the Frank-Oseen energy with `K11`, `K22` and `K33`, Gauss's law with the
+  director-dependent dielectric tensor, electrodes with gaps along x and y under a common counter electrode, strong
+  anchoring at the pretilt and alignment azimuth. The row's discretization extended to three dimensions and its solver
+  reused (damped Newton on the saddle-point system, the minimum checked by its inertia, saddles escaped; a solve that
+  does not reach a minimum raises). `tile_response` gives each column's reflection (local-column optics) and
+  `TileResponse.order_efficiency` a tile's 2D diffraction orders. `subpixel_field` and
+  `os_optics_lc.engine.subpixel_samples` take `director_3d=Director3D(k22_pn=...)` for a pattern that varies along both
+  axes (the 2D row still refuses one), solved as one tile of a doubly periodic pattern (or edge-extended); the samples
+  and the engine's `SubpixelFieldV1` entry are as before (use `coupling="include"`: a twisted column couples the axes).
+  `DirectorProfile` gains an optional `azimuth_profile_deg` (a twisted column), which the Jones round trip (a stack of
+  turned retarders) and the Berreman method take; untwisted profiles are unchanged bit for bit. Tests: a pattern
+  uniform along y is the 2D row on the same grid (within `1e-8`; with the azimuth freed off the axis the tile twists
+  below the row's constrained answer, and along the axis a VA row's held azimuth shows as a saddle of the full
+  director); a uniform tile is the 1D cell; a 90 deg turn of pattern and alignment turns the solution; grid
+  convergence; the gradient and Hessian against finite differences; the minimum check against a dense eigensolve;
+  twisted Jones against Berreman; the solved x-y field through the engine's `DEVICE_PLANE`. Cost: a 4 x 4 tile at the
+  defaults (4 nodes per pixel per axis, `n_z` 12) takes 10 to 26 s and about 0.8 GB single-threaded. Without the new
+  arguments every result, table, payload and hash is unchanged. Limits: `docs/MODEL_BOUNDARIES.md`.
 - **Derived answers of the 2D row for patterns: a step's cross-talk kernel and smoothing length, a pattern's
   efficiency against a target (#10).** `step_crosstalk(cell, drive, wavelength_nm, level_pairs, pitch_um=...)` (and
   `voltage_step_crosstalk` for two voltages) solves a periodic row of two runs of pixels and reads, for the rising and

@@ -64,7 +64,7 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from os_optics_lc import Cell, Director2D, DriveMap, Layer, lookup_table, pattern_field, reflect
+from os_optics_lc import Cell, Director2D, Director3D, DriveMap, Layer, lookup_table, pattern_field, reflect
 from os_optics_lc.engine import (
     device_plane_field,
     pixel_centres_mm,
@@ -509,6 +509,57 @@ def test_a_solved_subpixel_field_agrees_with_the_engine(tmp_path, lc_cell, drive
                         ("engine vs library field", float(np.max(np.abs(engine - library))) / scale)):
         evidence("solved transition: " + what + " (of the largest field value)", value, FIELD_TOLERANCE)
         assert value <= FIELD_TOLERANCE
+    per_pixel = device_plane_field(model, pattern, (1.0, 0.0), WAVELENGTH_NM).field
+    held = np.repeat(np.repeat(per_pixel, OVERSAMPLING[1], axis=0), OVERSAMPLING[0], axis=1)[region]
+    assert np.max(np.abs(adapter.field[region] / (incident[..., :1] / SOURCE_JONES[0]) - held)) > 0.1
+
+
+
+@engine_jones
+@engine_subpixel
+def test_a_solved_x_y_subpixel_field_agrees_with_the_engine(tmp_path, lc_cell, drive16, evidence):
+    # An x-y pattern (a 2 x 2 checkerboard of levels 3 and 12, repeated over the panel), its transition solved in 3D
+    # (Director3D: the x-y-z director, tilt and azimuth free, and the field of one tile, doubly periodic; a 2.5 um gap
+    # the grid resolves). The tile's columns twist, so each sample's reflection couples the two axes: the samples
+    # state each sample's whole matrix (coupling="include"; the a-a form would drop the coupling and the change of the
+    # b-b element). The engine takes the file through the same SubpixelFieldV1 entry and applies its elements, and its
+    # DEVICE_PLANE field equals the adapter's and the library's own; the field differs from the per-pixel one.
+    columns, rows = PIXELS
+    yy, xx = np.mgrid[0:rows, 0:columns]
+    pattern = np.where((xx + yy) % 2 == 0, 3, 12).astype(np.int16)
+    grid = {"pitch_mm": (PITCH_MM, PITCH_MM), "fill_factor": FILL}
+    model = to_modulator_model(lc_cell, drive16, [WAVELENGTH_NM], pixel_count=PIXELS, coupling="include", **grid)
+    options = Director3D(k22_pn=7.0, nodes_per_pixel=4, n_z=8, electrode_gap_um=2.5)
+    samples = subpixel_samples(lc_cell, drive16, pattern, WAVELENGTH_NM, oversampling=OVERSAMPLING, fringing_um=0.0,
+                               coupling="include", director_3d=options, **grid)
+    assert samples.form == "MATRIX"
+    assert "3D x-y-z Frank-Oseen director" in samples.source and "2 x 2 pixels" in samples.source
+    results = _run(tmp_path, model, pattern, subpixel=samples)
+    doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
+    plane = doc["arrays"]["device_plane"]
+    assert doc["arrays"]["summary"]["subpixel_field"]["form"] == "MATRIX"
+    region, incident, norm, _ = _sample_region(plane, OVERSAMPLING)
+    applied = max(float(np.max(np.abs(_complex(plane[name]) - samples.values[region][..., i, j])))
+                  for name, (i, j) in (("subpixel_aa", (0, 0)), ("subpixel_ab", (0, 1)), ("subpixel_ba", (1, 0)),
+                                       ("subpixel_bb", (1, 1))))
+    evidence("solved x-y transition: matrix elements applied vs the file's (absolute)", applied, 2e-9)
+    assert applied <= 2e-9
+    coupled = float(np.max(np.abs(samples.values[..., 0, 1])))
+    assert coupled > 1e-3  # the twist turns light into the other axis
+    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
+                                 WAVELENGTH_NM, subpixel=samples)
+    direct = subpixel_field(lc_cell, drive16, pattern, WAVELENGTH_NM, oversampling=OVERSAMPLING, fringing_um=0.0,
+                            director_3d=options, **grid)
+    reflectance = float(model["reflectance"])
+    engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
+    library = direct.reflected(np.broadcast_to(SOURCE_JONES, (*direct.index.shape, 2)), "MIRROR")[region]
+    library = library * (incident[..., :1] / SOURCE_JONES[0])
+    scale = float(np.max(np.abs(library)))
+    for what, value in (("engine vs adapter field", float(np.max(np.abs(engine - adapter.field[region]))) / scale),
+                        ("engine vs library field", float(np.max(np.abs(engine - library))) / scale)):
+        evidence("solved x-y transition, whole matrix: " + what + " (of the largest field value)", value,
+                 JONES_FIELD_TOLERANCE)
+        assert value <= JONES_FIELD_TOLERANCE
     per_pixel = device_plane_field(model, pattern, (1.0, 0.0), WAVELENGTH_NM).field
     held = np.repeat(np.repeat(per_pixel, OVERSAMPLING[1], axis=0), OVERSAMPLING[0], axis=1)[region]
     assert np.max(np.abs(adapter.field[region] / (incident[..., :1] / SOURCE_JONES[0]) - held)) > 0.1

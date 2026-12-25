@@ -140,11 +140,12 @@ def _rotation(angle_rad: float) -> np.ndarray:
     return np.array([[c, -s], [s, c]])
 
 
-def _dielectric(n_o: float, n_e: float, tilt: np.ndarray, azimuth_rad: float) -> np.ndarray:
-    """Relative optical permittivity tensors ``n_o^2 I + (n_e^2 - n_o^2) n n^T`` of the sublayers (shape (L, 3, 3))."""
+def _dielectric(n_o: float, n_e: float, tilt: np.ndarray, azimuth_rad: float | np.ndarray) -> np.ndarray:
+    """Relative optical permittivity tensors ``n_o^2 I + (n_e^2 - n_o^2) n n^T`` of the sublayers (shape (L, 3, 3));
+    ``azimuth_rad`` one azimuth, or one per sublayer (a twisted column)."""
 
     ct, st = np.cos(tilt), np.sin(tilt)
-    director = np.stack([ct * math.cos(azimuth_rad), ct * math.sin(azimuth_rad), st], axis=-1)
+    director = np.stack([ct * np.cos(azimuth_rad), ct * np.sin(azimuth_rad), st], axis=-1)
     eps = (n_e * n_e - n_o * n_o) * director[:, :, None] * director[:, None, :]
     eps += n_o * n_o * np.eye(3)
     return eps
@@ -340,7 +341,9 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
         raise ValueError(f"the incidence is beyond total internal reflection in the liquid crystal (n_i sin(polar) "
                          f"{xi:.9g} >= n_o {n_o:.9g}): not modelled")
     h = director.gap_um / director.n_z
-    eps = _dielectric(n_o, n_e, director.tilt_mid_rad, math.radians(director.azimuth_deg) - psi)
+    twisted = director.azimuth_mid_rad
+    azimuth = math.radians(director.azimuth_deg) if twisted is None else twisted
+    eps = _dielectric(n_o, n_e, director.tilt_mid_rad, azimuth - psi)
     delta = _berreman_matrix(eps, xi)
     steps = expm(1j * k0 * h * delta)
 
@@ -472,19 +475,32 @@ def _jones(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident
     cover_phase = sum(2 * k0 * layer.index * layer.thickness_um for layer in cell.cover_layers)
     # absorbing layers: the round trip keeps exp(-2 k0 k t) of the field (the phase estimates stay real)
     cover_decay = math.exp(-sum(2 * k0 * layer.extinction * layer.thickness_um for layer in cell.cover_layers))
-    rot = _rotation(math.radians(director.azimuth_deg))
+    twisted = director.azimuth_mid_rad
+    rot = _rotation(math.radians(director.azimuth_deg) if twisted is None else float(twisted[0]))
     if cell.mirror is None:
-        diag = np.diag([np.exp(1j * e_phase), np.exp(1j * o_phase)])
-        matrix = math.sqrt(cell.mirror_reflectance) * np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
+        m_e = m_o = math.sqrt(cell.mirror_reflectance)
         mirror_e = mirror_o = 0.0
+        if twisted is None:
+            diag = np.diag([np.exp(1j * e_phase), np.exp(1j * o_phase)])
+            matrix = math.sqrt(cell.mirror_reflectance) * np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
     else:
         # each wave reflects off the stack as from the liquid crystal next to it: the extraordinary one with the
         # bottom sublayer's n_eff (as the Berreman mirror sees it), relative to a perfect conductor's -1
         m_e = -cell.mirror._reflection_coefficient(wavelength_nm, float(n_eff[0]))
         m_o = -cell.mirror._reflection_coefficient(wavelength_nm, n_o)
-        diag = np.diag([m_e * np.exp(1j * e_phase), m_o * np.exp(1j * o_phase)])
-        matrix = np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
+        if twisted is None:
+            diag = np.diag([m_e * np.exp(1j * e_phase), m_o * np.exp(1j * o_phase)])
+            matrix = np.exp(1j * cover_phase) * (rot @ diag @ rot.T)
         mirror_e, mirror_o = _mirror_phases(np.diag([m_e, m_o]), np.array([-n_eff[0], -n_o]), n_o, False)
+    if twisted is not None:
+        # a twisted column (each sublayer a retarder at its own azimuth): down through the sublayers to the mirror (in
+        # the bottom sublayer's axes) and back up through the same symmetric retarders in reverse order,
+        # R = F^T M F with F = J_0 J_1 .. J_(n_z - 1) (sublayer 0 at the mirror); a constant azimuth gives the above
+        forward = np.eye(2, dtype=complex)
+        for k in range(director.n_z):
+            r = _rotation(float(twisted[k]))
+            forward = forward @ (r @ np.diag([np.exp(1j * k0 * h * n_eff[k]), np.exp(1j * k0 * h * n_o)]) @ r.T)
+        matrix = np.exp(1j * cover_phase) * (forward.T @ (rot @ np.diag([m_e, m_o]) @ rot.T) @ forward)
     if cover_decay != 1.0:
         matrix = cover_decay * matrix
     return matrix, e_phase + cover_phase + mirror_e, o_phase + cover_phase + mirror_o, 1.0, np.eye(2)
