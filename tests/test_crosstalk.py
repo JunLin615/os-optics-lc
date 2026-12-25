@@ -15,8 +15,8 @@ import numpy as np
 import pytest
 from scipy.special import erf
 
-from os_optics_lc import (Cell, Director2D, DriveMap, pattern_efficiency, row_response, step_crosstalk,
-                          subpixel_field, voltage_step_crosstalk)
+from os_optics_lc import (Cell, Director2D, DriveMap, pattern_efficiency, row_response, solve_director_row,
+                          step_crosstalk, subpixel_field, voltage_step_crosstalk)
 from os_optics_lc.crosstalk import GAUSSIAN_10_90, _edge, default_run_pixels, levels_for_phase
 from os_optics_lc.engine import subpixel_samples
 
@@ -129,6 +129,34 @@ def test_columns_too_coarse_for_a_transition_are_refused(drive):
     with pytest.raises(ValueError, match="too coarse .* orders alias; raise nodes_per_pixel"):
         pattern_efficiency(_ecb(), drive, WAVELENGTH, pitch_um=6.0, target_phase_rad=BLAZE, fill_factor=0.95,
                            director_2d=_grid(12))
+
+
+
+def test_a_zero_amplitude_column_is_skipped_and_a_non_finite_field_is_refused(drive):
+    # #91: between columns of zero amplitude angle(0 / 0) is nan, and the field-phase test passed it silently (and next
+    # to one, angle(-0 / x) can read as a whole pi). Such columns
+    # (below AMPLITUDE_FLOOR of the largest) are now left out of that test, the round-trip test still covering them; a
+    # field that is not finite raises; a real jump elsewhere is still refused.
+    from os_optics_lc.crosstalk import AMPLITUDE_FLOOR, _resolved
+
+    row = solve_director_row(_va(), [3.0, 3.5, 4.0, 3.5], pitch_um=6.0, nodes_per_pixel=6, n_z=N_Z)
+    field = row_response(row, WAVELENGTH).amplitude * np.exp(1j * row_response(row, WAVELENGTH).phase_rad)
+    _resolved(row, WAVELENGTH, field)
+    zero = field.copy()
+    zero[5] = zero[6] = 0.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        old = np.abs(np.angle(np.roll(zero, -1) / zero))
+    assert np.isnan(old).any() and not float(np.max(old)) > math.pi  # the old test's nan, which passed any limit
+    _resolved(row, WAVELENGTH, zero)
+    faint = field.copy()
+    faint[5] *= 0.5 * AMPLITUDE_FLOOR
+    faint[6] *= -1.0  # a sign flip next to the faint column only: its pair is skipped, the other neighbour is not
+    with pytest.raises(ValueError, match="too coarse"):
+        _resolved(row, WAVELENGTH, faint)
+    broken = field.copy()
+    broken[2] = np.nan
+    with pytest.raises(ValueError, match="not finite"):
+        _resolved(row, WAVELENGTH, broken)
 
 
 # ------------------------------------------------------------------------------------------------ 3. energy

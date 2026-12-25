@@ -64,8 +64,12 @@ and each sample reflects as the uniform cell of its own column's profile, biline
 with the azimuth of each node where the column twists: the local-column optical approximation. This is the only path
 that takes a pattern varying along both axes. ``fringing_um`` is then 0 and ``voltage_step_v`` ``None``; the table and
 the samples' phases are as for ``director_2d`` (one row per distinct sample position, its phase within ``pi`` of its own
-pixel's level phase). A uniform pattern reproduces the per-pixel field within ``1e-8`` where the table and the tile use
-the same ``n_z``. What this does not model: weak anchoring, disclinations and defect cores (the director is one smooth
+pixel's level phase). A twisted column turns its own b-b element, so the sample rows' ``orthogonal_phase_rad`` and
+``retardance_rad`` (``phase_rad`` less it), each against the row's own b-b element, are not the a-a phase against one
+reference: the tile's reference is the b-b element of each row's own pixel's level, ``table.sampling["director_3d"]
+["own_level"]`` (one level per row of the table; ``SubpixelField.jones("ORTHOGONAL")`` and the engine's a-a form take
+it), so ``phase_rad - orthogonal_phase_rad[own_level]`` is a sample's a-a phase against it. A uniform pattern
+reproduces the per-pixel field within ``1e-8`` where the table and the tile use the same ``n_z``. What this does not model: weak anchoring, disclinations and defect cores (the director is one smooth
 field of two angles; a state within ``CHART_MARGIN_DEG`` of the in-plane direction across the alignment, where the
 chart is singular, raises), the gaps' own reflection, lateral optics inside the cell (``docs/MODEL_BOUNDARIES.md``).
 
@@ -497,6 +501,10 @@ def _solved_tile_field(cell, drive, pattern, wavelength_nm, pitch, fill, oversam
         "n_z": solved.n_z, "tolerance": solved.tolerance, "residual": solved.residual,
         "iterations": solved.iterations, "min_eigenvalue": solved.min_eigenvalue, "seconds": solved.seconds,
         "escapes": options.escapes,
+        # each row's own pixel's level: the reference of the tile's samples (module docstring, *Solved transition of an
+        # x-y pattern*), where the rows' own orthogonal_phase_rad and retardance_rad are against their own b-b element
+        "own_level": list(range(drive.levels)) + [int(g) for g in owners],
+        "orthogonal_reference": "own_level",
     }
     return SubpixelField(
         table=table, drive_levels=drive.levels, index=index, voltages_v=bottom[index - drive.levels], levels=pattern,

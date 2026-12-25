@@ -538,3 +538,77 @@ def test_an_edge_extended_tile_pads_every_side(drive):
     assert field.table.sampling["director_3d"]["pad_pixels"] == [2, 2]
     assert tile.pixel_voltages_v.shape == (5, 7) and (tile.rows, tile.columns) == (slice(2, 3), slice(2, 5))
     assert field.index.shape == (2, 6) and np.all(np.isfinite(field.jones()))
+
+
+# ------------------------------------------------------------------------- 8. follow-ups of the reviews of #93 (#96)
+
+
+def test_the_a_a_forms_refusal_names_its_cause(drive):
+    # A uniform tile does not twist; at oblique incidence off the alignment's plane its levels' own reflections couple
+    # the axes in the engine's tangential frame (the e-o coupling of the incidence), and the refusal says so, not that
+    # the tile twists. In the alignment's plane the same tile passes. A twisted checkerboard at normal incidence is
+    # refused for its twist.
+    kw = {"pitch_mm": (0.004, 0.004), "fill_factor": 0.9, "oversampling": (2, 2), "fringing_um": 0.0, "n_z": 8,
+          "director_3d": OPTIONS, "method": "berreman"}
+    uniform = np.full((2, 2), 11)
+    with pytest.raises(ValueError, match="e-o coupling of oblique incidence") as refused:
+        subpixel_samples(_va(), drive, uniform, WAVELENGTH, polar_deg=10.0, azimuth_deg=45.0, **kw)
+    assert "twists" not in str(refused.value) and "polar 10 deg, azimuth 45 deg" in str(refused.value)
+    assert subpixel_samples(_va(), drive, uniform, WAVELENGTH, polar_deg=10.0, azimuth_deg=0.0, **kw).form == "AA"
+    with pytest.raises(ValueError, match="twists .* up to") as twisted:
+        subpixel_samples(_va(), drive, np.array([[3, 12], [12, 3]]), WAVELENGTH, **{**kw, "method": "jones"})
+    assert "oblique" not in str(twisted.value)
+
+
+def test_the_engine_source_falls_back_to_a_shorter_description(drive, monkeypatch):
+    # The full description of the transition where it fits SOURCE_MAX_CHARS, else a compact one, else a minimal one,
+    # on all three paths; an omit tile source with saddles escaped both ways, oblique incidence and a temperature fits
+    # the contract's 500 characters.
+    from os_optics_lc import Thermal, engine
+
+    options = dataclasses.replace(OPTIONS, escapes="both")
+    kw = {"pitch_mm": (0.004, 0.004), "fill_factor": 0.9, "oversampling": (2, 2), "fringing_um": 0.0, "n_z": 8}
+    pattern = np.full((2, 2), 11)
+    full = subpixel_samples(_va(), drive, pattern, WAVELENGTH, director_3d=options, method="berreman",
+                            polar_deg=10.0, thermal=Thermal(reference_c=25.0, dn_e_dt=-1e-4),
+                            temperature_c=30.0, **kw).source
+    assert "saddles left to both sides" in full and "temperature 30 C" in full and len(full) <= 500
+    sources = {}
+    for limit in (len(full), len(full) - 1, 200):
+        monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", limit)
+        sources[limit] = subpixel_samples(_va(), drive, pattern, WAVELENGTH, director_3d=options, method="berreman",
+                                          polar_deg=10.0, thermal=Thermal(reference_c=25.0, dn_e_dt=-1e-4),
+                                          temperature_c=30.0, **kw).source
+    assert sources[len(full)] == full
+    compact = sources[len(full) - 1]
+    assert "saddles both sides" in compact and "local columns" in compact and len(compact) < len(full)
+    assert "3D x-y-z Frank-Oseen director, 1 x 1 tile;" in sources[200]  # a uniform pattern: its 1 x 1 repeat
+    assert "temperature 30 C" in sources[200]  # the other notes stay
+    monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", 150)
+    row = subpixel_samples(_ecb(), drive, np.array([[4, 12, 8]]), WAVELENGTH, director_2d=Director2D(
+        nodes_per_pixel=4, n_z=8, boundary="periodic"), **{**kw, "oversampling": (2, 1)}).source
+    assert "2D x-z Frank-Oseen director across the row along X;" in row
+    gauss = subpixel_samples(_ecb(), drive, np.array([[4, 12, 8]]), WAVELENGTH,
+                             **{**kw, "oversampling": (2, 1), "fringing_um": 1.0}).source
+    assert "1D director per sample, declared Gaussian sigma 1 um;" in gauss
+
+
+def test_the_tiles_table_names_each_rows_own_level_reference(drive):
+    # A twisted tile's sample rows carry their own b-b phase in orthogonal_phase_rad (which the twist turns): the
+    # table's sampling names each row's own level, whose b-b element is the tile's reference, and the a-a phase
+    # against it is what SubpixelField.jones("ORTHOGONAL") carries.
+    pattern = np.array([[3, 12], [12, 3]])
+    field = subpixel_field(_va(), drive, pattern, WAVELENGTH, pitch_mm=(0.004, 0.004), fill_factor=0.9,
+                           oversampling=(2, 2), fringing_um=0.0, n_z=8, director_3d=OPTIONS)
+    note = field.table.sampling["director_3d"]
+    own = np.array(note["own_level"])
+    assert note["orthogonal_reference"] == "own_level" and own.size == field.table.levels.size
+    assert np.array_equal(own[: drive.levels], np.arange(drive.levels))
+    assert np.array_equal(own[field.index], np.repeat(np.repeat(pattern, 2, axis=0), 2, axis=1))
+    table = field.table
+    against_own_level = table.phase_rad - table.orthogonal_phase_rad[own]
+    axes = _alignment_frame(field.jones("ORTHOGONAL"), 0.0)
+    assert np.max(np.abs(np.exp(1j * against_own_level[field.index]) - np.exp(1j * np.angle(axes[..., 0, 0])))) < 1e-9
+    own_bb = table.phase_rad - table.orthogonal_phase_rad  # each row's own b-b element: not one reference here
+    assert np.ptp(table.orthogonal_phase_rad[field.index]) > 0.1 and np.max(np.abs(
+        np.angle(np.exp(1j * (own_bb - against_own_level))))) > 0.1

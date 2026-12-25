@@ -275,6 +275,34 @@ def test_a_berreman_stroke_behind_a_strong_absorber_is_on_the_tables_branch():
     np.testing.assert_allclose(same.model_rad, [d for _, d in data], rtol=0, atol=1e-9)
 
 
+def test_a_berreman_fit_reuses_the_sampled_directors_bit_for_bit(monkeypatch):
+    # #91: the Berreman stroke's branch sampling solves directors at voltages between the end levels; their reduced
+    # profile depends on neither the gap nor the indices, which are all a fit changes, so one fit solves each (voltage,
+    # seed) once. The fit is the one without the reuse bit for bit, with fewer solves.
+    from os_optics_lc import device
+    from os_optics_lc import fit as fit_module
+
+    cell, drive = _absorbed(), DriveMap.linear(2, 0.0, 5.0)
+    stroke = abs(lookup_table(cell, drive, 532.0, method="berreman", n_z=48).stroke_rad)
+    start = dataclasses.replace(cell, gap_um=3.04)
+    solves = []
+    real = device.solve_director
+    monkeypatch.setattr(device, "solve_director", lambda *a, **k: solves.append(1) or real(*a, **k))
+    reused = fit_stroke(start, drive, [(532.0, stroke)], fit=("gap_um",), method="berreman", n_z=48)
+    with_reuse = len(solves)
+    branch_stroke = fit_module._branch_stroke
+    monkeypatch.setattr(fit_module, "_branch_stroke", lambda c, w, first, last, n_z, tol, directors=None:
+                        branch_stroke(c, w, first, last, n_z, tol, None))
+    solves.clear()
+    fresh = fit_stroke(start, drive, [(532.0, stroke)], fit=("gap_um",), method="berreman", n_z=48)
+    assert len(solves) > 2 * with_reuse > 0
+    assert reused.parameters == fresh.parameters and np.array_equal(reused.model_rad, fresh.model_rad)
+    for name in ("rms_rad", "statement", "evaluations"):
+        assert getattr(reused, name) == getattr(fresh, name)
+    for name in ("residuals_rad", "singular_values", "uncertainties"):
+        assert np.array_equal(getattr(reused, name), getattr(fresh, name))
+
+
 def test_a_berreman_stroke_whose_branch_needs_no_turn_is_unchanged(ecb_cell):
     # No absorber: the table's branch is each level's own, so the modelled strokes are |reflect(hi) - reflect(lo)| bit
     # for bit, as before.

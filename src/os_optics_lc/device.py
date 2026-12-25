@@ -143,14 +143,16 @@ class LookupTable:
     anchor turns back and forth across a multiple of ``2 pi`` between samples, on a scale finer than the refinement
     resolves (or the anchor moves by most of a turn between two samples unseen). In particular the midpoint and
     monotonicity check of a step starts only where the zero's argument at the step's two ends comes within the reach
-    (``BRANCH_REACH_RAD``, or the step's own change of that argument if more) of a multiple of ``2 pi``: an excursion
-    inside one step that goes beyond both ends' values by more than that reach and back is never checked, so a
-    crossing of the positive real axis made and undone inside it is not seen (it changes the phase only where the zero
-    lies on different sides of ``|w| = 1`` at its two crossings). The seventh review of #54 found such excursions only
+    (``BRANCH_REACH_RAD``, or the step's own change of that argument if more) of a multiple of ``2 pi``, or where the
+    anchor's rest across the step exceeds half its bound (``BRANCH_STEP_RAD / 2``): an excursion inside one step that
+    goes beyond both ends' values by more than that reach and back, with a small rest, is never checked, so a crossing
+    of the positive real axis made and undone inside it is not seen (it changes the phase only where the zero lies on
+    different sides of ``|w| = 1`` at its two crossings). The seventh review of #54 found such excursions only
     at grazing incidence from glass (the largest 0.23 rad beyond the reach, bare ECB at 73 deg) and no table they put
     off. Cost: the sampling solves at least ``BRANCH_MIN_STEPS - 1`` voltages between the levels, and more where it
-    refines, so a table of 2 to 4 levels costs up to about 10 times as much as its levels alone (about 0.1 to 0.2 s
-    behind the strong absorber of the tests), while one of many levels adds few. Its phases never differ from
+    refines, so a table of 2 to 4 levels costs about 10 to 16 times as much as its levels alone, director solves
+    included (a 2-level table measured up to 15 times; about 0.1 to 0.2 s behind the strong absorber of the tests), while
+    one of many levels adds few. Its phases never differ from
     :func:`~os_optics_lc.reflect`'s except by whole turns. The labels are a strong but not absolute indication. Near
     critical coupling (the zero close to ``|w| = 1``, a mirror reflectance close to the front's), check a coarse table
     against a finer one of the same cell. Nothing is assumed of the zero's modulus between the voltages the table
@@ -340,6 +342,10 @@ class _Branch:
     exhausted: bool = False
     base_step: float = math.inf  # the longest voltage step taken unhalved: the table's range / BRANCH_MIN_STEPS
     coupled: bool = False  # whether some point left unresolved has e and o coupled (for the warning's reason)
+    #: Directors the sampling solved, shared between branches of cells whose director is the same (``fit_stroke``: only
+    #: the gap and the optical indices change, and the reduced profile depends on neither), keyed by the voltage and the
+    #: seed's node tilts bit for bit, so a hit is the profile ``solve_director`` returns for that call; ``None``: none.
+    directors: dict | None = None
     _warned: set = field(default_factory=set)
 
     def point(self, voltage: float, director: DirectorProfile) -> _Point:
@@ -459,12 +465,22 @@ class _Branch:
     def _solve(self, voltage: float, seed: _Point) -> _Point:
         """The point at ``voltage`` (its director seeded with ``seed``'s), checked to be in the regime."""
 
-        point = self.point(voltage, solve_director(self.cell, voltage, n_z=self.n_z, tol=self.tol,
-                                                   initial=seed.director))
+        point = self.point(voltage, self._director(voltage, seed.director))
         if not point.holds(self.regime):
             self.coupled = self.coupled or point.coupled()
             raise _Unresolved
         return point
+
+    def _director(self, voltage: float, seed: DirectorProfile) -> DirectorProfile:
+        """``solve_director`` at ``voltage`` seeded with ``seed``, from ``directors`` where it holds that call."""
+
+        if self.directors is None:
+            return solve_director(self.cell, voltage, n_z=self.n_z, tol=self.tol, initial=seed)
+        key = (float(voltage), seed.tilt_rad.tobytes())
+        solved = self.directors.get(key)
+        if solved is None:
+            solved = self.directors[key] = solve_director(self.cell, voltage, n_z=self.n_z, tol=self.tol, initial=seed)
+        return solved if solved.gap_um == self.cell.gap_um else solved.with_gap(self.cell.gap_um)
 
     def _crossings(self, lo: _Point, hi: _Point, turned: float) -> None:
         """Checks the regime between ``lo`` and ``hi``, whose zero's argument changes continuously by ``turned``: at

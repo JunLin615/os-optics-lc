@@ -273,8 +273,8 @@ smoothing length, about 2.7 um and 0.95 um for a 1 V to 5 V step of the syntheti
 target order beside the ideal-step answer (a P = 8 blaze there: 0.829 against 0.947). For a pattern that varies
 along both axes (a vortex, a lens or a checkerboard tile), `director_3d=Director3D(k22_pn=7.0)` solves it as one tile
 of a doubly periodic pattern with the 3D x-y-z director, azimuth free (`solve_director_tile`; a 4 x 4 tile at the
-defaults with a 1.2 um electrode gap takes 10 to 32 s and about 0.8 GB single-threaded; with no gap, or one the
-0.94 um columns do not resolve, 12 to 41 s, and a high-contrast ECB checkerboard can reach the chart's singular
+defaults with a 1.2 um electrode gap takes 8 to 32 s and about 0.8 GB single-threaded; with no gap, or one the
+0.94 um columns do not resolve, 10 to 41 s, and a high-contrast ECB checkerboard can reach the chart's singular
 direction after about 2 min and raise); pass `coupling="include"` to `subpixel_samples`, since a twisted column
 couples the two axes and turns its b-b element (the a-a form, `coupling="omit"`, refuses a tile whose samples it
 would change by more than `OMIT_TWIST_TOL`, `1e-3`). `tile_response(...).order_efficiency(m_x, m_y)` gives the
@@ -351,9 +351,11 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
   - **Ripple.** With `method="berreman"`, interface reflections add a ripple to every stroke that oscillates with the
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`. Each Berreman stroke is
     taken on the phase branch of a two-level `lookup_table` (continuous in voltage), not on each end level's own
-    `reflect()` branch, which behind a strong absorber can be whole turns off; this costs about 30 to 45 times the two end
-    levels' reflections per evaluation (a small fit takes seconds), and where that table finds no regime the ends keep `reflect()`'s branches and the
-    statement says so.
+    `reflect()` branch, which behind a strong absorber can be whole turns off. Each evaluation reflects the 18 to 40
+    voltages per wavelength that the table's check samples (in the tests' cells); their directors are solved once per
+    fit and reused bit for bit, since the reduced profile depends on neither the gap nor the indices. A first evaluation
+    costs about 30 to 60 times the two end levels' reflections, a later one about two thirds of that (a small fit takes
+    seconds). Where that table finds no regime the ends keep `reflect()`'s branches and the statement says so.
   - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
     has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
     are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals. A fit

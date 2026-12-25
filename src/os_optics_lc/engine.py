@@ -604,6 +604,9 @@ def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
 #: ``|N_ba|`` and the change of ``N_bb`` from the b-b element of the sample's own pixel's level (:func:`_tile_aa_values`).
 #: Past it the twist of the solved columns makes the a-a form wrong and the call refuses (``coupling="include"``).
 OMIT_TWIST_TOL = 1e-3
+#: A solved tile whose director turns out of the alignment's plane by no more than this (deg) is untwisted: the solve
+#: keeps ``phi = 0`` to rounding there (about ``1e-14`` deg).
+UNTWISTED_DEG = 1e-6
 
 
 def _tile_aa_values(cell: Cell, field, amplitude_overshoot: AmplitudeOvershoot):
@@ -627,12 +630,27 @@ def _tile_aa_values(cell: Cell, field, amplitude_overshoot: AmplitudeOvershoot):
     worst = float(np.max(dropped))
     if worst > OMIT_TWIST_TOL:
         twist = math.degrees(float(np.max(np.abs(field.director_3d.phi_rad))))
+        own = float(max(np.max(np.abs(level[..., 0, 1])), np.max(np.abs(level[..., 1, 0]))))
+        causes = []
+        if own > OMIT_TWIST_TOL:
+            incident = table.incident
+            causes.append(
+                f"at this incidence (polar {decimal_text(incident.polar_deg)} deg, azimuth "
+                f"{decimal_text(incident.azimuth_deg)} deg, off the alignment's plane) the levels' own reflections "
+                f"couple the two axes in the engine's tangential frame by up to {own:.3g} (the e-o coupling of oblique "
+                "incidence, which the per-pixel a-a table drops too, not the twist)")
+        if twist > UNTWISTED_DEG:
+            causes.append(f"the solved x-y transition twists (its director up to {twist:.3g} deg out of the "
+                          "alignment's plane), which couples the two axes and changes the b-b element from sample to "
+                          "sample")
+        elif not causes:
+            causes.append("the solved x-y transition, though it does not twist, changes the coupling or the b-b element "
+                          "from sample to sample")
         raise ValueError(
             f"coupling='omit' would drop up to {worst:.3g} of a sample's field (of sqrt(mirror_reflectance); "
-            f"OMIT_TWIST_TOL {OMIT_TWIST_TOL:g}): the solved x-y transition twists (its director up to "
-            f"{twist:.3g} deg out of the alignment's plane), which couples the two axes and changes the b-b element "
-            "from sample to sample, so the a-a form does not describe it; give coupling='include' (with a response "
-            "that states its matrix: to_modulator_model / to_phase_response(..., coupling='include'))"
+            f"OMIT_TWIST_TOL {OMIT_TWIST_TOL:g}): " + "; and ".join(causes) + ", so the a-a form does not describe "
+            "it; give coupling='include' (with a response that states its matrix: to_modulator_model / "
+            "to_phase_response(..., coupling='include'))"
         )
     aa = sample[..., 0, 0]
     amplitude = np.abs(aa)
@@ -919,7 +937,14 @@ def subpixel_samples(
     o-wave of an untwisted column does not depend on its tilt), and refuses a field whose dropped part, the largest of
     ``|N_ab|``, ``|N_ba|`` and the change of ``N_bb`` from that reference over the samples (field, relative to
     ``sqrt(mirror_reflectance)``), exceeds ``OMIT_TWIST_TOL`` (``1e-3``): a twisted tile then needs
-    ``coupling="include"``. An untwisted tile (a pattern uniform along the alignment's axis, a uniform one) passes."""
+    ``coupling="include"``. "Untwisted" is the solved director, not the pattern's geometry: a tile whose solve keeps
+    the director in the alignment's plane passes, as a uniform tile and a pattern that varies only along the alignment
+    axis do where the held azimuth is the minimum (an ECB row along its axis); a row turned across the alignment twists
+    and is refused, and so does a VA row along its axis, whose held azimuth is a saddle of the full director. At oblique
+    incidence off the alignment's plane each level's own reflection already couples the axes in the engine's
+    tangential frame (the e-o coupling the per-pixel a-a table drops too), so even a uniform tile is refused there; the
+    message names that cause apart from the twist. The ``source`` falls back to a compact, then a minimal, description
+    of the transition where the full one would take it past ``SOURCE_MAX_CHARS``."""
 
     if amplitude_overshoot not in ("refuse", "clip"):
         raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
@@ -955,35 +980,57 @@ def subpixel_samples(
     if tile is not None:
         note = field.table.sampling["director_3d"]
         gx, gy = note["electrode_gap_um"]
-        transition = (f"3D x-y-z Frank-Oseen director (K22 {decimal_text(tile.k22_pn)} pN, azimuth {tile.azimuth}) "
-                      f"and self-consistent field on a doubly periodic tile of {note['tile_pixels'][0]} x "
-                      f"{note['tile_pixels'][1]} pixels ({note['boundary']}, electrode gaps "
-                      f"{decimal_text(round(gx, 9))} x {decimal_text(round(gy, 9))} um, {tile.nodes_per_pixel} nodes "
-                      f"per pixel, n_z {tile.n_z}"
-                      + (", saddles left to both sides" if note.get("escapes") == "both" else "")
-                      + "), local-column optics per sample")
+        both = ", saddles left to both sides" if note.get("escapes") == "both" else ""
+        pixels = f"{note['tile_pixels'][0]} x {note['tile_pixels'][1]}"
+        gaps = f"{decimal_text(round(gx, 9))} x {decimal_text(round(gy, 9))} um"
+        transitions = (
+            (f"3D x-y-z Frank-Oseen director (K22 {decimal_text(tile.k22_pn)} pN, azimuth {tile.azimuth}) and "
+             f"self-consistent field on a doubly periodic tile of {pixels} pixels ({note['boundary']}, electrode gaps "
+             f"{gaps}, {tile.nodes_per_pixel} nodes per pixel, n_z {tile.n_z}{both}), local-column optics per sample"),
+            (f"3D x-y-z Frank-Oseen director (K22 {decimal_text(tile.k22_pn)} pN, azimuth {tile.azimuth}), "
+             f"{pixels} {note['boundary']} tile, gaps {gaps}, {tile.nodes_per_pixel} nodes per pixel, n_z {tile.n_z}"
+             + (", saddles both sides" if both else "") + ", local columns"),
+            f"3D x-y-z Frank-Oseen director, {pixels} tile",
+        )
     elif row is None:
-        transition = (f"1D Frank-Oseen director per sample, n_z {n_z}, at the local RMS voltage: pixel voltages "
-                      f"smoothed by a Gaussian of sigma {decimal_text(field.fringing_um)} um (a declared inter-pixel "
-                      "transition, edges extended)")
+        sigma = decimal_text(field.fringing_um)
+        transitions = (
+            (f"1D Frank-Oseen director per sample, n_z {n_z}, at the local RMS voltage: pixel voltages smoothed by a "
+             f"Gaussian of sigma {sigma} um (a declared inter-pixel transition, edges extended)"),
+            f"1D director per sample, n_z {n_z}, voltages smoothed by a declared Gaussian of sigma {sigma} um",
+            f"1D director per sample, declared Gaussian sigma {sigma} um",
+        )
     else:
         note = field.table.sampling["director_2d"]
-        transition = (f"2D x-z Frank-Oseen director and self-consistent field solved across the row of pixels along "
-                      f"{note['axis']} ({note['boundary']} ends, electrode gap "
-                      f"{decimal_text(round(note['electrode_gap_um'], 9))} um, {row.nodes_per_pixel} nodes per pixel, "
-                      f"n_z {row.n_z}" + (", saddles left to both sides" if note.get("escapes") == "both" else "")
-                      + "), local-column optics per sample")
-    source = (
-        f"os-optics-lc {__version__} {method}; {transition}; {sx} x {sy} samples per pixel; "
-        + ("whole matrix in the (a_t, b_t) frame" if form == "MATRIX" else
-           "a-a element relative to the b-b element" + ("" if tile is None else " of its own level"))
-        + f"; values on a {TABLE_QUANTUM:.0e} grid"
-        + ("" if voltage_step_v is None else f"; off-level voltages on a {decimal_text(voltage_step_v)} V grid")
-        + ("" if incident is None else
-           f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} deg")
-        + temperature
-        + clipped
-    )
+        note_both = ", saddles left to both sides" if note.get("escapes") == "both" else ""
+        gap = decimal_text(round(note["electrode_gap_um"], 9))
+        transitions = (
+            (f"2D x-z Frank-Oseen director and self-consistent field solved across the row of pixels along "
+             f"{note['axis']} ({note['boundary']} ends, electrode gap {gap} um, {row.nodes_per_pixel} nodes per pixel, "
+             f"n_z {row.n_z}{note_both}), local-column optics per sample"),
+            (f"2D x-z Frank-Oseen director across the row along {note['axis']}, {note['boundary']} ends, gap {gap} um, "
+             f"{row.nodes_per_pixel} nodes per pixel, n_z {row.n_z}" + (", saddles both sides" if note_both else "")
+             + ", local columns"),
+            f"2D x-z Frank-Oseen director across the row along {note['axis']}",
+        )
+
+    def described(transition: str) -> str:
+        return (
+            f"os-optics-lc {__version__} {method}; {transition}; {sx} x {sy} samples per pixel; "
+            + ("whole matrix in the (a_t, b_t) frame" if form == "MATRIX" else
+               "a-a element relative to the b-b element" + ("" if tile is None else " of its own level"))
+            + f"; values on a {TABLE_QUANTUM:.0e} grid"
+            + ("" if voltage_step_v is None else f"; off-level voltages on a {decimal_text(voltage_step_v)} V grid")
+            + ("" if incident is None else
+               f"; incidence polar {decimal_text(incident.polar_deg)} deg, azimuth {decimal_text(incident.azimuth_deg)} "
+               "deg")
+            + temperature
+            + clipped
+        )
+
+    # the full description of the transition, else a compact or a minimal one, within the contract's limit
+    candidates = [described(t) for t in transitions]
+    source = next((c for c in candidates if len(c) <= SOURCE_MAX_CHARS), candidates[-1])
     return SubpixelSamples(values=values, form=form, oversampling=(sx, sy), wavelength_nm=float(wavelength_nm),
                            pixel_count=(columns, rows), pitch_mm=field.pitch_mm, fill_factor=field.fill_factor,
                            fringing_um=field.fringing_um, voltages_v=field.voltages_v, source=source,
