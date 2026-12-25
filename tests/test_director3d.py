@@ -569,16 +569,20 @@ def test_the_engine_source_falls_back_to_a_shorter_description(drive, monkeypatc
     options = dataclasses.replace(OPTIONS, escapes="both")
     kw = {"pitch_mm": (0.004, 0.004), "fill_factor": 0.9, "oversampling": (2, 2), "fringing_um": 0.0, "n_z": 8}
     pattern = np.full((2, 2), 11)
-    full = subpixel_samples(_va(), drive, pattern, WAVELENGTH, director_3d=options, method="berreman",
-                            polar_deg=10.0, thermal=Thermal(reference_c=25.0, dn_e_dt=-1e-4),
-                            temperature_c=30.0, **kw).source
-    assert "saddles left to both sides" in full and "temperature 30 C" in full and len(full) <= 500
+    def source():
+        return subpixel_samples(_va(), drive, pattern, WAVELENGTH, director_3d=options, method="berreman",
+                                polar_deg=10.0, thermal=Thermal(reference_c=25.0, dn_e_dt=-1e-4),
+                                temperature_c=30.0, **kw).source
+
+    # The contract's limit holds whatever the package version string's length (a development build's is longer).
+    assert len(source()) <= engine.SOURCE_MAX_CHARS == 500
+    monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", 10_000)
+    full = source()
+    assert "saddles left to both sides" in full and "temperature 30 C" in full
     sources = {}
     for limit in (len(full), len(full) - 1, 200):
         monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", limit)
-        sources[limit] = subpixel_samples(_va(), drive, pattern, WAVELENGTH, director_3d=options, method="berreman",
-                                          polar_deg=10.0, thermal=Thermal(reference_c=25.0, dn_e_dt=-1e-4),
-                                          temperature_c=30.0, **kw).source
+        sources[limit] = source()
     assert sources[len(full)] == full
     compact = sources[len(full) - 1]
     assert "saddles both sides" in compact and "local columns" in compact and len(compact) < len(full)
