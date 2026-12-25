@@ -61,6 +61,7 @@ OS_OPTICS_LC_REQUIRE_ENGINE=1 .venv-dev/bin/python -m pytest
 | `solve_director_row`, `row_response` | Opt-in (#10): the 2D x-z director and self-consistent potential of a periodic row of pixels (lateral splay-bend elasticity, the director-dependent dielectric tensor, electrodes with gaps), minimized by damped Newton with a stated convergence and a stability check; each column's reflection in the local-column optical approximation and a row's diffraction orders. A uniform row is the 1D cell (`docs/MODEL_BOUNDARIES.md`). |
 | `solve_director_tile`, `tile_response` | Opt-in (#10): the 3D x-y-z director (tilt and azimuth free; `K11`, `K22`, `K33`) and self-consistent potential of a doubly periodic tile of pixels with gaps along x and y, solved and checked as the row's; each column's reflection in the local-column optics (twisted columns through both methods) and a tile's 2D orders. A pattern uniform along y is the 2D row, a uniform tile the 1D cell (`docs/MODEL_BOUNDARIES.md`). |
 | `step_crosstalk`, `pattern_efficiency` | Opt-in (#10), from solved rows: a step's 10-90 % width, cross-talk kernel and equivalent (phase) smoothing length for each level pair, rising and falling, and a lone pixel's share of its step; one period of a periodic row's diffraction efficiency into a target order and its main parasitic orders, against the local 1D (ideal step) answer, with the levels chosen from a target phase if asked. Normal incidence, the modulated axis (`docs/MODEL_BOUNDARIES.md`). |
+| `tile_efficiency` | Opt-in (#10), from a solved tile: one doubly periodic tile's 2D diffraction efficiency into a target order, its main parasitic orders, the a->b leak and the overlap with a target field (a vortex, a lens, a 2D blaze, a checkerboard), against the local 1D (ideal step) answer. Normal incidence, the modulated axis; columns too coarse for the tile's transitions are refused (`docs/MODEL_BOUNDARIES.md`). |
 | `phase_only_fidelity` | How well the os-optics `LCOS_PHASE` model (an ideal thin element: modulated axis `amplitude exp(i phase)`, orthogonal axis unmodulated) represents a computed table, per level: the field error over every polarization and for a declared one, the cross-coupling and orthogonal-axis amplitude the engine drops, the amplitude ripple, and the polarization conversion of the device and of the engine's model. Serialisable (`to_dict`). |
 | `Thermal`, `at_temperature`, `temperature_sensitivity` | A declared, linearised thermal model about a reference temperature (index shifts, relative elastic-constant and absolute permittivity coefficients, gap expansion, a valid range), the cell at a temperature, and the per-level phase-versus-temperature slope in rad/K (also per pixel of a pattern). The adapter takes `thermal=` / `temperature_c=` for tables at the os-optics Project's environment temperature. |
 | `Waveform`, `WaveformDrive`, `temporal_response`, `temporal_table`, `director_dynamics` | Opt-in temporal drive (#13): a periodic piecewise-constant voltage per level (PWM, binary bit planes, or declared segments) and the director's dynamic response (1D Ericksen-Leslie torque balance without flow, rotational viscosity `Material.gamma1_pa_s`). Gives the periodic steady state over one frame: time-resolved phase, the frame-mean reflection, the peak-to-peak and RMS phase flicker and the coherent fraction (*Temporal drive* below). |
@@ -278,8 +279,18 @@ defaults with a 1.2 um electrode gap takes 10 to 32 s and about 0.8 GB single-th
 direction after about 2 min and raise); pass `coupling="include"` to `subpixel_samples`, since a twisted column
 couples the two axes and turns its b-b element (the a-a form, `coupling="omit"`, refuses a tile whose samples it
 would change by more than `OMIT_TWIST_TOL`, `1e-3`). `tile_response(...).order_efficiency(m_x, m_y)` gives the
-orders of the a->a element `R_aa` (`output="b"`: of the a->b element). The model's
-limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
+orders of the a->a element `R_aa` (`output="b"`: of the a->b element).
+
+`tile_efficiency(cell, drive, wavelength, pitch_um=..., director_3d=Director3D(k22_pn=7.0), target_phase_rad=...)`
+is the tile's `pattern_efficiency`: for one doubly periodic tile (levels `[row][column]`, or chosen from a target phase
+such as a vortex, a lens, a 2D blaze or a checkerboard) the efficiency into the target order `(m_x, m_y)`, the main
+parasitic orders, the a->b leak and the overlap with the target field, each beside the local 1D (ideal step) answer
+on the same columns. A one-row tile gives `pattern_efficiency`'s answers, and its orders of both outputs sum to the
+mirror reflectance. For the synthetic VA cell at 3.74 um pitch a 0 / pi checkerboard puts 0.034 into its (1, 1) order
+against 0.182 local 1D, and a 2 x 2 charge-1 vortex keeps an overlap of 0.50 against 0.999. Phase resets need columns
+finer than an affordable tile's: the call refuses columns too coarse for a tile's transitions.
+
+The model's limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 For an 8-pixel blaze of 4 um pixels on the synthetic ECB cell of the tests, the first order falls from the
 staircase's 0.950 to 0.887, 0.821 and 0.676 at `fringing_um` 0.5, 1 and 2, and the zero order rises to 0.003, 0.011
 and 0.050 (`tests/test_subpixel.py`, scalar Fourier series of the samples). **Carrying the field needs os-optics 0.19 or
