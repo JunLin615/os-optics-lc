@@ -244,6 +244,9 @@ class _Row:
     """The reduced discrete energy of a row (module docstring, *Discretization*): node ``(i, k)`` is ``i (n_z + 1) +
     k``; tilts and potentials are full node arrays, the boundary rows ``k = 0`` and ``n_z`` held."""
 
+    #: The solver's name in its messages.
+    label = "2D"
+
     def __init__(self, cell: Cell, n_s: int, n_z: int, hs: float, relative_azimuth_deg: float, k22_pn: float | None):
         mat = cell.material
         self.kappa = mat.k33_pn / mat.k11_pn
@@ -444,6 +447,12 @@ class _Row:
     def residual(self, grad: np.ndarray) -> float:
         return float(np.max(np.abs(grad)) / (self.hs * self.hz)) if grad.size else 0.0
 
+    @property
+    def eigen_scale(self) -> float:
+        """The reduced Hessian's eigenvalues are reported over this (the area of one node's cell)."""
+
+        return self.hs * self.hz
+
 
 def _saddle_matrix(st: dict, beta: float, shift: float) -> sp.csc_matrix:
     """``K(shift) = [[B - shift I, C], [C^T, -A / beta]]``, whose Schur complement on the tilts is ``H - shift I``."""
@@ -462,9 +471,13 @@ def _newton_factor(st: dict, beta: float, mu: float):
         return None
 
 
-def _newton_solve(factor, rhs: np.ndarray) -> np.ndarray:
+def _newton_solve(factor, rhs: np.ndarray) -> np.ndarray | None:
+    """``factor``'s solution of the Newton system for ``rhs`` (``None`` where a solver that is not an exact factor, the
+    3D tile's, meets an exactly singular system)."""
+
     n = rhs.size
-    return factor.solve(np.concatenate([rhs, np.zeros(n)]))[:n]
+    x = factor.solve(np.concatenate([rhs, np.zeros(factor.shape[0] - n)]))
+    return None if x is None else x[:n]
 
 
 def _reduced_hessian(st: dict, beta: float) -> LinearOperator:
@@ -491,14 +504,14 @@ def _inertia(st: dict, beta: float, shift: float):
     None)`` where the factor does not show it.
 
     ``-A / beta`` is negative definite (``A`` is the discrete Gauss energy's matrix on the interior: positive
-    definite), so by Haynsworth's inertia additivity ``K(shift)`` has ``n`` negative eigenvalues plus one for each
-    eigenvalue of ``H`` below ``shift``. The factor takes diagonal pivots only, under a symmetric permutation and
-    without equilibration: ``P K P^T = L U`` with ``L`` unit lower triangular, so ``U = D L^T`` and the signs of
-    ``U``'s diagonal are ``K``'s inertia (Sylvester's law). It is read only where the permutation is symmetric, no
-    pivot is zero and the factor's normwise backward error on each of two probes (:func:`_probes`) is below
-    ``INERTIA_BACKWARD_ERROR``."""
+    definite), so by Haynsworth's inertia additivity ``K(shift)`` has one negative eigenvalue per interior potential
+    plus one for each eigenvalue of ``H`` below ``shift``. The factor takes diagonal pivots only, under a symmetric
+    permutation and without equilibration: ``P K P^T = L U`` with ``L`` unit lower triangular, so ``U = D L^T`` and the
+    signs of ``U``'s diagonal are ``K``'s inertia (Sylvester's law). It is read only where the permutation is
+    symmetric, no pivot is zero and the factor's normwise backward error on each of two probes (:func:`_probes`) is
+    below ``INERTIA_BACKWARD_ERROR``."""
 
-    n = st["B"].shape[0]
+    potentials = st["C"].shape[1]
     kkt = _saddle_matrix(st, beta, shift)
     try:
         lu = splu(kkt, permc_spec=_ORDERING, diag_pivot_thresh=0.0, options=_INERTIA)
@@ -511,12 +524,12 @@ def _inertia(st: dict, beta: float, shift: float):
         return None, None
     norm = float(np.max(np.asarray(abs(kkt).sum(axis=1))))
     backward = 0.0
-    for probe in _probes(2 * n):
+    for probe in _probes(kkt.shape[0]):
         rhs = kkt @ probe
         solved = lu.solve(rhs)
         backward = max(backward, float(np.max(np.abs(kkt @ solved - rhs))) / (
             norm * float(np.max(np.abs(solved))) + float(np.max(np.abs(rhs)))))
-    below = int(np.count_nonzero(pivots < 0)) - n
+    below = int(np.count_nonzero(pivots < 0)) - potentials
     if not backward <= INERTIA_BACKWARD_ERROR or below < 0:
         return None, None
     return below, lu
@@ -562,7 +575,7 @@ def _dense_stability(st: dict, beta: float, scale: float) -> tuple[float, np.nda
     n = st["B"].shape[0]
     if n > DENSE_STABILITY_LIMIT:
         raise RuntimeError(
-            f"the minimum check of the 2D director solve could not read the inertia of the saddle-point matrix "
+            f"the minimum check of the director solve could not read the inertia of the saddle-point matrix "
             f"({n} interior tilts, above the dense fallback's {DENSE_STABILITY_LIMIT})"
         )
     dense = _dense_hessian(st, beta)
@@ -729,6 +742,24 @@ def solve_director_row(
             raise ValueError(f"initial holds the {(n_s, n_z + 1)} node tilts of this row")
     x = theta0.ravel()[row.inner].copy()
 
+    best = _minimize_escaping(row, x, bottom, tol, escapes)
+    st = best["st"]
+    theta = st["theta"].reshape(n_s, n_z + 1)
+    phi = st["phi"].reshape(n_s, n_z + 1)
+    return RowDirector(
+        cell=cell, pitch_um=pitch, electrode_gap_um=gap, axis_azimuth_deg=float(axis_azimuth_deg), k22_pn=k22_pn,
+        pixel_voltages_v=volts, pixel_centres_um=centres, pixels=slice(pad, pad + own), s_start_um=s_start, s_um=s_um,
+        u=np.linspace(0.0, 1.0, n_z + 1), tilt_rad=theta, potential_v=phi, bottom_v=bottom, converged=True,
+        residual=best["residual"], step_rad=best["polish"], iterations=best["iterations"],
+        tolerance=tol, energy=float(st["value"]), min_eigenvalue=best["min_eigenvalue"],
+        seconds=time.perf_counter() - started,
+    )
+
+
+def _minimize_escaping(row, x: np.ndarray, bottom: np.ndarray, tol: float, escapes: Escapes) -> dict:
+    """:func:`_minimize` from ``x``; with ``escapes="both"`` also from the other side of every saddle met, the lowest
+    minimum returned (module docstring, *Solve*). Raises ``RuntimeError`` where no side reaches a minimum."""
+
     alternatives: list[tuple[np.ndarray, int, int]] = []
     try:
         best = _minimize(row, x, bottom, tol, 0, 0, alternatives if escapes == "both" else None)
@@ -751,17 +782,7 @@ def solve_director_row(
             raise RuntimeError(f"{failure} (the first path); the other side of each of the {tried} saddle(s) met "
                                f"did not reach a minimum either ({failed} of {tried} failed)") from failure
         raise failure
-    st = best["st"]
-    theta = st["theta"].reshape(n_s, n_z + 1)
-    phi = st["phi"].reshape(n_s, n_z + 1)
-    return RowDirector(
-        cell=cell, pitch_um=pitch, electrode_gap_um=gap, axis_azimuth_deg=float(axis_azimuth_deg), k22_pn=k22_pn,
-        pixel_voltages_v=volts, pixel_centres_um=centres, pixels=slice(pad, pad + own), s_start_um=s_start, s_um=s_um,
-        u=np.linspace(0.0, 1.0, n_z + 1), tilt_rad=theta, potential_v=phi, bottom_v=bottom, converged=True,
-        residual=best["residual"], step_rad=best["polish"], iterations=best["iterations"],
-        tolerance=tol, energy=float(st["value"]), min_eigenvalue=best["min_eigenvalue"],
-        seconds=time.perf_counter() - started,
-    )
+    return best
 
 
 def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iterations: int, restarts: int,
@@ -771,6 +792,8 @@ def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iteratio
     to it (its start, the iterations and the pushes so far). Raises ``RuntimeError`` where no minimum is reached."""
 
     beta, step_tol = row.beta, STEP_TOL_FACTOR * tol
+    # the Newton systems' solver: the row's own where it has one (the 3D tile reuses factors), else a sparse LU
+    newton_factor = getattr(row, "newton_factor", _newton_factor)
     st = row.state(x, bottom)
     mu = 0.0
     converged, newton, newton_step, polish = False, None, math.inf, 0.0
@@ -779,9 +802,10 @@ def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iteratio
     min_eig, negatives = math.nan, -1
     while True:
         residual = row.residual(st["grad"])
-        factor = _newton_factor(st, beta, 0.0)
-        if factor is not None:
-            newton = -_newton_solve(factor, st["grad"])
+        factor = newton_factor(st, beta, 0.0)
+        newton = None if factor is None else _newton_solve(factor, st["grad"])
+        if newton is not None:
+            newton = -newton
             newton_step = float(np.max(np.abs(newton))) if newton.size else 0.0
             descent = float(st["grad"] @ newton) < 0 or newton_step == 0.0
         else:
@@ -795,7 +819,7 @@ def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iteratio
                 # passed the test, is then checked and returned)
                 if after <= tol or after <= residual:
                     x, st, residual, polish = x + newton, polished, after, newton_step
-            min_eig, mode, negatives = _stability(st, beta, row.hs * row.hz)
+            min_eig, mode, negatives = _stability(st, beta, row.eigen_scale)
             if negatives == 0:
                 converged = True
                 break
@@ -821,11 +845,12 @@ def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iteratio
                 step = newton.copy()
             else:
                 mu = max(mu, 1e-8 * scale)
-                damped = _newton_factor(st, beta, mu)
-                if damped is None:
+                damped = newton_factor(st, beta, mu)
+                step = None if damped is None else _newton_solve(damped, st["grad"])
+                if step is None:
                     mu *= 10.0
                     continue
-                step = -_newton_solve(damped, st["grad"])
+                step = -step
             biggest = float(np.max(np.abs(step)))
             if biggest > MAX_STEP_RAD:
                 step *= MAX_STEP_RAD / biggest
@@ -846,12 +871,12 @@ def _minimize(row: _Row, x: np.ndarray, bottom: np.ndarray, tol: float, iteratio
         pushes = f" and {restarts} push(es) along an unstable mode" if restarts else ""
         if negatives > 0:  # the last iterate is a stationary point, and a saddle
             raise RuntimeError(
-                f"the 2D director solve did not converge to a minimum: the reduced Hessian keeps {negatives} negative "
+                f"the {row.label} director solve did not converge to a minimum: the reduced Hessian keeps {negatives} negative "
                 f"eigenvalue(s) (smallest {min_eig:.3e}) after {restarts} pushes along an unstable mode and "
                 f"{iterations} iterations"
             )
         raise RuntimeError(
-            f"the 2D director solve did not converge (residual {residual:.3e} > tol {tol:.1e} and Newton step "
+            f"the {row.label} director solve did not converge (residual {residual:.3e} > tol {tol:.1e} and Newton step "
             f"{newton_step:.3e} rad > {step_tol:.2e} rad, after {iterations} iterations{pushes})"
         )
     return {"st": st, "residual": residual, "polish": polish, "iterations": iterations, "min_eigenvalue": min_eig}

@@ -11,7 +11,9 @@
   the transition solved by :func:`solve_director_row`: the 2D x-z director and self-consistent field of a row of
   pixels (lateral elasticity and fringing), with local-column optics (:func:`row_response`); from it (opt-in,
   :mod:`~os_optics_lc.crosstalk`) a step's cross-talk kernel and smoothing length (:func:`step_crosstalk`) and a
-  periodic row's diffraction efficiency against a target (:func:`pattern_efficiency`).
+  periodic row's diffraction efficiency against a target (:func:`pattern_efficiency`); or (opt-in,
+  :class:`Director3D`) by :func:`solve_director_tile`: the 3D x-y-z director (tilt and azimuth free) and field of a
+  doubly periodic tile of pixels, for patterns that vary along both axes (:func:`tile_response` for its columns).
 * :func:`phase_only_fidelity`: how well the os-optics phase-only ``MODULATOR`` model represents a computed table;
   :func:`engine_reflection_matrix`: a table's whole per-level reflection matrix in the engine's ``(a_t, b_t)`` frame.
 * :class:`Thermal`, :func:`at_temperature`, :func:`temperature_sensitivity`: a declared linear thermal model and the
@@ -37,6 +39,7 @@ from .device import LookupTable, PatternField, PhaseBranchWarning, lookup_table,
 from .fidelity import PhaseOnlyFidelity, engine_frame, engine_reflection_matrix, phase_only_fidelity
 from .director import DirectorProfile, discrete_threshold_v, solve_director
 from .director2d import Director2D, RowDirector, RowResponse, UnresolvedGapWarning, row_response, solve_director_row
+from .director3d import Director3D, TileDirector, TileResponse, solve_director_tile, tile_response
 from .crosstalk import (EdgeTransition, PatternEfficiency, StepCrosstalk, pattern_efficiency, step_crosstalk,
                         voltage_step_crosstalk)
 from .fit import StrokeFit, fit_stroke
@@ -52,6 +55,7 @@ __all__ = [
     "Cell",
     "CellCalibration",
     "Director2D",
+    "Director3D",
     "DirectorProfile",
     "DirectorTrajectory",
     "DriveMap",
@@ -78,6 +82,8 @@ __all__ = [
     "TemporalResponse",
     "TemporalTable",
     "Thermal",
+    "TileDirector",
+    "TileResponse",
     "UnresolvedGapWarning",
     "Waveform",
     "WaveformDrive",
@@ -99,11 +105,13 @@ __all__ = [
     "row_response",
     "solve_director",
     "solve_director_row",
+    "solve_director_tile",
     "step_crosstalk",
     "subpixel_field",
     "table_uncertainty",
     "temperature_sensitivity",
     "temporal_response",
     "temporal_table",
+    "tile_response",
     "voltage_step_crosstalk",
 ]

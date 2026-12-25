@@ -71,7 +71,11 @@ class DirectorProfile:
     nodes (from the substrate plane); ``field_v_per_um`` is ``E_z`` on each interval (``n_z`` midpoints ``z_mid_um``).
     ``azimuth_deg`` is the in-plane director azimuth (device frame). ``residual`` is the Euler-Lagrange residual of the
     returned state and ``step_rad`` the largest tilt change of the final (polishing) Newton step (module docstring,
-    *Convergence*)."""
+    *Convergence*). ``azimuth_profile_deg`` (optional, ``None`` here and for every untwisted profile): the azimuth at
+    each node (device frame, deg) of a column whose azimuth varies across the gap, such as a column of the opt-in 3D
+    tile (:mod:`os_optics_lc.director3d`); the optics then take each sublayer along the normalized mean of its two
+    nodes' directors (``n`` and ``-n`` alike: the midpoint tilt where the azimuth is constant), and ``azimuth_deg`` stays
+    the alignment's."""
 
     gap_um: float
     voltage_v: float
@@ -86,6 +90,7 @@ class DirectorProfile:
     tolerance: float
     threshold_v: float
     step_rad: float = 0.0
+    azimuth_profile_deg: np.ndarray | None = None
 
     @property
     def n_z(self) -> int:
@@ -101,9 +106,30 @@ class DirectorProfile:
 
     @property
     def tilt_mid_rad(self) -> np.ndarray:
-        """Tilt on each interval (the midpoint value the energy and the optics use)."""
+        """Tilt on each interval (the midpoint value the energy and the optics use; of a twisted profile, the tilt of
+        the normalized mean of the interval's two node directors)."""
 
+        if self.azimuth_profile_deg is not None:
+            return self._sublayers()[0]
         return 0.5 * (self.tilt_rad[:-1] + self.tilt_rad[1:])
+
+    @property
+    def azimuth_mid_rad(self) -> np.ndarray | None:
+        """The azimuth of each interval (rad, device frame) of a twisted profile: that of the normalized mean of its two
+        node directors (``n`` and ``-n`` taken alike); ``None`` for an untwisted one."""
+
+        if self.azimuth_profile_deg is None:
+            return None
+        return self._sublayers()[1]
+
+    def _sublayers(self) -> tuple[np.ndarray, np.ndarray]:
+        t = np.asarray(self.tilt_rad, dtype=float)
+        a = np.radians(np.asarray(self.azimuth_profile_deg, dtype=float))
+        n = np.stack([np.cos(t) * np.cos(a), np.cos(t) * np.sin(a), np.sin(t)], axis=-1)
+        lo, hi = n[:-1], n[1:]
+        mean = lo + np.where(np.sum(lo * hi, axis=1) < 0, -1.0, 1.0)[:, None] * hi
+        mean /= np.linalg.norm(mean, axis=1)[:, None]
+        return np.arcsin(np.clip(mean[:, 2], -1.0, 1.0)), np.arctan2(mean[:, 1], mean[:, 0])
 
     @property
     def max_deviation_rad(self) -> float:
@@ -117,7 +143,7 @@ class DirectorProfile:
         return DirectorProfile(
             float(gap_um), self.voltage_v, self.u, self.tilt_rad, self.field_v_per_um * scale, self.azimuth_deg,
             self.pretilt_deg, self.converged, self.residual, self.iterations, self.tolerance, self.threshold_v,
-            self.step_rad,
+            self.step_rad, self.azimuth_profile_deg,
         )
 
 

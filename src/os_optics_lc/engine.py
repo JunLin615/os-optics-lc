@@ -128,6 +128,7 @@ from .device import lookup_table
 from .director import DEFAULT_N_Z, DEFAULT_TOL
 from .optics import Incident, Method
 from .director2d import Director2D
+from .director3d import Director3D
 from .subpixel import sample_centres_mm, subpixel_field
 from .thermal import Thermal, at_temperature
 
@@ -598,6 +599,59 @@ def _jones_values(cell: Cell, table, amplitude_overshoot: AmplitudeOvershoot):
     return written, phase, amplitude, psi, clipped
 
 
+#: The most of each sample's reflection (field, relative to ``sqrt(mirror_reflectance)``) that
+#: ``subpixel_samples(..., coupling="omit")`` may drop on the ``director_3d`` path: the largest of ``|N_ab|``,
+#: ``|N_ba|`` and the change of ``N_bb`` from the b-b element of the sample's own pixel's level (:func:`_tile_aa_values`).
+#: Past it the twist of the solved columns makes the a-a form wrong and the call refuses (``coupling="include"``).
+OMIT_TWIST_TOL = 1e-3
+
+
+def _tile_aa_values(cell: Cell, field, amplitude_overshoot: AmplitudeOvershoot):
+    """``coupling="omit"`` samples of a ``director_3d`` field (:func:`subpixel_samples`): each sample's a-a element in
+    the alignment's ``(a, b)`` frame, relative to ``sqrt(mirror_reflectance)``, its phase taken against the b-b element
+    of its own pixel's level (not against its own b-b element, which the twist turns from sample to sample), and the
+    ``source`` clip note. Refused where the a-a form would drop more than ``OMIT_TWIST_TOL`` of a sample's field."""
+
+    from .optics import _rotation
+
+    table = field.table
+    s = math.sqrt(cell.mirror_reflectance)
+    axis = _rotation(math.radians(cell.alignment_azimuth_deg))
+    sx, sy = field.oversampling
+    own = np.repeat(np.repeat(field.levels, sy, axis=0), sx, axis=1)
+    sample = np.einsum("ji,...jk,kl->...il", axis, table.jones[field.index], axis) / s
+    level = np.einsum("ji,...jk,kl->...il", axis, table.jones[own], axis) / s
+    reference = level[..., 1, 1]
+    dropped = np.maximum.reduce([np.abs(sample[..., 0, 1]), np.abs(sample[..., 1, 0]),
+                                 np.abs(sample[..., 1, 1] - reference)])
+    worst = float(np.max(dropped))
+    if worst > OMIT_TWIST_TOL:
+        twist = math.degrees(float(np.max(np.abs(field.director_3d.phi_rad))))
+        raise ValueError(
+            f"coupling='omit' would drop up to {worst:.3g} of a sample's field (of sqrt(mirror_reflectance); "
+            f"OMIT_TWIST_TOL {OMIT_TWIST_TOL:g}): the solved x-y transition twists (its director up to "
+            f"{twist:.3g} deg out of the alignment's plane), which couples the two axes and changes the b-b element "
+            "from sample to sample, so the a-a form does not describe it; give coupling='include' (with a response "
+            "that states its matrix: to_modulator_model / to_phase_response(..., coupling='include'))"
+        )
+    aa = sample[..., 0, 0]
+    amplitude = np.abs(aa)
+    over = amplitude > 1 + AMPLITUDE_SLACK
+    if np.any(over) and amplitude_overshoot == "refuse":
+        raise ValueError(
+            f"the modulated-axis amplitude reaches {float(np.max(amplitude)):.10g} of sqrt(mirror_reflectance): "
+            f"{_overshoot_causes(cell, table)}, not a table the engine can carry "
+            "(amplitude_overshoot='clip' writes them as 1)"
+        )
+    count = int(np.unique(field.index[over]).size)
+    clipped = "" if not np.any(over) else (
+        f"; amplitude clipped to 1 at {count} sample response{'' if count == 1 else 's'}"
+        f" (largest {float(np.max(amplitude)):.10g})"
+    )
+    phase = np.angle(aa * np.conj(reference))
+    return np.clip(amplitude, 0.0, 1.0) * np.exp(1j * phase), clipped
+
+
 def _incidence(cell: Cell, polar_deg: float, azimuth_deg: float) -> Incident | None:
     """The incidence of a table: ``None`` for normal incidence (the default table, unchanged), else an
     :class:`Incident` polarized along the modulated axis (the polarization does not enter the table)."""
@@ -836,6 +890,7 @@ def subpixel_samples(
     temperature_c: float | None = None,
     voltage_step_v: float | None = None,
     director_2d: Director2D | None = None,
+    director_3d: Director3D | None = None,
 ) -> SubpixelSamples:
     """The sub-pixel field of the ``[row][column]`` level array ``gray_pattern`` of a device with this ``pitch_mm`` /
     ``fill_factor`` (those of its :func:`to_modulator_model`) at ``wavelength_nm``, with the declared inter-pixel
@@ -853,7 +908,18 @@ def subpixel_samples(
     ``director_2d`` (a :class:`~os_optics_lc.Director2D`, with ``fringing_um=0``): the transition solved instead of
     declared, by the 2D x-z director and potential of the pattern's row of pixels (:mod:`os_optics_lc.director2d`;
     the pattern varies along one axis only), each sample reflecting as its local column. The written samples, their
-    layout, grid and the engine's field entry are as for the Gaussian transition; the ``source`` names the solve."""
+    layout, grid and the engine's field entry are as for the Gaussian transition; the ``source`` names the solve.
+    ``director_3d`` (a :class:`~os_optics_lc.Director3D`, with ``fringing_um=0``): the same for a pattern that may vary
+    along both axes, by the 3D x-y-z director and potential of the pattern as a doubly periodic tile
+    (:mod:`os_optics_lc.director3d`); the samples go to the engine in the same ``SubpixelFieldV1`` layout. Its columns
+    twist, so a sample's reflection couples the two axes and its b-b element changes from sample to sample:
+    ``coupling="include"`` carries each sample's whole matrix. The a-a form (``"omit"``) holds the b-b element fixed
+    and the coupling at zero, so on this path it writes each sample's a-a element (alignment frame) against the b-b
+    element of its own pixel's level, the reference of the per-pixel table (one constant at normal incidence, where the
+    o-wave of an untwisted column does not depend on its tilt), and refuses a field whose dropped part, the largest of
+    ``|N_ab|``, ``|N_ba|`` and the change of ``N_bb`` from that reference over the samples (field, relative to
+    ``sqrt(mirror_reflectance)``), exceeds ``OMIT_TWIST_TOL`` (``1e-3``): a twisted tile then needs
+    ``coupling="include"``. An untwisted tile (a pattern uniform along the alignment's axis, a uniform one) passes."""
 
     if amplitude_overshoot not in ("refuse", "clip"):
         raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
@@ -869,11 +935,14 @@ def subpixel_samples(
     incident = _incidence(cell, polar_deg, azimuth_deg)
     field = subpixel_field(cell, drive, gray_pattern, wavelength_nm, pitch_mm=pitch_mm, fill_factor=fill_factor,
                            oversampling=oversampling, fringing_um=fringing_um, incident=incident, method=method, n_z=n_z,
-                           tol=tol, voltage_step_v=voltage_step_v, director_2d=director_2d)
-    if coupling == "omit":
+                           tol=tol, voltage_step_v=voltage_step_v, director_2d=director_2d, director_3d=director_3d)
+    if coupling == "omit" and field.director_3d is not None:
+        values, clipped = _tile_aa_values(cell, field, amplitude_overshoot)
+        form: SubpixelForm = "AA"
+    elif coupling == "omit":
         phase, amplitude, clipped = _scalar_values(cell, field.table, "ORTHOGONAL", amplitude_overshoot)
         values = (amplitude * np.exp(1j * phase))[field.index]
-        form: SubpixelForm = "AA"
+        form = "AA"
     else:
         written, _, _, _, clipped = _jones_values(cell, field.table, amplitude_overshoot)
         values = written[field.index]
@@ -882,7 +951,18 @@ def subpixel_samples(
     sx, sy = field.oversampling
     rows, columns = field.levels.shape
     row = field.director_2d
-    if row is None:
+    tile = field.director_3d
+    if tile is not None:
+        note = field.table.sampling["director_3d"]
+        gx, gy = note["electrode_gap_um"]
+        transition = (f"3D x-y-z Frank-Oseen director (K22 {decimal_text(tile.k22_pn)} pN, azimuth {tile.azimuth}) "
+                      f"and self-consistent field on a doubly periodic tile of {note['tile_pixels'][0]} x "
+                      f"{note['tile_pixels'][1]} pixels ({note['boundary']}, electrode gaps "
+                      f"{decimal_text(round(gx, 9))} x {decimal_text(round(gy, 9))} um, {tile.nodes_per_pixel} nodes "
+                      f"per pixel, n_z {tile.n_z}"
+                      + (", saddles left to both sides" if note.get("escapes") == "both" else "")
+                      + "), local-column optics per sample")
+    elif row is None:
         transition = (f"1D Frank-Oseen director per sample, n_z {n_z}, at the local RMS voltage: pixel voltages "
                       f"smoothed by a Gaussian of sigma {decimal_text(field.fringing_um)} um (a declared inter-pixel "
                       "transition, edges extended)")
@@ -895,7 +975,8 @@ def subpixel_samples(
                       + "), local-column optics per sample")
     source = (
         f"os-optics-lc {__version__} {method}; {transition}; {sx} x {sy} samples per pixel; "
-        + ("a-a element relative to the b-b element" if form == "AA" else "whole matrix in the (a_t, b_t) frame")
+        + ("whole matrix in the (a_t, b_t) frame" if form == "MATRIX" else
+           "a-a element relative to the b-b element" + ("" if tile is None else " of its own level"))
         + f"; values on a {TABLE_QUANTUM:.0e} grid"
         + ("" if voltage_step_v is None else f"; off-level voltages on a {decimal_text(voltage_step_v)} V grid")
         + ("" if incident is None else
@@ -1200,6 +1281,7 @@ __all__ = [
     "DevicePlaneField",
     "EngineSupportError",
     "JONES_RESPONSE_FIELDS",
+    "OMIT_TWIST_TOL",
     "SUBPIXEL_CONTRACT",
     "SubpixelSamples",
     "decimal_text",
