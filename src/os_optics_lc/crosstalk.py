@@ -72,6 +72,10 @@ MIN_STEP_RAD = 1e-6
 #: The largest phase change (rad) between neighbouring node columns that the unwrapped share accepts: beyond it the
 #: unwrapping is ambiguous, and the solve asks for more ``nodes_per_pixel``.
 MAX_COLUMN_STEP_RAD = 0.9 * math.pi
+#: Node columns whose modulated amplitude is below this share of the row's largest are left out of the field-phase test
+#: of :func:`pattern_efficiency` (a phase is not defined at a zero, where ``angle(x / 0)`` is ``nan``); the round-trip
+#: test still covers them.
+AMPLITUDE_FLOOR = 1e-6
 #: Voltage steps of the sweep that carries the local 1D step's branch from ``from_v`` to ``to_v`` (doubled until no
 #: step of the sweep moves the phase by more than a quarter turn).
 LOCAL_SWEEP_STEPS = 64
@@ -237,9 +241,14 @@ def _resolved(row: RowDirector, wavelength_nm: float, field: np.ndarray) -> None
     incident = _incident(row.cell)
     round_trip = np.array([_reflect(row.cell, wavelength_nm, director=row.column(i), incident=incident,
                                     method="jones")[0].phase_rad for i in range(row.s_um.size)])
+    if not (np.all(np.isfinite(field)) and np.all(np.isfinite(round_trip))):
+        raise ValueError("the row's reflected field is not finite at every node column")
     turned = np.abs(np.diff(np.append(round_trip, round_trip[0])))
-    jumps = np.abs(np.angle(np.roll(field, -1) / field))
-    worst = float(max(np.max(turned), np.max(jumps)))
+    amplitude = np.abs(field)
+    floor = AMPLITUDE_FLOOR * float(np.max(amplitude))
+    both = (amplitude > floor) & (np.roll(amplitude, -1) > floor)
+    jumps = np.abs(np.angle(np.roll(field, -1)[both] / field[both]))
+    worst = float(max(np.max(turned), np.max(jumps, initial=0.0)))
     if worst > MAX_COLUMN_STEP_RAD:
         raise ValueError(f"the phase changes by {worst:.2f} rad between neighbouring node columns: the columns are too "
                          "coarse for the pattern's transitions and its orders alias; raise nodes_per_pixel")
@@ -500,8 +509,9 @@ def pattern_efficiency(
     and the grid follow :func:`step_crosstalk`; the row is one period with a periodic boundary. As in the step
     functions, a row whose liquid-crystal round-trip phase (whole turns counted) or solved modulated phase changes by
     more than ``MAX_COLUMN_STEP_RAD`` between neighbouring node columns (the wrap-around included) raises and asks for
-    more ``nodes_per_pixel``: the columns are too coarse for the pattern's transitions, and the orders alias. That guard
-    catches under-resolution, not grid error: below it the efficiencies still converge with the grid (check a result
+    more ``nodes_per_pixel``: the columns are too coarse for the pattern's transitions, and the orders alias (columns
+    whose amplitude is below ``AMPLITUDE_FLOOR`` of the row's largest have no phase and are left out of the field's
+    test; a field that is not finite raises). That guard catches under-resolution, not grid error: below it the efficiencies still converge with the grid (check a result
     against a finer ``nodes_per_pixel`` and ``n_z``)."""
 
     options = _grid(director_2d)
@@ -569,6 +579,7 @@ def pattern_efficiency(
 
 
 __all__ = [
+    "AMPLITUDE_FLOOR",
     "GAUSSIAN_10_90",
     "EdgeTransition",
     "PatternEfficiency",

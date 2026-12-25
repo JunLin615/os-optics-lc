@@ -71,9 +71,10 @@ which columns narrower than the gap do not strictly allow: an approximation, sta
 
 Cost. The saddle-point system has three unknowns per interior node, coupled to 26 neighbours, and its sparse LU fills
 quickly with the grid: a 4 x 4 tile of 3.74 um pixels at the defaults (16 x 16 x 13 nodes, about 8.4k unknowns) with a
-1.2 um electrode gap, which the 0.94 um columns resolve, takes 10 to 32 s and about 0.8 GB single-threaded; with no gap
-(or one the grid does not resolve) 12 to 41 s, and a 1 / 5 V ECB checkerboard reaches the chart's singular direction
-after about 2 min and raises (``docs/MODEL_BOUNDARIES.md``).
+1.2 um electrode gap, which the 0.94 um columns resolve, takes 8 to 32 s and about 0.8 GB single-threaded; with no gap
+(or one the grid does not resolve) 10 to 41 s, and a 1 / 5 V ECB checkerboard reaches the chart's singular direction
+after about 100 to 115 s and raises (the range of the machines measured: times scale with the machine;
+``docs/MODEL_BOUNDARIES.md``).
 """
 
 from __future__ import annotations

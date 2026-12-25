@@ -275,13 +275,15 @@ class _Solver:
         return result, x_fit, evaluations
 
 
-def _branch_stroke(cell: Cell, wavelength_nm: float, first, last, n_z: int, tol: float) -> tuple[float, bool]:
+def _branch_stroke(cell: Cell, wavelength_nm: float, first, last, n_z: int, tol: float,
+                   directors: dict | None = None) -> tuple[float, bool]:
     """The Berreman stroke from the first to the last drive level (each ``(voltage, director)``) on the branch a
     :func:`~os_optics_lc.lookup_table` of those two levels chooses (:class:`~os_optics_lc.LookupTable`, *Branch*): each
     end's :func:`reflect` phase plus the whole turns that put it on one branch continuous in voltage, and whether that
-    branch was resolved (``False``: the per-level branches of :func:`reflect`, as before)."""
+    branch was resolved (``False``: the per-level branches of :func:`reflect`, as before). ``directors``: the
+    sampling's solved directors, shared across the evaluations of one fit (``_Branch.directors``)."""
 
-    branch = _Branch(cell, float(wavelength_nm), Incident(), "berreman", n_z, tol)
+    branch = _Branch(cell, float(wavelength_nm), Incident(), "berreman", n_z, tol, directors=directors)
     points = [branch.point(float(v), d) for v, d in (first, last)]
     turns, _ = branch.turns(points)
     phases = [p.phase + 2 * math.pi * t for p, t in zip(points, turns)]
@@ -308,10 +310,13 @@ def fit_stroke(
     With ``method="berreman"`` each modelled stroke is taken on the phase branch that a two-level
     :func:`~os_optics_lc.lookup_table` chooses (continuous in voltage where its check of the regime holds), not on each
     end level's own :func:`~os_optics_lc.reflect` branch, which behind a strong absorber or a thin metal front can be
-    whole turns off. That solves the voltages the table's check samples for every evaluated cell and wavelength (each
-    evaluation about 30 to 45 times the two end levels' reflections, so a small fit takes seconds); where no regime
-    holds, the ends keep :func:`~os_optics_lc.reflect`'s branches and the statement says so. The Jones strokes are
-    unchanged."""
+    whole turns off. That reflects, for every evaluated cell and wavelength, the voltages the table's check samples (18
+    to 40 per wavelength in the tests' cells), and solves their directors once per fit: the reduced profile depends on
+    neither the gap nor the optical indices, so a later evaluation reuses a director the sampling met before, bit for
+    bit. A first evaluation costs about 30 to 60 times the two end levels' reflections (31 to 58 times, measured on two
+    machines), a later one about two thirds of that (a two-parameter fit at three wavelengths behind the tests' strong
+    absorber: 7.4 s, against 14.8 s without the reuse); a small fit takes seconds. Where no regime holds, the ends keep
+    :func:`~os_optics_lc.reflect`'s branches and the statement says so. The Jones strokes are unchanged."""
 
     if not (math.isfinite(stroke_uncertainty_rad) and stroke_uncertainty_rad > 0):
         raise ValueError("stroke_uncertainty_rad is positive")
@@ -337,6 +342,9 @@ def fit_stroke(
     scales = np.array([PARAMETER_SCALES[n] for n in names])
 
     unresolved: set[float] = set()  # data wavelengths where a Berreman stroke kept reflect()'s per-level branches
+    # the directors the Berreman branch sampling solves: the fit changes only the gap and the optical indices, on which
+    # the reduced profile does not depend, so each (voltage, seed) is solved once per fit, not once per evaluation
+    directors: dict = {}
 
     def model(x: np.ndarray) -> np.ndarray:
         trial = _with_parameters(cell, dict(zip(names, x)))
@@ -345,7 +353,7 @@ def fit_stroke(
         for w in wavelengths:
             if method == "berreman":
                 stroke, resolved = _branch_stroke(trial, w, (drive.voltages_v[0], lo), (drive.voltages_v[-1], hi),
-                                                  n_z, tol)
+                                                  n_z, tol, directors)
                 if not resolved:
                     unresolved.add(float(w))
                 out.append(abs(stroke))

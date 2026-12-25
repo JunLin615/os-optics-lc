@@ -39,8 +39,8 @@
   director); a uniform tile is the 1D cell; a 90 deg turn of pattern and alignment turns the solution; grid
   convergence; the gradient and Hessian against finite differences; the minimum check against a dense eigensolve;
   twisted Jones against Berreman; the solved x-y field through the engine's `DEVICE_PLANE`. Cost: a 4 x 4 tile at the
-  defaults (4 nodes per pixel per axis, `n_z` 12) with a 1.2 um electrode gap takes 10 to 32 s and about 0.8 GB
-  single-threaded; with no gap (or an unresolved one) 12 to 41 s, and a high-contrast ECB checkerboard can reach the
+  defaults (4 nodes per pixel per axis, `n_z` 12) with a 1.2 um electrode gap takes 8 to 32 s and about 0.8 GB
+  single-threaded; with no gap (or an unresolved one) 10 to 41 s, and a high-contrast ECB checkerboard can reach the
   chart's singular direction after about 2 min and raise. A twisted tile's samples need `coupling="include"`: the a-a
   form (`"omit"`) takes each sample's a-a element against its own pixel's level's b-b element (one constant at normal
   incidence) and refuses a tile whose dropped coupling or change of the b-b element exceeds
@@ -182,6 +182,25 @@
 
 ### Fixed
 
+- **3D tile and fit follow-ups (#96, #91).** The a-a form's refusal on the `director_3d` path
+  (`subpixel_samples(..., coupling="omit")`) now names its cause: at oblique incidence off the alignment's plane the
+  levels' own e-o coupling in the engine's tangential frame (up to 0.23 to 0.33 of the field for a uniform VA tile at
+  10 deg), which refuses even a uniform tile, apart from the solved twist. The docs say what "untwisted" means: the
+  solved director, not the pattern's geometry (a pattern that varies only along the alignment axis passes where its
+  held azimuth is the minimum; a row across the alignment, or a VA row along its axis, twists and is refused). The
+  engine `source` of a sub-pixel field falls back to a compact, then a minimal, description of the transition where
+  the full one would pass `SOURCE_MAX_CHARS` (500); the full text is unchanged where it fits. A `director_3d` field's
+  table names each row's own pixel's level (`sampling["director_3d"]["own_level"]`), the tile's b-b reference, since
+  its sample rows' `orthogonal_phase_rad` and `retardance_rad` are against their own b-b element. `pattern_efficiency`
+  leaves columns of zero amplitude (below `AMPLITUDE_FLOOR`, `1e-6` of the largest) out of its field-phase test, where
+  `angle(0 / 0)` was `nan` and passed silently, and refuses a field that is not finite. A Berreman `fit_stroke` solves
+  each director its branch sampling meets once per fit (the reduced profile depends on neither the gap nor the
+  indices) and reuses it: the fit is unchanged bit for bit, about twice as fast (a two-parameter, 3-wavelength fit
+  behind the tests' absorber: 7.4 s against 14.8 s). Docs: the re-measured figures of the equivalence-test
+  checkerboard with its settings (dropped part 1.46, a->b power 0.90, the old form off by 0.80), the 3D tile's cost
+  range over the machines measured (8 to 32 s with a 1.2 um gap, 10 to 41 s without), the `LookupTable` cost (10 to
+  16 times its levels alone) and the Berreman fit's (about 30 to 60 times the two end levels' reflections for a first
+  evaluation).
 - **2D row, cross-talk and calibration follow-ups (#88).** `pattern_efficiency` now refuses a row whose node columns
   are too coarse for its transitions, as the step functions do: where a column's liquid-crystal round trip (its Jones
   phase, whole turns counted) or the solved modulated phase changes by more than `0.9 pi` from one column to the next,
@@ -252,7 +271,7 @@
   `n_e` Cauchy `a` from its three strokes ended at 1.548 instead of 1.680). Each stroke is now taken on the branch a
   two-level `lookup_table` chooses, continuous in voltage; where that table finds no regime the ends keep
   `reflect()`'s branches, as before, and the statement says so. A Berreman stroke whose branch needs no turn is
-  unchanged bit for bit; each Berreman fit evaluation now costs about 30 to 45 times as much (the table's sampled check solves at least 7 more directors; a 3-wavelength one-parameter fit went from 0.18 s to 7.3 s). Jones
+  unchanged bit for bit; each Berreman fit evaluation now costs about 30 to 60 times as much (the table's sampled check solves at least 7 more directors; a 3-wavelength one-parameter fit went from 0.18 s to 7.3 s). Jones
   fits (the default) are unchanged. The `LookupTable` docs and `docs/MODEL_BOUNDARIES.md` now say plainly that a
   step's midpoint check starts only where the zero's argument at its ends comes within the reach of a multiple of
   `2 pi`, so an excursion beyond both ends by more than that inside one step is not checked, and state the cost of a
