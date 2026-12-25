@@ -4,6 +4,22 @@
 
 ### Added
 
+- **Efficiency of a solved tile against a 2D target, beside the local 1D answer (#10).** `tile_efficiency(cell, drive,
+  wavelength_nm, pitch_um=..., director_3d=Director3D(k22_pn=...), levels=... or target_phase_rad=...)`
+  (`os_optics_lc.crosstalk3d`) is the tile analogue of `pattern_efficiency`: it solves one doubly periodic tile with
+  `solve_director_tile` and reads, from `tile_response`'s alignment-frame elements, the efficiency into the target order
+  `(m_x, m_y)`, the strongest parasitic orders, the a->b leak (`mean |R_ba|^2` and its strongest orders) and the
+  overlap with the target field (a vortex, a lens, a 2D blaze, a checkerboard), each beside the local 1D (ideal step)
+  answer on the same columns and `n_z` (`TileEfficiency`). The levels can be chosen from a target phase per pixel
+  (`levels_for_phase`). A resolution guard, as the row's, refuses columns too coarse for a tile's transitions (the
+  round-trip phase, whole turns counted, or the reflected Jones vector changing by more than a `0.9 pi` step between
+  neighbouring columns). Nothing else changes (default paths, tables, the engine export). Tests: a one-row tile is
+  `pattern_efficiency` on the same grid within `1e-10`; an ECB tile's overlap shortfall and leak fall toward local 1D
+  as the pitch grows (0.099 to 0.004 and 0.075 to 0.004 from 4 to 32 um), as does a VA tile's with the azimuth held,
+  while with it free a VA tile keeps a twisted state (leak 0.19 at 32 um); the orders of both outputs sum to the mirror
+  reflectance within `1e-12`; the efficiencies equal an independent 2D FFT of the `subpixel_samples(...,
+  coupling="include")` export within `2e-10`. Phase resets (a vortex's or a blaze's `2 pi` wrap) need columns finer
+  than an affordable tile's and are refused at 4 to 8 nodes per pixel. Limits: `docs/MODEL_BOUNDARIES.md`.
 - **3D director of a doubly periodic tile of pixels: x-y patterns get fringing, lateral elasticity and twist (#10).**
   `solve_director_tile(cell, voltages_v, pitch_um=..., k22_pn=..., electrode_gap_um=...)` solves the x-y-z director,
   tilt and azimuth both free, and the self-consistent potential of a tile of pixels periodic along both axes
