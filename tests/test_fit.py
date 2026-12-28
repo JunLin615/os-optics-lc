@@ -317,10 +317,12 @@ def test_a_berreman_stroke_whose_branch_needs_no_turn_is_unchanged(ecb_cell):
     assert list(fit.model_rad) == expected
 
 
-def test_a_berreman_stroke_with_no_regime_keeps_reflects_branches_and_says_so():
-    # The 25 nm silver front near critical coupling (test_layers.REGIME_DIPS): a table of its end levels has no regime
-    # between them, so the ends keep reflect()'s per-level branches (as before), and the statement says so.
+def test_a_berreman_stroke_with_unresolved_continuation_keeps_reflects_branches_and_says_so(monkeypatch):
+    # The 25 nm silver front changes regime. Force an unsafe amplitude in the continuation check.
     from test_layers import REGIME_DIPS
+    from os_optics_lc import device
+
+    monkeypatch.setattr(device, "CONTINUATION_MIN_AMPLITUDE", 2.0)
 
     cell, drive = REGIME_DIPS["silver-25"][0], DriveMap.linear(2, 0.0, 5.0)
     with pytest.warns(PhaseBranchWarning):

@@ -39,7 +39,8 @@ class LookupTable:
     are decoupled, a Berreman table puts its modulated phases on one branch continuous in voltage instead: the lowest
     voltage keeps :func:`~os_optics_lc.reflect`'s value, and every level differs from its
     :func:`~os_optics_lc.reflect` value by whole turns, by none (bit for bit) wherever those are continuous already.
-    Where they couple, every level keeps :func:`~os_optics_lc.reflect`'s value bit for bit (``"unresolved"``, below).
+    Under coupling or across changes of winding, the table instead checks the boundary determinants
+    (``"continuation"``, below).
 
     Decoupling, per level (and per voltage the table solves in between): the stack splits into the two probe channels,
     ``a`` (the alignment axis) carrying the extraordinary wave alone and ``b`` the ordinary one, when every layer's
@@ -133,43 +134,35 @@ class LookupTable:
       outside, and near critical coupling the margin oscillates with the voltage by about ``1e-4`` to ``1e-3``), and
       that matters only where the zero crosses the positive real axis.
 
-    Where any of this fails (a crossing on the wrong side or within ``BRANCH_CROSSING_SPARE``, a solved voltage coupled
-    or out of the regime, or ``BRANCH_MAX_HALVINGS`` halvings of a step, beyond those that make it short enough, not
-    getting there), the element is ``"unresolved"`` (below).
+    Turn-backs. A step can evade the endpoint reach and rest tests if the argument goes farther than the reach
+    beyond both ends and returns. A pair of crossings costs a turn only when the zero lies on opposite sides
+    of the unit circle at those crossings. Let ``d`` be the angular gap between the nearer end and the axis and
+    ``u`` the absolute wrapped change. Reaching the axis and returning then takes at least ``u + 2 d`` of travel.
+    The table also checks the midpoint when an optical estimate of the travel reaches this much. It uses the mean
+    absolute change in sublayer tilt times the round-trip birefringent phase scale ``2 k0 gap |ne-no| / cos(theta_o)``
+    (ordinary propagation angle). This extra test uses the existing directors. The estimate is a heuristic. A
+    near-zero reflection can wind even over small director changes.
 
-    What the labels guarantee. The per-level test (the Moebius map's winding, and the offset about the anchor) is exact.
-    The regime between levels rests on sampling: the table sees the zero's argument and the anchor only at the voltages
-    it solves. A ``"round_trip"`` or ``"centre"`` table can still be a whole turn off if the zero's argument or the
-    anchor turns back and forth across a multiple of ``2 pi`` between samples, on a scale finer than the refinement
-    resolves (or the anchor moves by most of a turn between two samples unseen). In particular the midpoint and
-    monotonicity check of a step starts only where the zero's argument at the step's two ends comes within the reach
-    (``BRANCH_REACH_RAD``, or the step's own change of that argument if more) of a multiple of ``2 pi``, or where the
-    anchor's rest across the step exceeds half its bound (``BRANCH_STEP_RAD / 2``): an excursion inside one step that
-    goes beyond both ends' values by more than that reach and back, with a small rest, is never checked, so a crossing
-    of the positive real axis made and undone inside it is not seen (it changes the phase only where the zero lies on
-    different sides of ``|w| = 1`` at its two crossings). The seventh review of #54 found such excursions only
-    at grazing incidence from glass (the largest 0.23 rad beyond the reach, bare ECB at 73 deg) and no table they put
-    off. Cost: the sampling solves at least ``BRANCH_MIN_STEPS - 1`` voltages between the levels, and more where it
-    refines, so a table of 2 to 4 levels costs about 10 to 16 times as much as its levels alone, director solves
-    included (a 2-level table measured up to 15 times; about 0.1 to 0.2 s behind the strong absorber of the tests), while
-    one of many levels adds few. Its phases never differ from
-    :func:`~os_optics_lc.reflect`'s except by whole turns. The labels are a strong but not absolute indication. Near
-    critical coupling (the zero close to ``|w| = 1``, a mirror reflectance close to the front's), check a coarse table
-    against a finer one of the same cell. Nothing is assumed of the zero's modulus between the voltages the table
-    solves (nor of the pole's, beyond the stack being passive).
+    Determinant continuation. When coupling or a change of winding defeats the scalar test, the table follows both
+    diagonal elements through the Berreman boundary system. With its determinant ``D`` in a fixed basis of the
+    mirror fields, the numerators are ``D R_aa`` and ``D R_bb``. Following all three phases separately exposes
+    narrow resonances where the numerator and denominator each move by about a half turn in opposite directions
+    and the ratio wraps back close to its starting value. Each step is at most the base voltage step above.
+    The director motion estimate and the change in the round-trip estimate must be at most a quarter turn.
+    Each determinant's wrapped phase changes by at most a quarter turn over the step and each half, with the
+    halves adding to the whole. Otherwise the table bisects, up to ``CONTINUATION_MAX_HALVINGS`` levels. It rejects
+    missing or non-finite factors and sampled diagonal amplitudes below ``CONTINUATION_MIN_AMPLITUDE``. This
+    continuation can cost more than the scalar check, particularly close to a field zero. For reference, the
+    scalar check on 2- to 4-level tables has measured about 10 to 16 times the cost of the levels alone.
 
-    The orthogonal element, which does not turn with the extraordinary round trip, keeps :func:`~os_optics_lc.reflect`'s
-    branch, as does every Jones table (``"reflect"``, as for a Berreman table whose mirror sublayer has degenerate modes
-    at every level). Where the test gives no regime for the whole table, an element keeps
-    :func:`~os_optics_lc.reflect`'s per-level branches bit for bit, unverified (``"unresolved"``): e and o couple at
-    some level (oblique incidence off the director's plane), the modulated element turns at some voltages and not at
-    others or its regime between levels cannot be checked (near critical coupling, or a front matched to the liquid
-    crystal), or the orthogonal element turns at some. Each such row is the value a table had before this branch rule
-    (but where the cover-phase estimate of an absorbing layer at oblique incidence, now ``Re q``, rounds differently),
-    and those branches are often continuous still; a :class:`PhaseBranchWarning` is issued where two rows neighbouring
-    in voltage then differ by more than ``pi`` (a whole turn's jump, or a phase sampled too coarsely to tell).
-    ``sampling["phase_branch"]`` records the choice per element (``"reflect"``, ``"round_trip"``, ``"centre"`` or
-    ``"unresolved"``) and whether the halvings ran out."""
+    Labels in ``sampling["phase_branch"]``. A successful scalar check gives ``"round_trip"`` or ``"centre"``.
+    A successful determinant check gives ``"continuation"`` for the modulated element and, under coupling, also
+    the orthogonal one. The decoupled orthogonal element, Jones tables and tables with degenerate mirror modes at
+    every level use ``"reflect"``. An unsafe crossing, exhausted refinement (``halvings_exhausted``) or failed
+    continuation leaves the affected phase ``"unresolved"``, with the original per-level branches. A
+    :class:`PhaseBranchWarning` flags exhaustion and unresolved jumps over ``pi`` between voltage neighbours.
+    The per-level Moebius test is exact. Every continuation between samples is numerical and can miss a turn
+    finer than the sampling resolves. Near critical coupling check a coarse table against a finer one."""
 
     wavelength_nm: float
     levels: np.ndarray
@@ -214,7 +207,7 @@ def _solve_voltages(cell: Cell, voltages: Sequence[float], n_z: int, tol: float)
 class PhaseBranchWarning(UserWarning):
     """A :func:`lookup_table` (or :func:`~os_optics_lc.subpixel_field`) kept unverified per-level phase branches that
     jump by more than ``pi`` between rows neighbouring in voltage, or stopped halving a voltage step at
-    ``BRANCH_MAX_HALVINGS`` (:class:`LookupTable`, *Branch*)."""
+    a refinement limit (:class:`LookupTable`, *Branch*)."""
 
 
 #: The largest change (rad) of the argument a table carries continuously in voltage (:class:`LookupTable`, *Branch*:
@@ -242,6 +235,12 @@ BRANCH_CROSSING_SPARE = 1e-6
 BRANCH_MIN_STEPS = 8
 BRANCH_REACH_RAD = math.pi / 8
 
+# Separate determinant continuation can resolve very narrow but nonzero minima. It never
+# continues a sample within this field amplitude of a null.
+CONTINUATION_MIN_AMPLITUDE = 1e-6
+CONTINUATION_MAX_HALVINGS = 22
+_CONTINUATION = "continuation"
+
 #: The winding (:class:`~os_optics_lc.optics._Branching`) that the branch of reflect()'s orthogonal estimate assumes:
 #: ``R_bb`` does not turn with the extraordinary round trip.
 _ORTHOGONAL_WINDING = 0
@@ -259,6 +258,10 @@ class _Unresolved(Exception):
     """The regime of a table's points cannot be checked between them (:class:`LookupTable`, *Branch*)."""
 
 
+class _UnsafeCrossing(_Unresolved):
+    """Do not overrule an observed near-null with a differently sampled path."""
+
+
 _NAN = complex("nan")
 
 
@@ -267,7 +270,7 @@ class _Point:
     """One voltage of a table: its director, :func:`reflect`'s modulated phase and round-trip estimate, the two
     elements' windings, and the modulated element's round-trip factor ``a1 / b0`` and front reflection ``a0 / b0``, its
     phase about each, its zero ``-a0 / a1`` and its zero and pole margins (:class:`~os_optics_lc.optics._Branching`);
-    ``track``, the argument carried continuously in voltage (the regime's ``anchor``), once on the table's branch."""
+    ``track``, the carried argument (the anchor or the continued modulated phase) once on the table's branch."""
 
     voltage: float
     director: DirectorProfile
@@ -282,6 +285,11 @@ class _Point:
     margin: tuple[float, float] = (math.nan, math.nan)
     coupling: tuple[float, float] = (math.nan, math.nan)
     track: float = math.nan
+    denominator: float = math.nan
+    amplitude: float = math.nan
+    orthogonal: float = math.nan
+    orthogonal_amplitude: float = math.nan
+    orthogonal_turns: int = 0
 
     @classmethod
     def of(cls, voltage: float, director: DirectorProfile, reflected) -> _Point:
@@ -290,10 +298,17 @@ class _Point:
             return cls(float(voltage), director, result.phase_rad, (None, None))
         return cls(float(voltage), director, result.phase_rad, branching.winding, branching.front[0],
                    branching.front_offset[0], branching.slope[0], branching.slope_offset[0], branching.zero[0],
-                   branching.estimate[0], branching.margin[0], branching.coupling)
+                   branching.estimate[0], branching.margin[0], branching.coupling,
+                   denominator=branching.denominator_phase, amplitude=result.amplitude,
+                   orthogonal=result.orthogonal_phase_rad, orthogonal_amplitude=result.orthogonal_amplitude)
 
-    def tracked(self, track: float) -> _Point:
-        return dataclasses.replace(self, track=track)
+    def factors(self) -> tuple[float, float, float]:
+        """Arguments of the two Cramer numerators and their common denominator."""
+        if (not all(map(math.isfinite, (self.phase, self.orthogonal, self.denominator, self.amplitude,
+                                        self.orthogonal_amplitude, self.estimate)))
+                or min(self.amplitude, self.orthogonal_amplitude) < CONTINUATION_MIN_AMPLITUDE):
+            raise _Unresolved
+        return self.phase + self.denominator, self.orthogonal + self.denominator, self.denominator
 
     def anchor(self, regime: str) -> complex:
         return self.slope if regime == _ROUND_TRIP else self.front
@@ -327,8 +342,8 @@ class _Point:
 @dataclass
 class _Branch:
     """Chooses the branch of a table's modulated phase (:class:`LookupTable`, *Branch*): in a regime (``regime``), the
-    argument of the regime's anchor carried continuously up the voltages (solving voltages in between where it moves
-    too far, or where the regime could change) plus the bounded phase about it; otherwise :func:`reflect`'s."""
+    carried argument of its anchor plus the bounded phase about it. Otherwise try the determinant phases before
+    falling back to :func:`reflect`'s per-level values."""
 
     cell: Cell
     wavelength_nm: float
@@ -347,6 +362,7 @@ class _Branch:
     #: seed's node tilts bit for bit, so a hit is the profile ``solve_director`` returns for that call; ``None``: none.
     directors: dict | None = None
     _warned: set = field(default_factory=set)
+    _continuing: bool = False
 
     def point(self, voltage: float, director: DirectorProfile) -> _Point:
         return _Point.of(voltage, director, _reflect(self.cell, self.wavelength_nm, director=director,
@@ -388,13 +404,27 @@ class _Branch:
         rest = _wrap(float(np.angle(hi.anchor(regime))) - float(np.angle(lo.anchor(regime))) - predicted)
         return predicted, rest, moved, _wrap(float(np.angle(hi.zero / lo.zero)))
 
+    def _motion(self, lo: _Point, hi: _Point) -> float:
+        """Optical scale of the director change, before signed phase changes can cancel.
+
+        Use the round-trip birefringence times the mean absolute tilt change, scaled by
+        the oblique path length in the ordinary medium. A refinement indicator, not a bound.
+        """
+        no, ne = self.cell.material.indices(self.wavelength_nm)
+        polar = self.incident.polar_deg if isinstance(self.incident, Incident) else 0.0
+        xi = self.cell.incident_index_at(self.wavelength_nm) * math.sin(math.radians(polar))
+        path = self.cell.gap_um / math.sqrt(1 - (xi / no) ** 2)
+        tilt = np.mean(np.abs(hi.director.tilt_mid_rad - lo.director.tilt_mid_rad))
+        return 4 * math.pi * abs(ne - no) * path * float(tilt) / (self.wavelength_nm * 1e-3)
+
     def change(self, lo: _Point, hi: _Point, halvings: int = 0, reach: float | None = None) -> float:
         """The continuous change of the anchor's argument from ``lo`` to ``hi`` (:class:`LookupTable`, *Branch*): the
         change its round-trip estimate predicts (none for the front reflection) plus the wrapped rest, once the step is
         short enough (at most ``1 / BRANCH_MIN_STEPS`` of the table's voltage range), resolved (that rest at most
         ``BRANCH_STEP_RAD``), the zero followed (the estimate and the zero's argument each moving by at most a quarter
         turn) and, where the zero's argument comes within ``reach`` of a multiple of ``2 pi`` (by default
-        ``BRANCH_REACH_RAD`` or its change across the step) or the rest exceeds half its bound, checked at the step's
+        ``BRANCH_REACH_RAD`` or its change across the step), the director motion suggests an excursion or the rest
+        exceeds half its bound, checked at the step's
         midpoint (the halves consistent with the whole step and the zero's argument, where it comes near, moving
         monotonically across it); every crossing of that argument through a multiple of ``2 pi`` is then solved and
         must be in the regime. Else the sum over the two halves of the voltage step, each midpoint checked to be in the
@@ -417,8 +447,13 @@ class _Branch:
         start = float(np.angle(lo.zero))
         low, high = min(start, start + turned) - reach, max(start, start + turned) + reach
         near = math.floor(high / (2 * math.pi)) >= math.ceil(low / (2 * math.pi))  # the zero's argument near 2 pi k
-        if not near and abs(rest) <= BRANCH_STEP_RAD / 2:
-            return predicted + rest
+        if not near:
+            # Reaching the nearest axis and returning requires at least the end-to-end
+            # travel plus twice the distance beyond the nearer end. No extra director solve.
+            distance = min(abs(start), abs(_wrap(start + turned)))
+            near = self._motion(lo, hi) >= abs(turned) + 2 * distance
+            if not near and abs(rest) <= BRANCH_STEP_RAD / 2:
+                return predicted + rest
         # checked at the midpoint: the anchor's rest and the zero's argument consistent, the latter, where it comes
         # near the positive real axis, also monotone
         mid = self._midpoint(lo, hi, halvings + 1)
@@ -468,6 +503,8 @@ class _Branch:
         point = self.point(voltage, self._director(voltage, seed.director))
         if not point.holds(self.regime):
             self.coupled = self.coupled or point.coupled()
+            if point.amplitude < CONTINUATION_MIN_AMPLITUDE:
+                raise _UnsafeCrossing
             raise _Unresolved
         return point
 
@@ -499,7 +536,7 @@ class _Branch:
 
         def check(point: _Point) -> None:
             if not point.spare(regime) >= BRANCH_CROSSING_SPARE:
-                raise _Unresolved
+                raise _UnsafeCrossing
 
         def offset(point: _Point) -> float:  # the zero's argument from lo's, continuous, less target
             return _wrap(float(np.angle(point.zero / lo.zero))) - target
@@ -534,46 +571,100 @@ class _Branch:
                 side = 1
         raise _Unresolved
 
-    def _turns(self, start: _Point, point: _Point) -> tuple[float, float]:
+    def _continue(self, lo: _Point, hi: _Point, depth: int = 0) -> tuple[float, float]:
+        """Follow both diagonal elements across a change of winding or coupled modes.
+
+        Track the numerator and denominator separately so a narrow resonance, with
+        opposite half turns that cancel in the wrapped ratio, is visible in each factor.
+        """
+        left, right = lo.factors(), hi.factors()
+        if lo.voltage == hi.voltage:
+            return 0.0, 0.0
+        voltage = 0.5 * (lo.voltage + hi.voltage)
+        if depth >= CONTINUATION_MAX_HALVINGS or voltage in (lo.voltage, hi.voltage):
+            self.exhausted = True
+            raise _Unresolved
+        mid = self.point(voltage, self._director(voltage, lo.director))
+        self.coupled |= mid.coupled()
+        middle = mid.factors()
+        if (abs(hi.voltage - lo.voltage) <= self.base_step and self._motion(lo, hi) <= BRANCH_EST_TURN_RAD
+                and abs(hi.estimate - lo.estimate) <= BRANCH_EST_TURN_RAD):
+            changes = []
+            for a, b, c in zip(left, middle, right):
+                first, second, whole = _wrap(b - a), _wrap(c - b), _wrap(c - a)
+                if (max(abs(first), abs(second), abs(whole)) > BRANCH_EST_TURN_RAD
+                        or abs(first + second - whole) > 1e-8):
+                    break
+                changes.append(whole)
+            else:
+                return changes[0] - changes[2], changes[1] - changes[2]
+        a, b = self._continue(lo, mid, depth + 1)
+        c, d = self._continue(mid, hi, depth + 1)
+        return a + c, b + d
+
+    def _turns(self, start: _Point, point: _Point) -> tuple[_Point, int]:
+        if self.regime == _CONTINUATION:
+            da, db = self._continue(start, point)
+            track = start.track + da
+            ortho = start.orthogonal_turns + round((start.orthogonal + db - point.orthogonal) / math.tau)
+            return dataclasses.replace(point, track=track, orthogonal_turns=ortho), round((track - point.phase) / math.tau)
         track = start.track + self.change(start, point)
-        return track, round((track + point.about(self.regime) - point.phase) / (2 * math.pi))
+        return dataclasses.replace(point, track=track), round((track + point.about(self.regime) - point.phase) / math.tau)
 
     def turns(self, points: Sequence[_Point]) -> tuple[np.ndarray, list[_Point]]:
         """Whole turns of the modulated phase that put ``points`` on the table's branch (the point of lowest voltage
         keeping :func:`reflect`'s), and the points with their ``track``."""
 
         self.plan(points)
-        turns = np.zeros(len(points))
-        if self.regime is None:
-            return turns, list(points)
+        if self.modulated == "reflect":
+            return np.zeros(len(points)), list(points)
         order = np.argsort([p.voltage for p in points], kind="stable")
         span = points[order[-1]].voltage - points[order[0]].voltage
         self.base_step = span / BRANCH_MIN_STEPS if span > 0 else math.inf
-        out = list(points)
         first = points[order[0]]
-        out[order[0]] = first.tracked(first.phase - first.about(self.regime))
-        try:
-            for prev, row in zip(order[:-1], order[1:]):
-                track, turns[row] = self._turns(out[prev], points[row])
-                out[row] = points[row].tracked(track)
-        except _Unresolved:
-            self.regime, self.modulated = None, "unresolved"
-            return np.zeros(len(points)), list(points)
-        return turns, out
+        for regime in (self.regime, _CONTINUATION):
+            if regime is None or self.exhausted:
+                continue
+            self.regime = regime
+            self._continuing = regime == _CONTINUATION
+            turns, out = np.zeros(len(points)), list(points)
+            try:
+                if regime == _CONTINUATION:
+                    first.factors()
+                    initial = first.phase
+                else:
+                    initial = first.phase - first.about(regime)
+                out[order[0]] = dataclasses.replace(first, track=initial)
+                for prev, row in zip(order[:-1], order[1:]):
+                    out[row], turns[row] = self._turns(out[prev], points[row])
+            except _UnsafeCrossing:
+                break
+            except _Unresolved:
+                continue
+            self.modulated = regime
+            if self.coupled:
+                self.orthogonal = regime
+            return turns, out
+        self.regime, self.modulated = None, "unresolved"
+        if self.coupled:
+            self.orthogonal = "unresolved"
+        return np.zeros(len(points)), list(points)
 
     def added_turns(self, known: Sequence[_Point], added: Sequence[_Point]) -> np.ndarray:
-        """Whole turns of the modulated phase that put the ``added`` points on the branch of the ``known`` ones (a
+        """Whole turns (columns a and b) that put the ``added`` points on the branch of the ``known`` ones (a
         table's, from :meth:`turns`): in increasing voltage, each added point continues from the nearest point below
         it, known or added (from the lowest known point when it lies below them all)."""
 
-        turns = np.zeros(len(added))
+        turns = np.zeros((len(added), 2))
         self._check_orthogonal(added)
+        self.coupled |= any(p.coupled() for p in added)
         if self.regime is None:
             if self.modulated == "reflect" and {p.winding[0] for p in added} != {None}:
                 self.modulated = "unresolved"  # the levels had no windings (Jones), these rows have
             return turns
-        if not all(p.holds(self.regime) for p in added):
-            self.coupled = self.coupled or any(p.coupled() for p in added)
+        if self.regime != _CONTINUATION and not all(p.holds(self.regime) for p in added):
+            if self.coupled:
+                self.orthogonal = "unresolved"
             self.modulated = "unresolved"  # those rows keep reflect()'s branches; the levels keep the regime's
             return turns
         known = sorted(known, key=lambda p: p.voltage)
@@ -586,11 +677,15 @@ class _Branch:
                 start = known[k - 1] if k else known[0]
                 if last is not None and last.voltage >= start.voltage:
                     start = last
-                track, turns[row] = self._turns(start, point)
-                last = point.tracked(track)
+                last, turns[row, 0] = self._turns(start, point)
+                turns[row, 1] = last.orthogonal_turns
         except _Unresolved:
             self.modulated = "unresolved"
-            return np.zeros(len(added))
+            if self.coupled:
+                self.orthogonal = "unresolved"
+            return np.zeros_like(turns)
+        if self.regime == _CONTINUATION and self.coupled:
+            self.orthogonal = _CONTINUATION
         return turns
 
     def finish(self, voltages: np.ndarray, phase: np.ndarray, ortho: np.ndarray) -> None:
@@ -600,7 +695,9 @@ class _Branch:
 
         order = np.argsort(voltages, kind="stable")
         if self.exhausted:
-            self._warn_once("halvings", f"a voltage step was halved BRANCH_MAX_HALVINGS ({BRANCH_MAX_HALVINGS}) times "
+            limit = (f"CONTINUATION_MAX_HALVINGS ({CONTINUATION_MAX_HALVINGS})" if self._continuing
+                     else f"BRANCH_MAX_HALVINGS ({BRANCH_MAX_HALVINGS})")
+            self._warn_once("halvings", f"a voltage step reached the refinement limit {limit} "
                             "without resolving the phase branch between its ends, so the modulated element is left "
                             "unresolved: its rows keep reflect()'s per-level branches")
         for name, element, values, why in (
@@ -608,8 +705,7 @@ class _Branch:
                  "the extraordinary phase also enters through their conversion" if self.coupled else "it turns with "
                  "the extraordinary round trip at some voltages and not at others, or could between them (near "
                  "critical coupling: the front reflection takes it over)"),
-                ("orthogonal", self.orthogonal, ortho, "it turns with the extraordinary round trip at some voltages "
-                 "(strong polarization conversion)")):
+                ("orthogonal", self.orthogonal, ortho, "the coupled phase continuation could not be verified")):
             if element == "unresolved" and len(order) > 1 and np.max(np.abs(np.diff(values[order]))) > math.pi:
                 self._warn_once(name, f"the {name} element's phase branch is not resolved: {why}, so its rows keep "
                                 "reflect()'s per-level branches, and two rows neighbouring in voltage differ by more "
@@ -665,9 +761,9 @@ def _lookup_table(cell: Cell, drive: DriveMap, wavelength_nm: float, *, levels, 
     voltage_array = np.array(voltages)
     branch = _Branch(cell, float(wavelength_nm), incident, method, n_z, tol)
     turns, points = branch.turns([_Point.of(v, profiles[v], row) for v, row in zip(voltages, rows)])
-    # an entry that needs no turn keeps its reflect() value bit for bit; the orthogonal phase always does
+    # an entry that needs no turn keeps its reflect() value bit for bit
     phase = np.array([r.phase_rad for r in results]) + 2 * math.pi * turns
-    ortho = np.array([r.orthogonal_phase_rad for r in results])
+    ortho = np.array([r.orthogonal_phase_rad + math.tau * p.orthogonal_turns for p, r in zip(points, results)])
     branch.finish(voltage_array, phase, ortho)
     table = LookupTable(
         wavelength_nm=float(wavelength_nm),

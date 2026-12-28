@@ -185,6 +185,10 @@
 
 ### Fixed
 
+- **Berreman phase continuation (#36, #91).** Coupled tables and changes of winding can now follow the phases of
+  both diagonal elements via their boundary determinants (`"continuation"`). A failed check keeps the original
+  branches and reports `"unresolved"`. The scalar check also probes possible turn-backs indicated by the director
+  change between existing samples. See `LookupTable`, *Branch* for the sampling limits.
 - **3D tile and fit follow-ups (#96, #91).** The a-a form's refusal on the `director_3d` path
   (`subpixel_samples(..., coupling="omit")`) now names its cause: at oblique incidence off the alignment's plane the
   levels' own e-o coupling in the engine's tangential frame (up to 0.23 to 0.33 of the field for a uniform VA tile at
@@ -309,26 +313,14 @@
   a `"round_trip"` or `"centre"` table can still be a whole turn off where the zero's argument or the carried argument
   turns back and forth across a multiple of `2 pi` between samples, finer than the refinement resolves; its phases
   never differ from `reflect()`'s except by whole turns, and the label is a strong but not absolute indication. Near
-  critical coupling, check a coarse table against a finer one (`LookupTable`, *Branch*). Every voltage solved must
-  also be decoupled and in the regime; a step that `BRANCH_MAX_HALVINGS` halvings do not resolve leaves the element
-  unresolved (warned). Near critical coupling, where the zero's margin oscillates with the voltage by `1e-4` to
-  `1e-3`, a table whose levels are all in one regime but whose zero leaves the disk across a crossing in between (25
-  nm silver on a mirror of reflectance 0.85, 4 levels: a margin check at the levels alone gave a stroke of -12.78
-  rad, the continuous one is -6.50) is unresolved, and so is a 2-level table in the director's plane whose zero's
-  argument has a turning point just past the positive real axis, crossing it once outside and once inside `|w| = 1`
-  (incidence from glass at 50 deg on 25 nm silver, ITO or glass near critical coupling: labelled `"round_trip"` a
-  whole turn off by the previous revision, which took the whole range as one step). Where e and o couple
-  (oblique incidence off the director's plane: the extraordinary phase then also enters the Moebius coefficients
-  through e-o conversion, so the round-trip factor or the centre can wind by about `2 pi` between levels and no
-  carried argument is safe) or no regime holds or can be checked across a table (near critical coupling), every level
-  keeps `reflect()`'s value bit for bit, unverified; a new `PhaseBranchWarning` says so where two rows neighbouring in
-  voltage then differ by more than `pi`, and where the halvings of a voltage step run out. `sampling["phase_branch"]` records
-  the choice (`"reflect"` for Jones tables, `"round_trip"`, `"centre"` or `"unresolved"`). The orthogonal phase, Jones
-  tables, every coupled table and every default payload are unchanged. Adapter users who pass `method="berreman"` with
-  an oblique incidence may now see a `PhaseBranchWarning` from `to_phase_response` or `to_modulator_model` on a coupled
-  table whose rows jump, and get the levels of a decoupled one on the continuous branch where they were whole turns off
-  before. Coupled tables keep the per-level branches, which can still be whole turns off (a bare ECB cell at 30 deg,
-  75 deg off the director's plane, 4 levels: stroke -10.886 instead of -4.603 rad, warned). **Direct `reflect()`
+  critical coupling, check a coarse table against a finer one (`LookupTable`, *Branch*).
+  When the scalar check encounters a change of winding or coupling of the ordinary and extraordinary waves,
+  the determinant check above can still resolve both phases. A four-level table with a 25 nm silver front
+  near critical coupling gives -6.50 rad (a check at the levels alone gave -12.78 rad). At 50 deg incidence
+  from glass the two crossings around a turning point are resolved for the silver, ITO and glass examples.
+  For a coupled bare ECB cell at 30 deg and 75 deg off the director's plane, a four-level table gives -4.603 rad
+  instead of -10.886 rad. A `PhaseBranchWarning` flags exhausted refinement and unresolved jumps over pi.
+  **Direct `reflect()`
   users:** the cover-phase estimate's change to `Re q` moves `reflect()`'s own phases (`phase_rad`,
   `orthogonal_phase_rad`, and so `retardance_rad`) by whole turns for absorbing covers at oblique incidence, wherever
   `Re q` differs from the old `sqrt(n^2 - xi^2)` by enough to change the rounding: a phase compared with an earlier
@@ -341,13 +333,10 @@
   was the difference of the two end levels' own `reflect()` phases, which behind a strong absorber are whole turns
   apart (an ECB cell behind a 0.3 um absorber, `k = 0.3`: 18.5 rad at 532 nm for a stroke of 0.33 rad, and a fit of
   `n_e` Cauchy `a` from its three strokes ended at 1.548 instead of 1.680). Each stroke is now taken on the branch a
-  two-level `lookup_table` chooses, continuous in voltage; where that table finds no regime the ends keep
-  `reflect()`'s branches, as before, and the statement says so. A Berreman stroke whose branch needs no turn is
-  unchanged bit for bit; each Berreman fit evaluation now costs about 30 to 60 times as much (the table's sampled check solves at least 7 more directors; a 3-wavelength one-parameter fit went from 0.18 s to 7.3 s). Jones
-  fits (the default) are unchanged. The `LookupTable` docs and `docs/MODEL_BOUNDARIES.md` now say plainly that a
-  step's midpoint check starts only where the zero's argument at its ends comes within the reach of a multiple of
-  `2 pi`, so an excursion beyond both ends by more than that inside one step is not checked, and state the cost of a
-  2- to 4-level table (about 10 to 16 times its levels alone, 0.1 to 0.2 s).
+  two-level `lookup_table` chooses. Where the table cannot verify continuation the ends keep `reflect()`'s
+  branches and the statement says so. A Berreman stroke whose branch needs no turn is unchanged bit for bit.
+  A three-wavelength one-parameter fit went from 0.18 s to 7.3 s with the extra sampling. Jones fits (the
+  default) are unchanged.
 - **`phase_only_fidelity` accepts an equal copy of `table` as `engine_table` (#58).** An `engine_table` that records
   no cell is still refused, unless it is `table` itself or an equal copy of it (the same wavelength, incidence and
   per-level arrays, bit for bit), which is the same table to the report; the check was on identity, so a copy without
