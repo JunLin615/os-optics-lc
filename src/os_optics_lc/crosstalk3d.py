@@ -18,16 +18,18 @@ field's Fourier series; the orders repeat with period ``(n_x, n_y)``). By Parsev
 mean reflected power: the mirror reflectance for a lossless cell.
 
 **Local 1D.** The same sums over the same columns with every column at its own pixel's uniform-cell response (an ideal
-step at each pixel boundary, the same ``n_z``; an untwisted uniform cell at normal incidence has no a->b leak), so the
-difference is the fringing field, the lateral elasticity and the twist alone. On these columns it differs from the
-Fourier series of the continuous pixelated field by ``prod over the axes of ((pi m / n) / sin(pi m / n))^2``.
+step at each pixel boundary, the same ``n_z``; an untwisted uniform cell at normal incidence has no a->b leak), to
+compare the effects of fringing, lateral elasticity and twist on that grid. Relative to the continuous pixelated
+field the local orders have a sampling factor ``prod over the axes of ((pi m / n) / sin(pi m / n))^2`` (about 1.053
+per axis for first order on two pixels with four nodes each).
 
 **Target.** A target phase per pixel (a vortex ``l atan2(y, x)``, a lens, a blazed 2D grating, a checkerboard; or
 none, with the levels given) gives the target field ``t = exp(i target)`` held per pixel, its own orders, and the
 overlap (fidelity) ``|mean(conj(t) R_aa)|^2 / mean(|R_aa|^2 + |R_ba|^2)``: the share of the reflected power that is in
 the target field and along ``a``, 1 for a field equal to the target up to a constant phase with no leak. For a row
 (no leak) it is :func:`~os_optics_lc.pattern_efficiency`'s overlap. A grating target (blaze, checkerboard) is read by
-its target order; a non-grating one (a vortex or a lens on one tile) by its overlap.
+its target order and a vortex or lens by its overlap with the pixel-held target. A repeated vortex tile represents
+a vortex/antivortex lattice with zero net charge per period.
 
 **Resolution guard**, as the row's: where, between neighbouring node columns along x or y (the wrap-around included),
 the liquid crystal's round-trip phase (each column's extraordinary-wave round-trip estimate, continuous in its
@@ -36,8 +38,8 @@ vector ``(R_aa, R_ba)`` changes by more than a phase step of ``MAX_COLUMN_STEP_R
 field (``2 sin(0.45 pi)`` of it: for a field of constant amplitude with no leak, as a row's, the row's test of the
 modulated phase; where the twist turns light into ``b``, ``R_aa`` alone can pass near zero, where its phase is not
 defined, and the vector stays of one length for a lossless cell), the sampled field does not resolve the transition,
-its orders alias, and the call raises and asks for more ``nodes_per_pixel``. It catches under-resolution, not grid error: below it
-the efficiencies still converge with the grid (check a result against a finer ``nodes_per_pixel`` and ``n_z``).
+its orders alias, and the call raises and asks for more ``nodes_per_pixel``. Passing the guard does not establish
+convergence. Compare the result and director state on finer grids (``nodes_per_pixel`` and ``n_z``).
 
 What this does not model: everything :mod:`os_optics_lc.director3d` does not (strong anchoring, one smooth field of
 two angles, a declared linear gap potential, RMS drive, local-column optics, a tile is one period of a periodic
@@ -55,7 +57,7 @@ from typing import Literal
 import numpy as np
 
 from .cell import Cell, DriveMap
-from .crosstalk import MAX_COLUMN_STEP_RAD, levels_for_phase
+from .crosstalk import MAX_COLUMN_STEP_RAD, _orders, levels_for_phase
 from .director import solve_director
 from .director3d import (
     Director3D,
@@ -162,13 +164,8 @@ def _spectrum(field: np.ndarray) -> np.ndarray:
     return np.abs(np.fft.fft2(field) / field.size) ** 2
 
 
-def _signed(n: int, limit: int) -> np.ndarray:
-    top = min(int(limit), (n - 1) // 2)
-    return np.arange(-top, top + 1)
-
-
 def _grid_orders(n_x: int, n_y: int, limit: tuple[int, int]) -> np.ndarray:
-    mx, my = np.meshgrid(_signed(n_x, limit[0]), _signed(n_y, limit[1]), indexing="ij")
+    mx, my = np.meshgrid(_orders(n_x, limit[0]), _orders(n_y, limit[1]), indexing="ij")
     return np.stack([mx.ravel(), my.ravel()], axis=1)
 
 
@@ -271,6 +268,7 @@ def tile_efficiency(
     default the target field's strongest order (ties: the smallest ``m_x^2 + m_y^2``, then the larger ``m_x``, then
     ``m_y``), or without a target ``(1, 0)`` (``(0, 1)`` for a one-column tile). ``max_order``: list the orders
     ``-max .. max`` along each axis (one value or an ``(x, y)`` pair; default the tile's pixels plus one along each).
+    Each axis lists distinct bins only, using the positive Nyquist order on an even grid.
     ``parasitic``: how many of the strongest other orders, and of the leak's orders, to name. A tile too coarse for its
     transitions raises (module docstring, *Resolution guard*)."""
 

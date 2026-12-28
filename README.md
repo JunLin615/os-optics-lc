@@ -287,8 +287,10 @@ such as a vortex, a lens, a 2D blaze or a checkerboard) the efficiency into the 
 parasitic orders, the a->b leak and the overlap with the target field, each beside the local 1D (ideal step) answer
 on the same columns. A one-row tile gives `pattern_efficiency`'s answers, and its orders of both outputs sum to the
 mirror reflectance. For the synthetic VA cell at 3.74 um pitch a 0 / pi checkerboard puts 0.034 into its (1, 1) order
-against 0.182 local 1D, and a 2 x 2 charge-1 vortex keeps an overlap of 0.50 against 0.999. Phase resets need columns
-finer than an affordable tile's: the call refuses columns too coarse for a tile's transitions.
+against 0.182 local 1D, and a 2 x 2 charge-1 vortex keeps an overlap of 0.50 against 0.999. Repeating the vortex
+tile gives a vortex/antivortex lattice. The overlap compares with the target held per pixel. Phase resets may
+trigger the resolution guard depending on the cell, pitch and grid. An even axis lists its Nyquist order once,
+with the positive sign.
 
 The model's limits are in [docs/MODEL_BOUNDARIES.md](https://github.com/JunLin615/os-optics-lc/blob/main/docs/MODEL_BOUNDARIES.md).
 For an 8-pixel blaze of 4 um pixels on the synthetic ECB cell of the tests, the first order falls from the
@@ -525,8 +527,29 @@ For the engine, whose `LCOS_PHASE` tables are static, `to_frame_mean_phase_respo
 each level's frame-mean reflection as an ordinary `TabulatedPhaseResponseV1` (same fields, grid, `reference`,
 incidence and `coupling` options as `to_phase_response`): the phase of the mean field and its modulus, lowered by the
 flicker. Its `source` states the largest flicker and the smallest coherent fraction. The engine then propagates the
-frame-averaged field; the time-dependent rest of the power (`1 - coherent_fraction`) is not carried, and where it goes in
-a diffraction pattern is not modelled. Not modelled either: backflow (which speeds switching and gives the optical
+frame-averaged field. That single table omits the fluctuating part of the power.
+
+For a detector that integrates **intensity**, use `os_optics_lc.engine.iter_subframe_phase_responses` at normal
+incidence (scalar Jones model, orthogonal reference). All waveforms must start together and have the same period.
+Replace the model's single wavelength table with each `frame.response` in turn, keeping the pattern fixed.
+Sum the detector intensities multiplied by `frame.weight`. For example, given an existing single-wavelength
+`model` and your own `detector_intensity` function for propagating it:
+
+```python
+from os_optics_lc.engine import iter_subframe_phase_responses
+
+intensity = sum(
+    frame.weight * detector_intensity({**model, "phase_responses": [frame.response]})
+    for frame in iter_subframe_phase_responses(cell, wdrive, wavelength_nm)
+)
+```
+
+Each table covers every gray level at the same `frame.time_s`. The caller handles time and weights outside the
+static engine contract. The iterator uses four propagation times per interval of the combined adaptive grids.
+A many-level drive can require many more propagations than levels. Check numerical sensitivity with a smaller
+`step_tol`. The per-level dynamic solve and quadrature are separate from the detector propagation.
+
+The model omits backflow (which speeds switching and gives the optical
 bounce at turn-off), the pixel's electrical response (declare finer segments to approximate a finite rise), charge-held
 analog pixels, the frequency dependence of the permittivities, ions and flexoelectricity, and the temperature
 dependence of `gamma_1` (`at_temperature` keeps it: declare it at the temperature of use). Sub-pixel fields still use

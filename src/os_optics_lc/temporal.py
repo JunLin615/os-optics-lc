@@ -51,8 +51,8 @@ What the engine can take. The os-optics ``LCOS_PHASE`` table is static. The fram
 whose field is the time average of the true field: its phase is the phase a frame-integrating measurement of the field
 sees and its modulus is lowered by the flicker (:func:`os_optics_lc.engine.to_frame_mean_phase_response` writes it as a
 table). The flickering rest (``1 - coherent_fraction`` of the power) is time dependent: a static table cannot carry it,
-and its distribution in a diffraction pattern is not modelled (each level's samples are on its own time grid). The
-frame mean is a coherent-field model, not a time-averaged intensity model: ``1 - coherent_fraction`` is power outside
+so for an intensity detector :func:`os_optics_lc.engine.iter_subframe_phase_responses` samples all levels on a
+common grid for separate static propagations at normal incidence (Jones). ``1 - coherent_fraction`` is power outside
 the frame-mean field, not lost power. Pixels that flicker in step (a uniform level, whose flicker only moves a piston)
 lose no power on an intensity detector, yet the frame-mean amplitude is lowered.
 

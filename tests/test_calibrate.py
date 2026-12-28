@@ -298,6 +298,18 @@ def _cauchy_valley_change(fit, wavelength_nm, direction):
     return float(np.max(np.abs(table(1.0) - table(-1.0)))) / 2
 
 
+def _representative_at_532(fit):
+    # The measurements fix n_e(532) alone. Roundoff in the fit can place n_e(800) below n_o (#94).
+    # Move along the exact linear degeneracy to the initial b, keeping the fitted n_e(532) and Jacobian.
+    m = fit.cell.material
+    b = fit.initial["ne_b_um2"]
+    a = m.n_e.a + (m.n_e.b_um2 - b) / 0.532**2
+    material = dataclasses.replace(m, n_e=Cauchy(a, b, m.n_e.c_um4))
+    assert material.n_e.index(532.0) == pytest.approx(m.n_e.index(532.0), abs=1e-14)
+    return dataclasses.replace(fit, cell=dataclasses.replace(fit.cell, material=material),
+                               parameters={**fit.parameters, "ne_a": a, "ne_b_um2": b})
+
+
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_rounding_level_free_directions_that_mix_are_classified_on_their_span(ecb_cell, drive64, seed):
     # Regression (#15 review): (ne_a, ne_b, eps_par, eps_perp, drive_scale) from one 532 nm ORTHOGONAL curve leaves two
@@ -331,7 +343,7 @@ def test_rounding_level_free_directions_that_mix_are_classified_on_their_span(ec
     assert "rad more" not in payload["source"] and "weak" not in payload["source"]
     # at another wavelength the dispersion's degeneracy moves the table (stated with its real change along the valley,
     # never extrapolated with a rounding sigma); the director's is still shared
-    away = table_uncertainty(fit, 800.0, levels=LEVELS)
+    away = table_uncertainty(_representative_at_532(fit), 800.0, levels=LEVELS)
     assert not away.bounded and away.exact_degeneracies == (True, True)
     (director, d_sigma, d_change, _), (dispersion, c_sigma, c_change, _) = away.unconstrained
     assert "eps_par" in director and "ne_a" in dispersion and "eps_par" not in dispersion
@@ -349,6 +361,7 @@ def test_the_dispersion_at_one_wavelength_is_exact_and_a_table_at_another_is_unb
     assert "only through n_e at the 1 measured wavelength(s)" in fit.statement
     shared = table_uncertainty(fit, 532.0, levels=LEVELS)
     assert shared.bounded and shared.exact_degeneracies == (True,) and shared.unconstrained[0][2] < 1e-11
+    fit = _representative_at_532(fit)
     broken = table_uncertainty(fit, 800.0, levels=LEVELS)
     assert not broken.bounded and broken.exact_degeneracies == (True,)
     (combination, sigma, change, _), = broken.unconstrained

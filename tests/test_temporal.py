@@ -367,6 +367,52 @@ def test_defaults_are_unchanged_by_the_temporal_model():
 # --- the engine handoff ---------------------------------------------------------------------------------------------
 
 
+def test_subframes_preserve_flicker_power_and_average_intensities():
+    from os_optics_lc.engine import iter_subframe_phase_responses
+
+    cell = ecb()
+    drive = WaveformDrive.pwm(3, 1 / 120, 3.0)
+    table = temporal_table(cell, drive, WAVELENGTH, n_z=16)
+    assert table.coherent_fraction[1] < 0.9
+    frames = list(iter_subframe_phase_responses(cell, drive, WAVELENGTH, n_z=16, validate=False))
+    times = np.array([f.time_s for f in frames])
+    weights = np.array([f.weight for f in frames])
+    assert 0 < times[0] < times[-1] < 1 / 120 and np.all(np.diff(times) > 0)
+    assert np.all(weights > 0) and weights.sum() == pytest.approx(1.0)
+    fields = np.array([[float(a) * np.exp(1j * float(p)) for a, p in
+                        zip(f.response["amplitude"], f.response["phase_rad"])] for f in frames])
+    # A uniform level with a flickering piston retains unit power. For [0, 1] the two diffraction orders
+    # average to (1 +/- Re(conj(E_0) <E_1>)) / 2 since level 0 is constant and |E_0| = |E_1| = 1.
+    assert weights @ np.abs(fields[:, 1]) ** 2 == pytest.approx(1.0, abs=1e-10)
+    mean = table.amplitude * np.exp(1j * table.retardance_rad)
+    np.testing.assert_allclose(weights @ fields, mean, atol=2e-9, rtol=0)
+    intensity = np.abs(np.fft.fft(fields[:, :2], axis=1) / 2) ** 2
+    expected = (1 + np.array([1, -1]) * (mean[0].conjugate() * mean[1]).real) / 2
+    np.testing.assert_allclose(weights @ intensity, expected, atol=2e-9, rtol=0)
+
+
+def test_subframes_constant_drive_and_period_guard():
+    from os_optics_lc.engine import iter_subframe_phase_responses, to_frame_mean_phase_response
+
+    drive = WaveformDrive((Waveform.constant(0.0, 1e-3), Waveform.constant(3.0, 1e-3)))
+    mean = to_frame_mean_phase_response(ecb(), drive, WAVELENGTH, n_z=16, validate=False)
+    for frame in iter_subframe_phase_responses(ecb(), drive, WAVELENGTH, n_z=16, validate=False):
+        for key in ("amplitude", "phase_rad"):
+            assert frame.response[key] == mean[key]
+        assert "weight" not in frame.response and "time_s" not in frame.response
+    mixed = WaveformDrive((drive.waveforms[0], Waveform.constant(3.0, 2e-3)))
+    with pytest.raises(ValueError, match="common waveform period"):
+        next(iter_subframe_phase_responses(ecb(), mixed, WAVELENGTH, validate=False))
+
+
+@engine
+def test_subframe_uses_an_ordinary_engine_table():
+    from os_optics_lc.engine import iter_subframe_phase_responses
+
+    frame = next(iter_subframe_phase_responses(ecb(), WaveformDrive.pwm(3, 1 / 120, 3.0), WAVELENGTH, n_z=16))
+    assert frame.response["kind"] == "TABLE" and len(frame.response["phase_rad"]) == 3
+
+
 @engine
 def test_frame_mean_response_of_constant_waveforms_is_the_static_table():
     from os_optics_lc.engine import to_frame_mean_phase_response, to_phase_response
