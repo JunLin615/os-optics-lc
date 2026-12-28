@@ -147,7 +147,6 @@ class Selection(unittest.TestCase):
             "fixtures": ({"tests/conftest.py": "# changed\n"}, FULL),
             "metadata": ({"pyproject.toml": "[project]\nname = 'x'\n"}, FULL),
             "unknown path": ({"tools/new.py": "\n"}, FULL),
-            "unusual name": ({"docs/a\tb.md": "\n"}, FULL),
             "test data in a subdirectory": ({"tests/data/table.json": "{}\n"}, FULL),
             "package subdirectory": ({"src/os_optics_lc/sub/x.py": "\n"}, FULL),
             "package data file": ({"src/os_optics_lc/py.typed": "\n"}, FULL),
@@ -161,6 +160,31 @@ class Selection(unittest.TestCase):
             with self.subTest(name):
                 head = self.merge(changes)
                 self.assertEqual(self.planned(head=head), expected)
+
+    @unittest.skipIf(os.name == "nt", "Windows cannot create a filename containing a tab")
+    def test_unusual_name(self):
+        head = self.merge({"docs/a\tb.md": "\n"})
+        self.assertEqual(self.planned(head=head), FULL)
+
+    def test_engine_markers(self):
+        self.before = self.commit({
+            "tests/test_extra.py": "from conftest import engine_subpixel\nfrom os_optics_lc import fit_stroke\n",
+        })
+        head = self.merge({"src/os_optics_lc/fit.py": "# changed\n"})
+        self.assertEqual(self.planned(head=head), WITH_ENGINE)
+        for marker in ("engine_jones", "engine_subpixel"):
+            head = self.merge({"tests/test_marker.py": f"from conftest import {marker}\n"})
+            self.assertEqual(self.planned(head=head), WITH_ENGINE)
+
+    def test_reexport_in_relative_import(self):
+        self.before = self.commit({"src/os_optics_lc/device.py": "from . import fit_stroke\n"})
+        head = self.merge({"src/os_optics_lc/fit.py": "# changed\n"})
+        self.assertEqual(self.planned(head=head), WITH_ENGINE)
+
+    def test_multiline_relative_import(self):
+        self.before = self.commit({"src/os_optics_lc/device.py": "from . import (\n    fit,\n)\n"})
+        head = self.merge({"src/os_optics_lc/fit.py": "# changed\n"})
+        self.assertEqual(self.planned(head=head), WITH_ENGINE)
 
     def test_open_pull_request_without_a_known_base(self):
         head = self.commit({"docs/guide.md": "prose\n"})

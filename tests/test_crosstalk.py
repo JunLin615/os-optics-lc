@@ -105,7 +105,7 @@ def test_a_blazes_efficiency_converges_to_the_local_1d_answer_as_the_pitch_grows
     levels = None
     for pitch, k in ((6.0, nodes), (12.0, 2 * nodes), (24.0, 4 * nodes)):
         result = pattern_efficiency(cell, drive, WAVELENGTH, pitch_um=pitch, target_phase_rad=BLAZE, levels=levels,
-                                    fill_factor=0.95, director_2d=_grid(k))
+                                    fill_factor=1.0, director_2d=_grid(k))
         levels = result.levels
         assert result.target_order == 1
         deficits.append(result.local_target_efficiency - result.target_efficiency)
@@ -116,7 +116,8 @@ def test_a_blazes_efficiency_converges_to_the_local_1d_answer_as_the_pitch_grows
     for values in (deficits, shortfalls):
         ratios = values[:-1] / values[1:]
         assert np.all((ratios > 1.6) & (ratios < 3.5))
-    assert deficits[-1] < 0.1
+    # Use gapless rows throughout (#92). The old ECB limit of 0.1 relied on resolving a gap only at larger pitches.
+    assert deficits[-1] < (0.13 if cell.mode == "ECB" else 0.03)
     # the column-sampled ideal step (module docstring): a little below sinc^2(1/4) = 0.8106 for a quantized blaze
     assert np.max(np.abs(np.diff(local))) < 3e-3 and 0.78 < local[-1] < 0.8106
 
@@ -130,6 +131,35 @@ def test_columns_too_coarse_for_a_transition_are_refused(drive):
         pattern_efficiency(_ecb(), drive, WAVELENGTH, pitch_um=6.0, target_phase_rad=BLAZE, fill_factor=0.95,
                            director_2d=_grid(12))
 
+
+
+def test_row_wrappers_forward_saddle_escapes(drive, monkeypatch):
+    from os_optics_lc import crosstalk
+
+    class ReachedSolver(Exception):
+        pass
+
+    def check(*args, **kwargs):
+        assert kwargs["escapes"] == "both"
+        raise ReachedSolver
+
+    monkeypatch.setattr(crosstalk, "solve_director_row", check)
+    options = dict(pitch_um=4.0, director_2d=_grid(8, escapes="both"))
+    with pytest.raises(ReachedSolver):
+        voltage_step_crosstalk(_ecb(), 0.0, 6.0, WAVELENGTH, **options)
+    with pytest.raises(ReachedSolver):
+        step_crosstalk(_ecb(), drive, WAVELENGTH, [(0, 31)], **options)
+    with pytest.raises(ReachedSolver):
+        pattern_efficiency(_ecb(), drive, WAVELENGTH, levels=[14, 20], **options)
+
+
+def test_even_row_ranks_the_nyquist_bin_once():
+    result = pattern_efficiency(_ecb(), DriveMap.linear(32, 0.0, 5.0), WAVELENGTH, pitch_um=4.0,
+                                levels=[14, 20], director_2d=Director2D(nodes_per_pixel=2, n_z=8))
+    assert result.orders.tolist() == [-1, 0, 1, 2]
+    assert result.efficiency(2) == result.efficiency(-2) > 0.05
+    assert {m for m, _, _ in result.parasitic} == {-1, 0, 2}
+    assert sum(result.solved) == pytest.approx(result.reflectance)
 
 
 def test_a_zero_amplitude_column_is_skipped_and_a_non_finite_field_is_refused(drive):

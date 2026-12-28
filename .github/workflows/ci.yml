@@ -116,15 +116,16 @@ jobs:
             local m names rc=0
             m=$(basename "$1" .py)
             case "$m" in engine|__init__) return 0 ;; esac
-            grep -qE "^[[:space:]]*from \.$m import|^[[:space:]]*from \. import .*\b$m\b|os_optics_lc\.$m\b" \
-              $(ls src/os_optics_lc/*.py | grep -vE "/(__init__|$m)\.py$") /dev/null || rc=$?
-            [ "$rc" -eq 1 ] || return 0
             # an export list over several lines is not read here: count it as reaching the engine
             ! grep -qE "^from \.$m import .*[(\\]" src/os_optics_lc/__init__.py || return 0
             names=$(sed -n "s/^from \.$m import //p" src/os_optics_lc/__init__.py | sed 's/, */|/g')
+            # A package-relative import can use a re-export. Treat multiline imports conservatively.
+            grep -qE "^[[:space:]]*from \.$m import|^[[:space:]]*from \. import .*(\b($m${names:+|$names})\b|[(\\])|os_optics_lc\.$m\b" \
+              $(ls src/os_optics_lc/*.py | grep -vE "/(__init__|$m)\.py$") /dev/null || rc=$?
+            [ "$rc" -eq 1 ] || return 0
             rc=0
             grep -qwE "os_optics_lc\.$m|from os_optics_lc import .*\b$m${names:+|$names}" \
-              $(grep -liw engine tests/*.py /dev/null) /dev/null || rc=$?
+              $(grep -liE '(^|[^[:alnum:]_])engine' tests/*.py /dev/null) /dev/null || rc=$?
             [ "$rc" -ne 1 ]
           }
           changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD)
@@ -142,7 +143,7 @@ jobs:
               tests/*/* | src/os_optics_lc/*/*) use full "$f" ;;  # a subdirectory: no rule reads it
               tests/*.py)
                 text=$(git show "$base:$f" 2>/dev/null; git show "HEAD:$f" 2>/dev/null || true)
-                if grep -qiw engine <<<"$text"; then use both "$f"; else use test "$f (no engine test)"; fi ;;
+                if grep -qiE '(^|[^[:alnum:]_])engine' <<<"$text"; then use both "$f"; else use test "$f (no engine test)"; fi ;;
               src/os_optics_lc/*.py)
                 if reaches_engine "$f"; then use both "$f"; else use test "$f (not used by the adapter or the engine tests)"; fi ;;
               *) use full "$f" ;;  # pyproject.toml, uv.lock, this workflow, and any path not named above

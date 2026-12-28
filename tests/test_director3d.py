@@ -576,19 +576,23 @@ def test_the_engine_source_falls_back_to_a_shorter_description(drive, monkeypatc
 
     # The contract's limit holds whatever the package version string's length (a development build's is longer).
     assert len(source()) <= engine.SOURCE_MAX_CHARS == 500
+    monkeypatch.setattr(engine, "__version__", "test")
     monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", 10_000)
     full = source()
     assert "saddles left to both sides" in full and "temperature 30 C" in full
     sources = {}
-    for limit in (len(full), len(full) - 1, 200):
+    for limit in (len(full), len(full) - 1, 340):
         monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", limit)
         sources[limit] = source()
     assert sources[len(full)] == full
     compact = sources[len(full) - 1]
     assert "saddles both sides" in compact and "local columns" in compact and len(compact) < len(full)
-    assert "3D x-y-z Frank-Oseen director, 1 x 1 tile;" in sources[200]  # a uniform pattern: its 1 x 1 repeat
-    assert "temperature 30 C" in sources[200]  # the other notes stay
-    monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", 150)
+    assert "3D x-y-z Frank-Oseen director, 1 x 1 tile;" in sources[340]  # a uniform pattern: its 1 x 1 repeat
+    assert "temperature 30 C" in sources[340]  # the other notes stay
+    monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", len(sources[340]) - 1)
+    with pytest.raises(ValueError, match="minimal sub-pixel source exceeds"):
+        source()
+    monkeypatch.setattr(engine, "SOURCE_MAX_CHARS", 185)
     row = subpixel_samples(_ecb(), drive, np.array([[4, 12, 8]]), WAVELENGTH, director_2d=Director2D(
         nodes_per_pixel=4, n_z=8, boundary="periodic"), **{**kw, "oversampling": (2, 1)}).source
     assert "2D x-z Frank-Oseen director across the row along X;" in row
