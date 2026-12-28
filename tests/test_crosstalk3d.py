@@ -51,6 +51,27 @@ def _grid(nodes: int, n_z: int = 8, **changes) -> Director3D:
 # ------------------------------------------------------------------------------------- 1. a y-uniform tile is the row
 
 
+@pytest.mark.parametrize("shape", [(4, 4), (9, 9), (4, 9), (9, 4)])
+def test_distinct_bins_once_per_axis(shape):
+    orders = crosstalk3d._grid_orders(*shape, (10, 10))
+    assert len(orders) == len(set(map(tuple, orders % shape))) == np.prod(shape)
+    assert crosstalk3d._grid_orders(*shape, (1, 0)).tolist() == [[-1, 0], [0, 0], [1, 0]]
+
+
+def test_even_tile_includes_nyquist_in_both_rankings():
+    result = tile_efficiency(_ecb(alignment_azimuth_deg=30.0), DriveMap.linear(32, 0.0, 5.0), WAVELENGTH,
+                             pitch_um=(4.0, 6.0), levels=[[14, 14], [20, 20]], director_3d=_grid(2))
+    assert result.orders.shape == (16, 2)
+    assert result.efficiency(0, 2, "b") == result.efficiency(0, -2, "b") > 0.01
+    assert (0, 2) in [m for m, _, _ in result.leak_orders]
+    assert (0, 2) in [m for m, _, _ in result.parasitic]
+    for ranking, spectrum in ((result.leak_orders, result.leak_spectrum), (result.parasitic, result.spectrum)):
+        expected = spectrum.copy()
+        if ranking is result.parasitic:
+            expected[result.target_order] = -1
+        np.testing.assert_allclose([value for _, value, _ in ranking], np.sort(expected.ravel())[:-5:-1])
+
+
 def test_a_tile_uniform_along_y_is_the_rows_pattern_efficiency():
     # Alignment along the pattern's axis, an ECB row whose fixed azimuth is the minimum: one row of pixels as a tile
     # (6 node columns per pixel along y too) gives the row's orders, local 1D orders and overlaps on the same grid,

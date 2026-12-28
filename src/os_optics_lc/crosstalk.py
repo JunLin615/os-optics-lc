@@ -305,9 +305,9 @@ def voltage_step_crosstalk(
     method: Method = "jones",
 ) -> StepCrosstalk:
     """The cross-talk of a step from ``from_v`` to ``to_v`` (RMS volts) on a row of ``pitch_um`` pixels with
-    ``electrode_gap_um`` gaps (module docstring). ``director_2d`` sets the grid and tolerance (``nodes_per_pixel``,
-    ``n_z``, ``tol``, ``k22_pn``; its ``electrode_gap_um`` and ``boundary`` do not apply here: the row is periodic by
-    construction). ``run_pixels``: the length of each run (default :func:`default_run_pixels`); ``lone_pixel``: also
+    ``electrode_gap_um`` gaps (module docstring). ``director_2d`` sets the grid and solver options (``nodes_per_pixel``,
+    ``n_z``, ``tol``, ``k22_pn``, ``escapes``). The row is periodic by construction and has an explicit gap, so the
+    options ``electrode_gap_um`` and ``boundary`` on the director do not apply here. ``run_pixels``: the length of each run (default :func:`default_run_pixels`); ``lone_pixel``: also
     solve the lone-pixel row."""
 
     options = _grid(director_2d)
@@ -320,7 +320,7 @@ def voltage_step_crosstalk(
     run = int(run)
     a, b = float(from_v), float(to_v)
     kw = dict(pitch_um=pitch, electrode_gap_um=float(electrode_gap_um), nodes_per_pixel=options.nodes_per_pixel,
-              n_z=options.n_z, tol=options.tol, k22_pn=options.k22_pn)
+              n_z=options.n_z, tol=options.tol, k22_pn=options.k22_pn, escapes=options.escapes)
     row = solve_director_row(cell, [a] * run + [b] * run, **kw)
     field = _modulated(row_response(row, wavelength_nm, method=method))
     k = options.nodes_per_pixel
@@ -469,8 +469,8 @@ def _spectrum(field: np.ndarray) -> np.ndarray:
 def _orders(n: int, limit: int) -> np.ndarray:
     """Signed orders ``-limit .. limit`` within the ``n`` distinct ones."""
 
-    top = min(int(limit), (n - 1) // 2)
-    return np.arange(-top, top + 1)
+    # Even grids identify both signs of the Nyquist order. Keep the positive sign once.
+    return np.arange(-min(int(limit), (n - 1) // 2), min(int(limit), n // 2) + 1)
 
 
 def levels_for_phase(cell: Cell, drive: DriveMap, wavelength_nm: float, target_phase_rad: Sequence[float], *,
@@ -505,14 +505,16 @@ def pattern_efficiency(
     chosen by :func:`levels_for_phase` on the row's ``n_z``), or both (the levels are used and the target gives the
     overlap and the target's own orders). ``target_order``: default the target field's strongest order (ties: the
     smallest ``|m|``, then the positive one), or 1 without a target. ``max_order``: list the orders ``-max_order ..
-    max_order`` (default ``P + 1``). ``parasitic``: how many of the strongest other orders to name. The electrode gap
-    and the grid follow :func:`step_crosstalk`; the row is one period with a periodic boundary. As in the step
+    max_order`` (default ``P + 1``, distinct bins only, positive Nyquist). ``parasitic``: how many of the strongest
+    other orders to name. The electrode gap and the grid follow :func:`step_crosstalk`. As in the step
     functions, a row whose liquid-crystal round-trip phase (whole turns counted) or solved modulated phase changes by
     more than ``MAX_COLUMN_STEP_RAD`` between neighbouring node columns (the wrap-around included) raises and asks for
     more ``nodes_per_pixel``: the columns are too coarse for the pattern's transitions, and the orders alias (columns
     whose amplitude is below ``AMPLITUDE_FLOOR`` of the row's largest have no phase and are left out of the field's
-    test; a field that is not finite raises). That guard catches under-resolution, not grid error: below it the efficiencies still converge with the grid (check a result
-    against a finer ``nodes_per_pixel`` and ``n_z``)."""
+    test; a field that is not finite raises). Passing this guard does not establish convergence. Refining
+    ``nodes_per_pixel`` or ``n_z`` can select a different director minimum or resolve a previously invisible
+    electrode gap. Compare the state and gap resolution along with the efficiencies. ``Director2D.escapes``
+    selects the saddle escape strategy, as for the step functions."""
 
     options = _grid(director_2d)
     pitch = float(pitch_um)
@@ -534,7 +536,7 @@ def pattern_efficiency(
             raise ValueError("target_phase_rad and levels give one value per pixel each")
     volts = np.array([drive.voltage(int(g)) for g in chosen], dtype=float)
     row = solve_director_row(cell, volts, pitch_um=pitch, electrode_gap_um=gap, nodes_per_pixel=options.nodes_per_pixel,
-                             n_z=options.n_z, tol=options.tol, k22_pn=options.k22_pn)
+                             n_z=options.n_z, tol=options.tol, k22_pn=options.k22_pn, escapes=options.escapes)
     response = row_response(row, wavelength_nm, method=method)
     field = _modulated(response)
     _resolved(row, wavelength_nm, field)

@@ -944,7 +944,8 @@ def subpixel_samples(
     incidence off the alignment's plane each level's own reflection already couples the axes in the engine's
     tangential frame (the e-o coupling the per-pixel a-a table drops too), so even a uniform tile is refused there; the
     message names that cause apart from the twist. The ``source`` falls back to a compact, then a minimal, description
-    of the transition where the full one would take it past ``SOURCE_MAX_CHARS``."""
+    of the transition where the full one would take it past ``SOURCE_MAX_CHARS``. Raises ``ValueError`` if
+    the minimal source still exceeds the limit."""
 
     if amplitude_overshoot not in ("refuse", "clip"):
         raise ValueError("amplitude_overshoot is 'refuse' or 'clip'")
@@ -1030,7 +1031,9 @@ def subpixel_samples(
 
     # the full description of the transition, else a compact or a minimal one, within the contract's limit
     candidates = [described(t) for t in transitions]
-    source = next((c for c in candidates if len(c) <= SOURCE_MAX_CHARS), candidates[-1])
+    source = next((c for c in candidates if len(c) <= SOURCE_MAX_CHARS), None)
+    if source is None:
+        raise ValueError(f"minimal sub-pixel source exceeds {SOURCE_MAX_CHARS} characters")
     return SubpixelSamples(values=values, form=form, oversampling=(sx, sy), wavelength_nm=float(wavelength_nm),
                            pixel_count=(columns, rows), pitch_mm=field.pitch_mm, fill_factor=field.fill_factor,
                            fringing_um=field.fringing_um, voltages_v=field.voltages_v, source=source,
