@@ -4,6 +4,9 @@
 
 ### Added
 
+- **Weighted sub-frame tables (#83).** `os_optics_lc.engine.iter_subframe_phase_responses` samples synchronized
+  periodic waveforms on a common time grid at normal incidence (Jones). Each response is a static engine table.
+  The caller propagates each instant separately and averages detector intensities with the supplied weights.
 - **Efficiency of a solved tile against a 2D target, beside the local 1D answer (#10).** `tile_efficiency(cell, drive,
   wavelength_nm, pitch_um=..., director_3d=Director3D(k22_pn=...), levels=... or target_phase_rad=...)`
   (`os_optics_lc.crosstalk3d`) is the tile analogue of `pattern_efficiency`: it solves one doubly periodic tile with

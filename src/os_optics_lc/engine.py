@@ -13,6 +13,8 @@ os-optics, or one without the ``MODULATOR`` contract (os-optics < 0.15), raises 
   (*Sub-pixel field* below), opt-in.
 * :func:`to_frame_mean_phase_response`: the table of a temporal (PWM / bit-plane) drive's frame-mean reflection
   (*Frame-mean field* below), opt-in.
+* :func:`iter_subframe_phase_responses`: synchronized static tables and weights for averaging intensities across
+  a frame, one propagation per instant.
 * :func:`device_plane_field`: the reflected field at the pixel centres of an os-optics modulator model for a pattern
   and an incident field, with the engine's conventions (below), and its reflected / incident power on the pixel array
   (``reflected_power_ratio``, the fill factor applied). It is what the engine's ``MODULATOR_FIELD`` ``DEVICE_PLANE``
@@ -116,8 +118,10 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
+from types import SimpleNamespace
 from typing import Literal, Sequence
 
 import numpy as np
@@ -805,6 +809,83 @@ def to_frame_mean_phase_response(
     if validate:
         payload = _contract().TabulatedPhaseResponseV1.model_validate(payload).model_dump(mode="json")
     return payload
+
+
+@dataclass(frozen=True)
+class SubframePhaseResponse:
+    """One ordinary engine table at ``time_s`` into a frame, with its share of the intensity integral."""
+
+    time_s: float
+    weight: float
+    response: dict
+
+
+def iter_subframe_phase_responses(
+    cell: Cell,
+    drive,
+    wavelength_nm: float,
+    *,
+    n_z: int = DEFAULT_N_Z,
+    tol: float = DEFAULT_TOL,
+    step_tol: float | None = None,
+    periodic_tol: float | None = None,
+    validate: bool = True,
+) -> Iterator[SubframePhaseResponse]:
+    """Stream synchronized ``TabulatedPhaseResponseV1`` payloads for one periodic frame (issue #83).
+
+    All waveforms must start together and have the same period. The 1D Jones model at normal incidence has
+    a fixed orthogonal reference. Each level's log amplitude and continuous phase are interpolated linearly
+    on its adaptive steps, as for its coherent mean. Four-point Gauss-Legendre quadrature runs on each
+    interval of the union of the steps. The cost in propagations can therefore grow with the level count.
+
+    Propagate the same pattern with each ``response`` separately and sum ``weight * intensity`` at the detector.
+    The time and weight belong to the caller. The engine sees just one ordinary static table at a time.
+    To average the field itself use :func:`to_frame_mean_phase_response`.
+    """
+
+    from .temporal import DEFAULT_PERIODIC_TOL, DEFAULT_STEP_TOL, WaveformDrive, temporal_table
+
+    if not isinstance(drive, WaveformDrive):
+        raise ValueError("drive is a WaveformDrive")
+    period = drive.waveforms[0].period_s
+    if any(not math.isclose(w.period_s, period, rel_tol=1e-12) for w in drive.waveforms):
+        raise ValueError("sub-frame tables require a common waveform period")
+    table = temporal_table(cell, drive, wavelength_nm, n_z=n_z, tol=tol,
+                           step_tol=DEFAULT_STEP_TOL if step_tol is None else step_tol,
+                           periodic_tol=DEFAULT_PERIODIC_TOL if periodic_tol is None else periodic_tol)
+    if any(np.any(~np.isfinite(r.amplitude) | (r.amplitude <= 0)) for r in table.responses):
+        raise ValueError("sub-frame interpolation requires finite positive modulated amplitudes")
+    # Normalize each accumulated time grid at its own endpoint to remove roundoff in the period.
+    levels = [(r.times_s / r.times_s[-1], r.phase_rad - r.orthogonal_phase_rad, np.log(r.amplitude))
+              for r in table.responses]
+    knots = np.unique(np.concatenate([grid for grid, _, _ in levels]))
+    # Collapse coincident boundaries from independent adaptive grids to machine precision.
+    knots = knots[np.r_[np.diff(knots) > 32 * np.finfo(float).eps, True]]
+    knots[0] = 0.0
+    nodes, weights = np.polynomial.legendre.leggauss(4)
+    contract = _contract().TabulatedPhaseResponseV1 if validate else None
+    for left, right in zip(knots[:-1], knots[1:]):
+        half = (right - left) / 2
+        for node, weight in zip(nodes, weights):
+            t = left + half * (1 + node)
+            instant = SimpleNamespace(
+                incident=table.incident,
+                retardance_rad=np.array([np.interp(t, grid, phase) for grid, phase, _ in levels]),
+                amplitude=np.exp([np.interp(t, grid, log_amp) for grid, _, log_amp in levels]),
+            )
+            columns, _ = _scalar_columns(cell, instant, "ORTHOGONAL", "refuse")
+            payload = {
+                "kind": "TABLE",
+                "wavelength_nm": decimal_text(wavelength_nm),
+                "data_kind": "INDEPENDENTLY_COMPUTED",
+                "source": (f"os-optics-lc {__version__} jones, 1D director dynamics without backflow, n_z {n_z}, "
+                           f"gamma1 {cell.material.gamma1_pa_s:.6g} Pa s, ORTHOGONAL sub-frame at "
+                           f"{period * t:.16g} s of {period:.16g} s, values on a {TABLE_QUANTUM:.0e} grid"),
+                **columns,
+            }
+            if contract is not None:
+                payload = contract.model_validate(payload).model_dump(mode="json")
+            yield SubframePhaseResponse(float(period * t), float(half * weight), payload)
 
 
 SubpixelForm = Literal["AA", "MATRIX"]
