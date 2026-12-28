@@ -364,9 +364,9 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     `reflect()` branch, which behind a strong absorber can be whole turns off. Each evaluation reflects the 18 to 40
     voltages per wavelength sampled in the absorber examples (determinant continuation can take more). Their directors
     are solved once per fit and reused bit for bit, since the reduced profile depends on neither the gap nor the indices.
-    In those examples a first evaluation
-    costs about 30 to 60 times the two end levels' reflections, a later one about two thirds of that (a small fit takes
-    seconds). Where the table cannot verify a branch the ends keep `reflect()`'s branches and the statement says so.
+    In those examples a first evaluation costs about 30 to 60 times the two end levels' reflections and a later one
+    about two thirds of that. Where the table cannot verify a branch the ends keep `reflect()`'s branches and the
+    statement says so.
   - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
     has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
     are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals. A fit
