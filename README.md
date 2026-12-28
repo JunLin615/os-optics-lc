@@ -103,16 +103,13 @@ These are the conventions of the os-optics `MODULATOR` model.
   `2 k0 n_e d`. `retardance_rad` is `phase(a) - phase(b)`. Where the extraordinary and the ordinary wave are
   decoupled (normal incidence, or incidence in the director's plane), a Berreman `lookup_table` carries the phase
   continuously in voltage instead, whole turns from that branch where the per-level rounding is off (behind a thin
-  metal front, a strongly absorbing cover or inside a high-finesse resonance; `LookupTable`, *Branch*). Where they
-  couple (off the director's plane), or the cell changes regime between voltages or its regime between them cannot be
-  checked (near critical coupling, or a front matched to the liquid crystal), it keeps the per-level branches
-  (`"unresolved"`), with a `PhaseBranchWarning` where they jump. The `"round_trip"` / `"centre"` labels rest on
-  sampling: each level's regime is tested exactly, but between levels the table checks the regime only at the voltages
-  it solves (refined where the zero of the modulated element's Moebius map nears the positive real axis), so a table
-  can still be a whole turn off where that zero or the carried argument turns back and forth across a multiple of
-  `2 pi` between samples, finer than the refinement resolves. A table's phase never differs from `reflect()`'s except
-  by whole turns, and its label is a strong but not absolute indication: near critical coupling, check a coarse table
-  against a finer one.
+  metal front, a strongly absorbing cover or inside a high-finesse resonance, `LookupTable`, *Branch*).
+  If the waves couple or the winding changes with voltage, the table follows the phases of each diagonal
+  element's numerator and the shared boundary determinant separately (`"continuation"`). This also corrects the
+  orthogonal phase under coupling. Near a field null or if refinement runs out, an unverified branch keeps the
+  per-level phases (`"unresolved"`), with a `PhaseBranchWarning` for jumps greater than pi or exhausted refinement.
+  All these checks depend on sampling between levels. A turn finer than that sampling can escape detection.
+  Near critical coupling, check a coarse table against a finer one.
 - **Power.** `power_ratio` is reflected over incident power: the plane-wave flux through the reference plane. The
   mirror is a perfect conductor scaled by `sqrt(mirror_reflectance)`, or a declared multilayer mirror
   (`Cell(..., mirror=Mirror(layers, substrate_index=..., substrate_extinction=...))`, below).
@@ -363,10 +360,11 @@ The light is a 532 nm Gaussian beam (`w = 0.15 mm`), polarized along X, off cent
     gap. A gap fit can stop in a ripple minimum. The default fit therefore uses `"jones"`. Each Berreman stroke is
     taken on the phase branch of a two-level `lookup_table` (continuous in voltage), not on each end level's own
     `reflect()` branch, which behind a strong absorber can be whole turns off. Each evaluation reflects the 18 to 40
-    voltages per wavelength that the table's check samples (in the tests' cells); their directors are solved once per
-    fit and reused bit for bit, since the reduced profile depends on neither the gap nor the indices. A first evaluation
+    voltages per wavelength sampled in the absorber examples (determinant continuation can take more). Their directors
+    are solved once per fit and reused bit for bit, since the reduced profile depends on neither the gap nor the indices.
+    In those examples a first evaluation
     costs about 30 to 60 times the two end levels' reflections, a later one about two thirds of that (a small fit takes
-    seconds). Where that table finds no regime the ends keep `reflect()`'s branches and the statement says so.
+    seconds). Where the table cannot verify a branch the ends keep `reflect()`'s branches and the statement says so.
   - **At n_e = n_o.** Strokes near zero can ask for less birefringence than a nematic of positive optical anisotropy
     has. The fit then ends at the constrained optimum on that limit, and its statement says where the uncertainties
     are one-sided: only more birefringence is admissible there, so they are not symmetric one-sigma intervals. A fit

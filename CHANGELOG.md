@@ -182,6 +182,10 @@
 
 ### Fixed
 
+- **Berreman phase continuation (#36, #91).** Coupled tables and changes of winding can now follow the phases of
+  both diagonal elements via their boundary determinants (`"continuation"`). A failed check keeps the original
+  branches and reports `"unresolved"`. The scalar check also probes possible turn-backs indicated by the director
+  change between existing samples. See `LookupTable`, *Branch* for the sampling limits.
 - **3D tile and fit follow-ups (#96, #91).** The a-a form's refusal on the `director_3d` path
   (`subpixel_samples(..., coupling="omit")`) now names its cause: at oblique incidence off the alignment's plane the
   levels' own e-o coupling in the engine's tangential frame (up to 0.23 to 0.33 of the field for a uniform VA tile at

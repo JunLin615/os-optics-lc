@@ -323,7 +323,7 @@ def test_a_coarse_table_halves_its_voltage_steps_to_the_branch_of_a_fine_one(cov
 # levels. The table carries the round-trip factor a1 / b0, which has no resonance, and takes the resonance from each
 # level's own bounded offset: the stroke does not depend on the levels, and is reflect()'s where reflect()'s per-level
 # branches are right. Oblique incidence in the director's plane (GT_IN_PLANE), where e and o are decoupled: off it the
-# extraordinary phase also enters through e-o conversion, and the table claims no branch (see the coupled tests).
+# extraordinary phase also enters through e-o conversion, and the table tracks each determinant separately (see the coupled tests).
 GT_CELL = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=20.0,
                cover_layers=(Layer(2.35, 0.633 / 4 / 2.35), Layer(1.46, 0.633 / 4 / 1.46)) * 4, incident_index=1.0)
 GT_IN_PLANE = GT_CELL.alignment_azimuth_deg
@@ -448,32 +448,26 @@ def test_subpixel_rows_between_levels_follow_the_round_trip_behind_silver():
     np.testing.assert_allclose(table.phase_rad[order], reference, rtol=0, atol=1e-9)
 
 
-def test_a_coupled_table_behind_a_thin_metal_keeps_reflects_branch_and_warns():
-    # A thin metal front at 25 deg off the director's plane: the tilted director couples e and o, so no branch is
-    # claimed (reflect()'s branches, which jump here, and a warning); in the plane the same cell is round_trip (above).
+def test_a_coupled_table_behind_a_thin_metal_corrects_the_jumps():
     cell = REFLECTING_THROUGH["thin-metal"]
     incident = Incident((1, 0), polar_deg=25.0)
-    with pytest.warns(PhaseBranchWarning, match="modulated element's phase branch is not resolved"):
-        table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
-    assert table.sampling["phase_branch"]["modulated"] == "unresolved"
-    for row, director in enumerate(table.directors):
-        assert table.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman",
-                                               incident=incident).phase_rad
+    table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    assert table.sampling["phase_branch"]["modulated"] == "continuation"
+    np.testing.assert_allclose(table.phase_rad, _continuous_phase(cell, incident, table.voltages_v, 0.1),
+                               rtol=0, atol=1e-9)
+    last = reflect(cell, WAVELENGTH, director=table.directors[-1], method="berreman", incident=incident)
+    assert table.phase_rad[-1] - last.phase_rad == pytest.approx(math.tau)
 
 
-def test_a_decoupled_table_near_critical_coupling_keeps_reflects_branch_where_the_regime_changes():
-    # In the director's plane at 25 deg, a lossy low-index cover on a weak mirror: the front reflection outweighs the
-    # attenuated round trip up to about 4.3 V and no longer above, so a table across 4.3 V has no regime (reflect()'s
-    # branches, which jump here, and a warning), while a table below it is "centre" and continuous.
+def test_a_decoupled_table_continues_across_a_change_of_regime():
+    # The front outweighs the round trip below 4.3 V, the round trip wins above it.
     cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, mirror_reflectance=0.4,
                 cover_layers=(Layer(1.0, 0.3, "lossy", extinction=0.3),), incident_index=1.0)
     incident = Incident((1, 0), polar_deg=25.0)
-    with pytest.warns(PhaseBranchWarning, match="modulated element's phase branch is not resolved"):
-        across = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
-    assert across.sampling["phase_branch"]["modulated"] == "unresolved"
-    for row, director in enumerate(across.directors):
-        assert across.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman",
-                                                incident=incident).phase_rad
+    across = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    assert across.sampling["phase_branch"]["modulated"] == "continuation"
+    np.testing.assert_allclose(across.phase_rad, _continuous_phase(cell, incident, across.voltages_v, 0.1),
+                               rtol=0, atol=1e-9)
     below = lookup_table(cell, DriveMap.linear(8, 0.0, 4.2), WAVELENGTH, method="berreman", incident=incident)
     assert below.sampling["phase_branch"]["modulated"] == "centre"
     np.testing.assert_allclose(below.phase_rad, _continuous_phase(cell, incident, below.voltages_v, 0.005, step=0.1),
@@ -498,26 +492,24 @@ REGIME_DIPS = {
 
 
 @pytest.mark.parametrize("name", sorted(REGIME_DIPS))
-def test_a_regime_dip_between_levels_leaves_the_table_unresolved(name):
+def test_a_regime_dip_between_levels_switches_to_determinant_continuation(name):
     from os_optics_lc import device
     from os_optics_lc.optics import _reflect
 
     cell, levels, by_levels, stroke = REGIME_DIPS[name]
     drive = DriveMap.linear(levels, 0.0, 5.0)
-    with pytest.warns(PhaseBranchWarning, match="modulated element's phase branch is not resolved"):
-        table = lookup_table(cell, drive, WAVELENGTH, method="berreman")
-    assert table.sampling["phase_branch"] == {"modulated": "unresolved", "orthogonal": "reflect",
+    table = lookup_table(cell, drive, WAVELENGTH, method="berreman")
+    assert table.sampling["phase_branch"] == {"modulated": "continuation", "orthogonal": "reflect",
                                               "halvings_exhausted": False}
     points = [device._Point.of(v, d, _reflect(cell, WAVELENGTH, director=d, method="berreman"))
               for v, d in zip(table.voltages_v, table.directors)]
     assert all(p.holds(by_levels) for p in points)  # the levels alone are all in one regime
     for row, director in enumerate(table.directors):
         single = reflect(cell, WAVELENGTH, director=director, method="berreman")
-        assert table.phase_rad[row] == single.phase_rad
         assert table.orthogonal_phase_rad[row] == single.orthogonal_phase_rad
     reference = _continuous_phase(cell, Incident((1, 0)), table.voltages_v, 0.02, step=0.3)
     assert reference[-1] - reference[0] == pytest.approx(stroke, abs=1e-3)
-    assert abs(table.stroke_rad - stroke) > 6  # reflect()'s per-level branches are whole turns off
+    np.testing.assert_allclose(table.phase_rad, reference, rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize("step_rad", [None, math.pi])
@@ -543,15 +535,15 @@ def test_an_index_matched_front_leaves_the_regime_between_two_levels_far_from_it
         return device._Point.of(voltage, director, _reflect(cell, WAVELENGTH, director=director, method="berreman"))
 
     table = lookup_table(cell, DriveMap.linear(2, 2.0, 4.2), WAVELENGTH, method="berreman")
-    assert table.sampling["phase_branch"] == {"modulated": "unresolved", "orthogonal": "reflect",
+    assert table.sampling["phase_branch"] == {"modulated": "continuation", "orthogonal": "reflect",
                                               "halvings_exhausted": False}
     ends = [point(v) for v in table.voltages_v]
     assert all(p.holds("centre") and p.spare("centre") > 1 for p in ends)
     assert abs(ends[1].estimate - ends[0].estimate) < math.pi
     inside = point(3.4)
     assert inside.winding[0] == 1 and inside.margin[0] > 0.3  # the zero well inside |w| < 1
-    for row, director in enumerate(table.directors):
-        assert table.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman").phase_rad
+    np.testing.assert_allclose(table.phase_rad, _continuous_phase(cell, Incident(), table.voltages_v, 0.05),
+                               rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize("reflectance, regime, stroke", [(0.85182, "round_trip", -12.783), (0.85002, "centre", -0.217)])
@@ -593,6 +585,9 @@ def test_the_regime_check_solves_the_crossing_of_the_zero(dip_at, labelled):
     sampled, crossing = [], []
 
     class Model(device._Branch):
+        def _motion(self, lo, hi):
+            return 0.0
+
         def _solve(self, voltage, seed):
             sampled.append((voltage, bool(crossing)))
             point = at(voltage)
@@ -618,6 +613,39 @@ def test_the_regime_check_solves_the_crossing_of_the_zero(dip_at, labelled):
     assert any(solving for _, solving in sampled)  # the crossing at pi V solved
 
 
+def test_turn_back_beyond_the_endpoint_reach_only_probes_large_director_motion():
+    # Both ends are 0.55 rad from the axis (> pi/8), with zero change and zero anchor rest.
+    # A 0.75 rad excursion and return can hide two crossings, the first outside the unit disk.
+    from os_optics_lc import device
+
+    cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, incident_index=1.52)
+    low, high = (solve_director(cell, v, n_z=16) for v in (0., 5.))
+    sampled = []
+
+    def point(voltage, director):
+        angle = 0.55 - 3 * voltage * (1 - voltage)
+        outside = 0.2 < voltage < 0.6
+        return device._Point(voltage, director, 0., (int(not outside), 0), slope=1.0, slope_offset=0.,
+                             zero=cmath.rect(1.1 if outside else 0.9, angle), estimate=0.,
+                             margin=(-0.1 if outside else 0.1, 1.), coupling=(0., 0.))
+
+    class Model(device._Branch):
+        def _solve(self, voltage, seed):
+            sampled.append(voltage)
+            p = point(voltage, high)
+            if not p.holds(self.regime):
+                raise device._Unresolved
+            return p
+
+    branch = Model(cell, WAVELENGTH, Incident(polar_deg=73.), "berreman", 16, 1e-10, regime="round_trip")
+    lo, hi = point(0., low), point(1., high)
+    assert branch._motion(lo, hi) > 2 * 0.55
+    assert branch.change(lo, point(1., low)) == 0.0 and not sampled
+    with pytest.raises(device._Unresolved):
+        branch.change(lo, hi)
+    assert sampled == [0.5]
+
+
 # Sixth review: incidence from glass at 50 deg in the director's plane (decoupled), near critical coupling, 2 levels.
 # The round-trip estimate has a turning point, so the zero's argument has a smooth extremum, here just past 0: the zero
 # crosses the positive real axis twice, once outside |w| = 1 and once inside, and the continuous phase is a whole turn
@@ -632,8 +660,8 @@ TURNING_POINTS = {
 
 @pytest.mark.parametrize("name", sorted(TURNING_POINTS))
 @pytest.mark.parametrize("min_steps", [None, 1])
-def test_a_turning_point_of_the_zeros_argument_past_the_axis_is_not_labelled(name, min_steps, monkeypatch):
-    # Never labelled a turn off: unresolved here (a sample inside the turn-back is out of the regime), reflect()'s rows.
+def test_a_turning_point_of_the_zeros_argument_past_the_axis_counts_both_crossings(name, min_steps, monkeypatch):
+    # A sample inside the turn-back is out of the regime. The determinant phases resolve its two crossings.
     # Also with the table's range taken as one step (min_steps 1): the midpoint check finds the turn-back.
     from os_optics_lc import device
 
@@ -644,16 +672,8 @@ def test_a_turning_point_of_the_zeros_argument_past_the_axis_is_not_labelled(nam
                 mirror_reflectance=reflectance)
     incident = Incident((1, 0), polar_deg=50.0)
     table = lookup_table(cell, DriveMap.linear(2, 0.0, high), WAVELENGTH, method="berreman", incident=incident)
-    branch = table.sampling["phase_branch"]
-    if branch["modulated"] == "round_trip":  # labelled: then on the continuous branch
-        assert table.stroke_rad == pytest.approx(continuous, abs=1e-3)
-    else:
-        assert branch["modulated"] == "unresolved"
-        for row, director in enumerate(table.directors):
-            assert table.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman",
-                                                   incident=incident).phase_rad
-        assert abs(table.stroke_rad - continuous) == pytest.approx(2 * math.pi, abs=1e-3)  # reflect()'s: a turn off
-    assert branch["modulated"] == "unresolved"  # as it is now
+    assert table.sampling["phase_branch"]["modulated"] == "continuation"
+    assert table.stroke_rad == pytest.approx(continuous, abs=1e-3)
 
 
 def test_reflects_rounding_is_off_by_whole_turns_behind_silver():
@@ -738,7 +758,7 @@ def test_branch_winding_and_circle_match_a_sweep_of_the_mirror(cell, polar, wind
             assert np.max(np.abs(np.angle(swept[:, 0] / branching.centre[0]))) < math.pi / 2
 
 
-def test_a_table_that_changes_regime_between_voltages_keeps_reflects_branch_and_warns(monkeypatch):
+def test_a_table_with_a_null_between_voltages_keeps_reflects_branch_and_warns(monkeypatch):
     # Where the modulated element turns with the round trip at some voltages and not at others (near critical
     # coupling), no branch continuous in voltage is told: reflect()'s branches, a note in the table, and a warning when
     # two neighbouring rows then differ by more than pi.
@@ -746,14 +766,14 @@ def test_a_table_that_changes_regime_between_voltages_keeps_reflects_branch_and_
 
     of = device._Point.of
 
-    def forced(voltage, director, reflected):  # as if 2 V turned with the round trip
+    def forced(voltage, director, reflected):  # a change of winding and a field null at a midpoint
         point = of(voltage, director, reflected)
-        return dataclasses.replace(point, winding=(1, 0)) if voltage == 2.0 else point
+        return dataclasses.replace(point, winding=(1, 0), amplitude=0.0) if voltage == 2.0 else point
 
     monkeypatch.setattr(device._Point, "of", staticmethod(forced))
     incident = Incident((1, 0), polar_deg=40.0)
     with pytest.warns(PhaseBranchWarning, match="modulated element's phase branch is not resolved"):
-        table = lookup_table(ABSORBED, DriveMap.linear(3, 0.0, 4.0), WAVELENGTH, method="berreman", incident=incident)
+        table = lookup_table(ABSORBED, DriveMap.linear(2, 0.0, 4.0), WAVELENGTH, method="berreman", incident=incident)
     assert table.sampling["phase_branch"] == {"modulated": "unresolved", "orthogonal": "reflect",
                                               "halvings_exhausted": False}
     for row, director in enumerate(table.directors):
@@ -763,12 +783,12 @@ def test_a_table_that_changes_regime_between_voltages_keeps_reflects_branch_and_
 
 def test_a_coupled_lossless_table_that_changes_regime_keeps_reflects_branch_silently(recwarn):
     # Off the director's plane at 40 deg the tilted director couples e and o (and the modulated element of a bare cell
-    # is handed between the extraordinary and the ordinary path): unresolved, but reflect()'s branches move by less
+    # is handed between the extraordinary and the ordinary path). The continuation agrees with reflect(), which moves less
     # than pi between levels here, so no warning.
     cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=30.0)
     incident = Incident((0.6, 0.8j), polar_deg=40.0)
     table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
-    assert table.sampling["phase_branch"]["modulated"] == "unresolved"
+    assert table.sampling["phase_branch"]["modulated"] == "continuation"
     assert np.max(np.abs(np.diff(table.phase_rad))) < math.pi
     for row, director in enumerate(table.directors):
         single = reflect(cell, WAVELENGTH, director=director, method="berreman", incident=incident)
@@ -793,8 +813,7 @@ def test_a_reflective_cover_on_a_weak_mirror_is_front_dominated_too():
 
 # Off the director's plane at oblique incidence a tilted director couples e and o: the extraordinary phase also enters
 # the modulated element through e-o conversion, so its anchors (the round-trip factor, the front reflection) can wind
-# between levels. Such tables claim no branch: "unresolved", every row reflect()'s per-level value bit for bit (main's
-# table), a warning only where neighbouring rows differ by more than pi.
+# between levels. Continue the boundary determinants rather than either scalar anchor.
 COUPLED = {
     # an ITO-coated VA cell at 50 deg, 75 deg off the director's plane (4 levels): continuous stroke +6.606 rad
     "ito-va": (Cell(negative_material(), gap_um=3.0, mode="VA", pretilt_deg=88.0, alignment_azimuth_deg=75.0,
@@ -808,13 +827,11 @@ COUPLED = {
 @pytest.mark.parametrize("name", sorted(COUPLED))
 def test_a_coupled_table_keeps_reflects_branch_where_it_is_continuous(name):
     # Both were labelled resolved and a whole turn off before the coupling test (strokes +0.323 and +0.002 rad). The
-    # continuous phase rises by more than pi between two levels here, so the kept branches warn although they are right.
+    # continuous phase rises by more than pi between two levels. No unresolved-phase warning is warranted.
     cell, polar, levels, stroke = COUPLED[name]
     incident = Incident((1, 0), polar_deg=polar)
-    with pytest.warns(PhaseBranchWarning, match="e and o couple"):
-        table = lookup_table(cell, DriveMap.linear(levels, 0.0, 5.0), WAVELENGTH, method="berreman",
-                             incident=incident)
-    assert table.sampling["phase_branch"] == {"modulated": "unresolved", "orthogonal": "unresolved",
+    table = lookup_table(cell, DriveMap.linear(levels, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    assert table.sampling["phase_branch"] == {"modulated": "continuation", "orthogonal": "continuation",
                                               "halvings_exhausted": False}
     for row, director in enumerate(table.directors):
         single = reflect(cell, WAVELENGTH, director=director, method="berreman", incident=incident)
@@ -826,20 +843,68 @@ def test_a_coupled_table_keeps_reflects_branch_where_it_is_continuous(name):
     assert table.stroke_rad == pytest.approx(stroke, abs=1e-3)
 
 
-def test_a_coupled_table_whose_per_level_branches_jump_warns():
-    # A bare ECB cell at 30 deg, 75 deg off the director's plane, 4 levels: reflect()'s levels 2 and 3 are a turn
-    # below the continuous phase (stroke -10.886 instead of -4.603 rad); unresolved, kept, and warned.
+def test_a_coupled_table_corrects_both_diagonals_and_retardance():
+    # The bare ECB's per-level modulated phase ends a turn low and its orthogonal phase a turn high.
     cell = Cell(positive_material(), gap_um=3.0, mode="ECB", pretilt_deg=2.0, alignment_azimuth_deg=75.0,
                 incident_index=1.0)
     incident = Incident((1, 0), polar_deg=30.0)
+    table = lookup_table(cell, DriveMap.linear(4, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    assert table.sampling["phase_branch"]["modulated"] == "continuation"
+    assert table.stroke_rad == pytest.approx(-4.603, abs=1e-3)
+    # Independently unwrap both direct fields on a grid finer than a half turn per sample.
+    fine = [reflect(cell, WAVELENGTH, voltage_v=v, method="berreman", incident=incident)
+            for v in np.linspace(0, 5, 97)]
+    for field, key in ((table.phase_rad, "phase_rad"), (table.orthogonal_phase_rad, "orthogonal_phase_rad")):
+        raw = np.array([getattr(r, key) for r in fine])
+        reference = np.unwrap(raw)
+        assert np.max(np.abs(np.diff(reference))) < math.pi / 2
+        assert abs(reference[-1] - raw[-1]) == pytest.approx(math.tau)
+        np.testing.assert_allclose(field, reference[::32], rtol=0, atol=1e-9)
+    np.testing.assert_array_equal(table.retardance_rad, table.phase_rad - table.orthogonal_phase_rad)
+
+
+def test_unsafe_scalar_crossing_is_not_overruled_by_resampling(monkeypatch):
+    from os_optics_lc import device
+
+    # This scalar branch is normally verified with a small margin. Demand a larger one here.
+    cell = dataclasses.replace(REGIME_DIPS["silver-25"][0], mirror_reflectance=0.85182)
+    monkeypatch.setattr(device, "BRANCH_CROSSING_SPARE", 0.1)
     with pytest.warns(PhaseBranchWarning, match="modulated element's phase branch is not resolved"):
-        table = lookup_table(cell, DriveMap.linear(4, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+        table = lookup_table(cell, DriveMap.linear(4, 0., 5.), WAVELENGTH, method="berreman")
     assert table.sampling["phase_branch"]["modulated"] == "unresolved"
+
+
+def test_coupled_subpixel_rows_keep_both_table_branches():
+    from os_optics_lc import subpixel_field
+
+    cell = Cell(positive_material(), gap_um=3., mode="ECB", pretilt_deg=2., alignment_azimuth_deg=75.,
+                incident_index=1.)
+    incident = Incident((1, 0), polar_deg=30.)
+    drive = DriveMap.linear(4, 0., 5.)
+    table = subpixel_field(cell, drive, np.array([[0, 3]]), WAVELENGTH, pitch_mm=(0.004, 0.004),
+                           oversampling=(2, 1), fringing_um=2., incident=incident, method="berreman", n_z=16).table
+    assert len(table.levels) > 4 and table.sampling["phase_branch"]["orthogonal"] == "continuation"
+    ref = lookup_table(cell, DriveMap.table(tuple(table.voltages_v)), WAVELENGTH,
+                       method="berreman", incident=incident, n_z=16)
+    np.testing.assert_allclose(table.phase_rad, ref.phase_rad, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(table.orthogonal_phase_rad, ref.orthogonal_phase_rad, rtol=0, atol=1e-9)
+
+
+def test_a_coupled_continuation_stops_at_the_halving_limit(monkeypatch):
+    from os_optics_lc import device
+
+    cell, polar, levels, _ = COUPLED["gt4-va"]
+    incident = Incident((1, 0), polar_deg=polar)
+    monkeypatch.setattr(device, "CONTINUATION_MAX_HALVINGS", 1)
+    with pytest.warns(PhaseBranchWarning) as caught:
+        table = lookup_table(cell, DriveMap.linear(levels, 0., 5.), WAVELENGTH, method="berreman", incident=incident)
+    assert any("CONTINUATION_MAX_HALVINGS" in str(w.message) for w in caught)
+    assert table.sampling["phase_branch"] == {"modulated": "unresolved", "orthogonal": "unresolved",
+                                              "halvings_exhausted": True}
     for row, director in enumerate(table.directors):
-        assert table.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman",
-                                               incident=incident).phase_rad
-    reference = _continuous_phase(cell, incident, table.voltages_v, 0.01)
-    assert np.round((table.phase_rad - reference) / (2 * math.pi)).astype(int).tolist() == [0, 0, -1, -1]
+        single = reflect(cell, WAVELENGTH, director=director, method="berreman", incident=incident)
+        assert table.phase_rad[row] == single.phase_rad
+        assert table.orthogonal_phase_rad[row] == single.orthogonal_phase_rad
 
 
 def test_coupling_is_rounding_where_e_and_o_decouple_and_large_where_they_do_not():

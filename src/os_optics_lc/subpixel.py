@@ -342,8 +342,8 @@ def subpixel_field(
         results = [r for r, _ in rows]
         # the extra voltages' phases on the levels' branch (LookupTable, *Branch*)
         turns = branch.added_turns(level_points, [_Point.of(v, profiles[float(v)], row) for v, row in zip(extra, rows)])
-        phase = np.array([r.phase_rad for r in results]) + 2 * math.pi * turns
-        ortho = np.array([r.orthogonal_phase_rad for r in results])
+        phase = np.array([r.phase_rad for r in results]) + 2 * math.pi * turns[:, 0]
+        ortho = np.array([r.orthogonal_phase_rad for r in results]) + 2 * math.pi * turns[:, 1]
         index[off] = drive.levels + np.searchsorted(extra, voltages[off])
         table = _extend(levels_table, extra, results, tuple(profiles[float(v)] for v in extra), phase, ortho,
                         branch.note())

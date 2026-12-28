@@ -93,10 +93,8 @@ class ReflectionResult:
       on its principal branch ``(-pi, pi]``, the extraordinary wave's within ``pi`` of it (a whole-turn convention:
       the light a dielectric mirror sends back has not crossed all its layers). Each phase is rounded to its estimate
       on its own, so behind a thin metal front, a strongly absorbing cover or a high-finesse stack the phases of
-      neighbouring voltages can be whole turns apart; where the
-      extraordinary and the ordinary wave are decoupled (normal incidence, or incidence in the director's plane), a
-      Berreman :func:`~os_optics_lc.lookup_table` puts its levels on one branch continuous in voltage where its
-      sampled check of the regime holds (:class:`~os_optics_lc.LookupTable`, *Branch*).
+      neighbouring voltages can be whole turns apart. A Berreman :func:`~os_optics_lc.lookup_table` puts its levels
+      on one branch continuous in voltage where its sampled phase checks succeed (:class:`~os_optics_lc.LookupTable`, *Branch*).
     * ``amplitude`` / ``orthogonal_amplitude``: ``|R_aa|`` / ``|R_bb|``; ``cross_amplitude``: ``max(|R_ab|, |R_ba|)``.
     * ``power_ratio``: reflected / incident power (plane-wave flux through the reference plane).
     * ``stokes``: ``(S0, S1, S2, S3)`` of ``field`` in the device frame, ``S3 = 2 Im(conj(E_x) E_y)`` (``S1 > 0``:
@@ -226,7 +224,7 @@ class _Branching:
     ``coupling`` (:func:`_coupling`): how far the stack is from splitting exactly into the two probe channels, ``a``
     with the mirror's extraordinary wave and ``b`` with the ordinary one, in the layers and in that mode; 0 where it
     splits (normal incidence, or the director in the plane of incidence and the probes along and across it), NaN where
-    not computed."""
+    not computed. ``denominator_phase`` is the argument of the boundary determinant in a fixed mirror basis."""
 
     winding: tuple[int, int] | None = None
     centre: tuple[complex, complex] | None = None
@@ -239,6 +237,7 @@ class _Branching:
     front_offset: tuple[float, float] | None = None
     estimate: tuple[float, float] | None = None
     coupling: tuple[float, float] = (math.nan, math.nan)
+    denominator_phase: float = math.nan  # phase of the boundary determinant in a fixed mirror basis
 
 
 #: The largest coupling (:func:`_coupling`) between the two probe channels with which a table takes the extraordinary
@@ -292,7 +291,8 @@ def _log_ratio(x: complex, y: complex) -> float:
 
 
 def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra_up: np.ndarray, pec_row: np.ndarray,
-             probes: np.ndarray, estimate: tuple[float, float], coupling: tuple[float, float]) -> _Branching:
+             probes: np.ndarray, estimate: tuple[float, float], coupling: tuple[float, float],
+             denominator_phase: float) -> _Branching:
     """The :class:`_Branching` of the two elements ``R_jj = -p_j^T X[2:] p_j`` (``X = system^-1 down`` = ``solved``,
     ``p_j`` the columns of ``probes``) under the rank-one change ``system(w) = system + (w - 1) u v^T`` that multiplies
     the mirror's extraordinary reflection by ``w`` (``u = transfer @ extra_up``, ``v`` = ``pec_row`` on the first two
@@ -325,7 +325,8 @@ def _e_sweep(system: np.ndarray, solved: np.ndarray, transfer: np.ndarray, extra
         fronts.append(front)
         front_offsets.append(float(np.angle(alpha / front)) if front != 0 and cmath.isfinite(front) else math.nan)
     return _Branching(tuple(windings), tuple(centres), tuple(offsets), tuple(slopes), tuple(slope_offsets),
-                      tuple(margins), tuple(zeros), tuple(fronts), tuple(front_offsets), estimate, coupling)
+                      tuple(margins), tuple(zeros), tuple(fronts), tuple(front_offsets), estimate, coupling,
+                      denominator_phase)
 
 
 def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incident: Incident, *,
@@ -410,8 +411,16 @@ def _berreman(cell: Cell, director: DirectorProfile, wavelength_nm: float, incid
     # a declared mirror's rho[e] (from both downgoing modes; from the extraordinary one alone where decoupled)
     extra_up, mirror_row = ((math.sqrt(cell.mirror_reflectance) * v_up[:, e_col], pec[e_col]) if rho is None
                             else (v_up[:, e_col], rho[e_col]))
+    # The first two columns of system use an arbitrary basis (eigenvector signs and order can jump).
+    # Normalize to unit downgoing tangential E for the scaled conductor, or to the fixed admitted
+    # fields for a stack: bottom @ amplitudes[:2] == admitted. Only the determinant phase is needed.
+    def det_phase(m):
+        sign, _ = np.linalg.slogdet(m)
+        return cmath.phase(sign) if sign else math.nan
+
+    denominator = det_phase(system) + (-det_phase(v_down[:2]) if rho is None else det_phase(amplitudes[:2]))
     return matrix, a_est, b_est, cos_inc, rot, _e_sweep(system, np.linalg.solve(system, down), transfer, extra_up,
-                                                        mirror_row, rot.T @ axis, (a_est, b_est), coupling)
+                                                        mirror_row, rot.T @ axis, (a_est, b_est), coupling, denominator)
 
 
 def _mirror_fields(mirror: Mirror, k0: float, xi: float) -> tuple[np.ndarray, list[np.ndarray]]:

@@ -315,17 +315,14 @@ def test_a_table_over_a_mirror_stack_follows_the_continuous_phase(name, waveleng
     assert not [w for w in recwarn if issubclass(w.category, PhaseBranchWarning)]
 
 
-def test_a_coupled_table_over_a_mirror_stack_claims_no_branch():
-    # Off the director's plane the tilted director couples e and o (and the stack's s / p split is not a / b): every
-    # row keeps reflect()'s branch.
+def test_a_coupled_table_over_a_mirror_stack_follows_the_field():
     cell = TABLE_CELLS["weak"]
     incident = Incident((1, 0), polar_deg=25.0, azimuth_deg=60.0)
-    with pytest.warns(PhaseBranchWarning, match="not resolved"):
-        table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
-    assert table.sampling["phase_branch"]["modulated"] == "unresolved"
-    for row, director in enumerate(table.directors):
-        assert table.phase_rad[row] == reflect(cell, WAVELENGTH, director=director, method="berreman",
-                                               incident=incident).phase_rad
+    table = lookup_table(cell, DriveMap.linear(16, 0.0, 5.0), WAVELENGTH, method="berreman", incident=incident)
+    assert table.sampling["phase_branch"] == {"modulated": "continuation", "orthogonal": "continuation",
+                                              "halvings_exhausted": False}
+    np.testing.assert_allclose(table.phase_rad, _continuous_phase(cell, incident, table.voltages_v, 0.1),
+                               rtol=0, atol=1e-9)
 
 
 def test_a_jones_table_over_a_mirror_stack_is_on_the_berreman_branch():

@@ -308,14 +308,15 @@ def fit_stroke(
     the gap nor the optical indices). ``stroke_uncertainty_rad`` only sets the identifiability statement.
 
     With ``method="berreman"`` each modelled stroke is taken on the phase branch that a two-level
-    :func:`~os_optics_lc.lookup_table` chooses (continuous in voltage where its check of the regime holds), not on each
+    :func:`~os_optics_lc.lookup_table` chooses (continuous in voltage where its phase checks succeed), not on each
     end level's own :func:`~os_optics_lc.reflect` branch, which behind a strong absorber or a thin metal front can be
     whole turns off. That reflects, for every evaluated cell and wavelength, the voltages the table's check samples (18
-    to 40 per wavelength in the tests' cells), and solves their directors once per fit: the reduced profile depends on
-    neither the gap nor the optical indices, so a later evaluation reuses a director the sampling met before, bit for
-    bit. A first evaluation costs about 30 to 60 times the two end levels' reflections (31 to 58 times, measured on two
+    to 40 per wavelength in the absorber examples, potentially more for determinant continuation). Directors are
+    solved once per fit. The reduced profile depends on neither the gap nor the optical indices, so a later
+    evaluation reuses a director the sampling met before, bit for bit. In the absorber examples a first evaluation
+    costs about 30 to 60 times the two end levels' reflections (31 to 58 times, measured on two
     machines), a later one about two thirds of that (a two-parameter fit at three wavelengths behind the tests' strong
-    absorber: 7.4 s, against 14.8 s without the reuse); a small fit takes seconds. Where no regime holds, the ends keep
+    absorber: 7.4 s, against 14.8 s without the reuse); a small fit takes seconds. Where continuation fails, the ends keep
     :func:`~os_optics_lc.reflect`'s branches and the statement says so. The Jones strokes are unchanged."""
 
     if not (math.isfinite(stroke_uncertainty_rad) and stroke_uncertainty_rad > 0):
@@ -432,9 +433,9 @@ def fit_stroke(
     if unresolved:
         lines.append(
             "With method='berreman' the stroke's phase branch was not resolved at "
-            f"{', '.join(f'{w:g}' for w in sorted(unresolved))} nm for some evaluated cell (lookup_table, *Branch*: no "
-            "regime between the end levels, e.g. near critical coupling), so there each end level kept reflect()'s "
-            "per-level branch and the stroke can be whole turns off."
+            f"{', '.join(f'{w:g}' for w in sorted(unresolved))} nm for some evaluated cell (lookup_table, *Branch*: "
+            "unverified continuation between the end levels, e.g. near critical coupling), so there each end level "
+            "kept reflect()'s per-level branch and the stroke can be whole turns off."
         )
     if "gap_um" in names and len(names) > 1:
         lines.append(
