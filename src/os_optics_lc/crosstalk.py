@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from numbers import Real
 from typing import Sequence
 
 import numpy as np
@@ -470,7 +471,57 @@ def _orders(n: int, limit: int) -> np.ndarray:
     """Signed orders ``-limit .. limit`` within the ``n`` distinct ones."""
 
     # Even grids identify both signs of the Nyquist order. Keep the positive sign once.
-    return np.arange(-min(int(limit), (n - 1) // 2), min(int(limit), n // 2) + 1)
+    return np.arange(-min(limit, (n - 1) // 2), min(limit, n // 2) + 1)
+
+
+def _integer(value, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be an integer")
+    try:
+        integer = int(value)
+        if integer != value:
+            raise ValueError(f"{name} must be an integer")
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} must be an integer") from None
+    return integer
+
+
+def _target_phase(value, message: str) -> np.ndarray:
+    try:
+        raw = np.asarray(value, dtype=object)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(message) from None
+    if raw.ndim != 1 or raw.size == 0:
+        raise ValueError(message)
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, Real):
+            raise ValueError(message)
+    try:
+        phase = raw.astype(float)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(message) from None
+    if not np.isfinite(phase).all():
+        raise ValueError(message)
+    return phase
+
+
+def _levels(value, drive: DriveMap, message: str) -> np.ndarray:
+    try:
+        raw = np.asarray(value, dtype=object)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(message) from None
+    if raw.ndim != 1 or raw.size == 0:
+        raise ValueError(message)
+    integer_levels = []
+    for item in raw:
+        try:
+            integer = _integer(item, message)
+        except ValueError:
+            raise ValueError(message) from None
+        if not 0 <= integer < drive.levels:
+            raise ValueError(message)
+        integer_levels.append(integer)
+    return np.asarray(integer_levels, dtype=int)
 
 
 def levels_for_phase(cell: Cell, drive: DriveMap, wavelength_nm: float, target_phase_rad: Sequence[float], *,
@@ -478,9 +529,9 @@ def levels_for_phase(cell: Cell, drive: DriveMap, wavelength_nm: float, target_p
     """The drive level whose retardance relative to level 0 is nearest (modulo ``2 pi``) to each target phase, from a
     :func:`~os_optics_lc.lookup_table` on ``n_z``."""
 
+    target = _target_phase(target_phase_rad, "target_phase_rad holds one finite phase per pixel")
     table = lookup_table(cell, drive, wavelength_nm, n_z=n_z, tol=tol, method=method)
     relative = table.retardance_rad - table.retardance_rad[0]
-    target = np.asarray(target_phase_rad, dtype=float)
     distance = np.abs((relative[None, :] - target[:, None] + math.pi) % (2 * math.pi) - math.pi)
     return np.argmin(distance, axis=1)
 
@@ -521,17 +572,21 @@ def pattern_efficiency(
     if not (math.isfinite(pitch) and pitch > 0):
         raise ValueError("pitch_um must be positive")
     gap = _gap(options, pitch, fill_factor)
-    target = None if target_phase_rad is None else np.asarray(target_phase_rad, dtype=float)
-    if target is not None and (target.ndim != 1 or target.size == 0 or not np.all(np.isfinite(target))):
-        raise ValueError("target_phase_rad holds one finite phase per pixel of the period")
+    target = None if target_phase_rad is None else _target_phase(
+        target_phase_rad, "target_phase_rad holds one finite phase per pixel of the period")
+    if target_order is not None:
+        target_order = _integer(target_order, "target_order")
+    if max_order is not None:
+        max_order = _integer(max_order, "max_order")
+        if max_order < 0:
+            raise ValueError("max_order is an integer >= 0")
     if levels is None:
         if target is None:
             raise ValueError("give the period's levels, or a target_phase_rad to choose them from")
         chosen = levels_for_phase(cell, drive, wavelength_nm, target, n_z=options.n_z, method=method)
     else:
-        chosen = np.asarray([int(g) for g in levels], dtype=int)
-        if chosen.ndim != 1 or chosen.size == 0 or np.any(chosen < 0) or np.any(chosen >= drive.levels):
-            raise ValueError(f"levels holds one level in [0, {drive.levels}) per pixel of the period")
+        chosen = _levels(levels, drive,
+                         f"levels holds one integer level in [0, {drive.levels}) per pixel of the period")
         if target is not None and target.size != chosen.size:
             raise ValueError("target_phase_rad and levels give one value per pixel each")
     volts = np.array([drive.voltage(int(g)) for g in chosen], dtype=float)
@@ -562,7 +617,6 @@ def pattern_efficiency(
             best = np.max(strength)
             ties = candidates[strength >= best * (1 - 1e-9)]
             target_order = int(sorted(ties.tolist(), key=lambda m: (abs(m), -m))[0])
-    target_order = int(target_order)
 
     listed = _orders(n, (chosen.size + 1) if max_order is None else max_order)
     others = [m for m in _orders(n, n // 2).tolist() if (m - target_order) % n != 0]

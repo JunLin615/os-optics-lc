@@ -285,6 +285,61 @@ def test_step_crosstalk_reads_levels_and_the_gap_from_the_fill_factor(drive):
     assert math.isnan(result.lone_pixel_share) and result.lone_row is None
 
 
+def test_discrete_inputs_are_validated_before_solving(drive, monkeypatch):
+    from os_optics_lc import crosstalk
+
+    def not_reached(*args, **kwargs):
+        raise AssertionError("a discrete-input check reached the physics")
+
+    monkeypatch.setattr(crosstalk, "lookup_table", not_reached)
+    monkeypatch.setattr(crosstalk, "solve_director_row", not_reached)
+    cell = _va()
+    kw = dict(pitch_um=3.74, director_2d=_grid(2))
+    for levels in ([-0.25, 0.9], [0, 1.75], [0, math.nan], [0, math.inf], [0, 1 + 2j],
+                   [0, np.complex128(1 + 2j)], [0, 10**100], [0, 2**53 + 1]):
+        with pytest.raises(ValueError, match="levels holds"):
+            pattern_efficiency(cell, drive, WAVELENGTH, levels=levels, **kw)
+    for target_order in (0.99, math.nan, math.inf, np.complex128(1 + 2j), True):
+        with pytest.raises(ValueError, match="target_order"):
+            pattern_efficiency(cell, drive, WAVELENGTH, levels=[0, 1], target_order=target_order, **kw)
+    for max_order in (-1, 0.99, math.nan, math.inf, np.complex128(1 + 2j), True):
+        with pytest.raises(ValueError, match="max_order"):
+            pattern_efficiency(cell, drive, WAVELENGTH, levels=[0, 1], max_order=max_order, **kw)
+    for target in ([0.0, math.nan], [0.0, math.inf], [], [0.0, np.complex128(1 + 2j)], [[0.0, 1.0]]):
+        with pytest.raises(ValueError, match="target_phase_rad holds"):
+            levels_for_phase(cell, drive, WAVELENGTH, target, n_z=N_Z)
+        with pytest.raises(ValueError, match="target_phase_rad holds"):
+            pattern_efficiency(cell, drive, WAVELENGTH, target_phase_rad=target, **kw)
+
+
+def test_exact_large_order(drive):
+    result = pattern_efficiency(
+        _va(),
+        drive,
+        WAVELENGTH,
+        pitch_um=4.0,
+        levels=[0., 1.],
+        target_order=2**53 + 1,
+        max_order=0,
+        director_2d=_grid(2),
+    )
+
+    assert result.target_order == 2**53 + 1
+    assert result.orders.tolist() == [0]
+    assert result.target_efficiency == result.efficiency(1)
+
+
+def test_integer_levels_keep_signed_orders_and_the_positive_nyquist(drive):
+    # Integer-valued levels, an explicit negative order and an even grid's positive Nyquist order remain valid.
+    result = pattern_efficiency(_va(), drive, WAVELENGTH, pitch_um=4.0, levels=[0, 1], target_order=-1,
+                                max_order=2, director_2d=_grid(2))
+    assert result.levels.tolist() == [0, 1]
+    assert result.voltages_v.tolist() == [drive.voltage(0), drive.voltage(1)]
+    assert result.target_order == -1
+    assert result.orders.tolist() == [-1, 0, 1, 2]
+    assert result.efficiency(2) == result.efficiency(-2)
+
+
 def test_arguments_are_checked(drive):
     cell = _va()
     with pytest.raises(ValueError, match="levels"):
