@@ -190,13 +190,23 @@ The interface, both sides:
 | Phase | `exp(-i omega t)`. A pixel multiplies the modulated component by `amplitude exp(+i phase)`. A table entry is the phase relative to the orthogonal axis (`reference="ORTHOGONAL"`, default) or to level 0 (`"LEVEL_0"`). | The same sign. The orthogonal axis is reflected with phase 0. |
 | Polarization | Jones vectors `(E_x, E_y)` in the device frame. The modulated axis is `alignment_azimuth_deg`. | `field_x` / `field_y` in the device frame. `field_a` / `field_b` are the components along the modulated axis and across it. |
 | Field normalization | Relative to the incident field, normalized to an ideal mirror. The field includes `sqrt(mirror_reflectance)`. | Relative: the incident beam has unit power on the region's pixels (pixel area `pitch^2`). The field never includes the reflectance. |
-| Fill factor | Not in the field. `DevicePlaneField.reflected_power_ratio` is `fill * sum abs(E_out)^2 / sum abs(E_in)^2` over the pixels. | Not in the field. It enters the power as `sum abs(E)^2 a_x a_y` with `a = pitch sqrt(fill)` per axis (`delivered_relative_power`). |
+| Fill factor | `DevicePlaneField.reflected_power_ratio` is `fill * sum abs(E_out)^2 / sum abs(E_in)^2` over the samples. | It sets the active width `pitch sqrt(fill)` per axis and multiplies the irradiance-weighted efficiency once. |
 | Power | `reflected_power_ratio` is reflected power over the power incident on the pixel array. | `delivered_relative_power x reflectance`, equal to `delivered_power_W / incident_power_on_array_W` when both are known. |
 
-So `device_plane_field(model, pattern, E_in, wavelength).field[np.ix_(rows, columns)]` equals the engine's `DEVICE_PLANE`
-field times `sqrt(reflectance)` when `E_in` is the run's beam at the pixel centres. For a beam with its waist on the
-device at normal incidence, `E_in` is the source's Jones vector in the device frame times `exp(-r^2 / w^2)`,
-normalized to unit power on the region's pixels.
+To compare `device_plane_field(model, pattern, E_in, wavelength).field[np.ix_(rows, columns)]` with `DEVICE_PLANE`
+times `sqrt(reflectance)`, match the incident field as well as the coordinates. For the normally incident Gaussian
+in the equivalence tests, both Engine builds normalize by the power of the centre samples of `exp(-r^2 / w^2)` over
+the reported region. They differ in which amplitude multiplies the source Jones vector after that normalization.
+
+- The CI pin (`e3a0f7d`) uses the point samples.
+- The aperture-integrating Engine (`07a4740`) evaluates its truncated Legendre expansion at each centre. For this
+  beam the expansion stops at total degree two. The omitted power fraction is below `1e-10`, yet the reconstructed
+  amplitude differs from the point samples by about `8.6e-8` of peak. The tests independently project the Gaussian
+  over the active aperture of each pixel or sub-pixel sample.
+
+Both builds identify as 0.19.0. The integrating Engine weights delivered power by mean irradiance over each active
+aperture. A centre field alone does not determine that mean. The power ratios coincide for a lossless phase pattern
+but can differ for spatially varying loss.
 
 **Is the phase-only table enough?** The engine contract takes only the modulated-axis table above, so it drops
 whatever couples the two axes or changes the orthogonal axis. `phase_only_fidelity(cell, table)` says how much that is

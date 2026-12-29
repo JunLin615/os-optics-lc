@@ -15,22 +15,20 @@ reopened (``load_run``) and analysed (``RunResults.modulator_field``, analysis `
      pixel centres, ``x = (c - (Nx - 1) / 2) pitch``, ``y = ((Ny - 1) / 2 - r) pitch`` (row 0 at +Y). The engine reports
      the illuminated region (``roi_beam_radii`` beam radii around the beam) with the original ``rows`` / ``columns``
      indices; the library fields are indexed with them.
-   * **Incident field.** The engine samples the run's TEM00 beam at the pixel centres (``exp(-r^2 / w^2)``, its waist on
-     the device: no curvature; normal incidence: no tilt) and scales it to unit power on the region's pixels (pixel
-     area ``pitch^2``). The library side is given that field: the same Gaussian (the source's waist radius and position,
-     stated in the Project) normalized the same way, times the source's Jones vector in the device frame ((1, 0): the
-     source polarization along X, the device unrotated).
+   * **Incident field.** Both engines normalize the TEM00 beam by the power of its centre samples on the region
+     (pixel area ``pitch^2``). The pinned engine uses these samples directly. With aperture integration, DEVICE_PLANE
+     evaluates the retained aperture expansion at each centre. We compute that projection independently for the
+     Project's Gaussian (``_incident``, waist on the device, normal incidence) and supply the same field to the
+     library and adapter, polarized along device X.
    * **Phase and polarization.** ``exp(-i omega t)``; Jones vectors ``(E_x, E_y)`` in the device frame; the modulated
      axis ``a`` at the cell's alignment azimuth (30 deg: the x-polarized beam has both components). The tables are
      referenced to the orthogonal axis (``to_phase_response`` default), and the direct library field uses
      ``phase_reference="ORTHOGONAL"``: the engine reflects the orthogonal axis with phase 0.
    * **Reflectance.** The engine's device-plane field is relative (it never includes the reflectance); the library's
      includes ``sqrt(mirror_reflectance)``. The engine field times ``sqrt(reflectance)`` is compared.
-   * **Fill factor.** Neither field includes it: both are the field on the active aperture of each pixel. The engine
-     counts it in its power (``sum |E|^2 a_x a_y``, ``a = pitch sqrt(fill)`` per axis: ``delivered_relative_power``); the
-     adapter's :attr:`~os_optics_lc.engine.DevicePlaneField.reflected_power_ratio` multiplies by it. So reflected over
-     incident power on the array from the library equals the engine's ``delivered_relative_power x reflectance`` and
-     ``delivered_power_W / incident_power_on_array_W``.
+   * **Fill factor.** It sets the active aperture width (``pitch sqrt(fill)``) and multiplies the power ratio once.
+     The engine with aperture integration weights local efficiencies by mean aperture irradiance, the adapter by
+     sample irradiance. These give the same ratio for the lossless phase patterns, even when the fields differ.
 
    Tolerance: the engine's document rounds a map to ``1e-9`` of its largest value and scalars to 12 significant digits,
    the tables are written on a ``1e-9`` grid (a pixel's field moves by at most ``5e-10``) and the direct library field
@@ -184,10 +182,41 @@ def _quantity(doc: dict, quantity_id: str) -> dict:
     return next(q for q in doc["quantities"] if q["quantity_id"] == quantity_id)
 
 
-def _gaussian(x_mm: np.ndarray, y_mm: np.ndarray) -> np.ndarray:
-    """The beam's field amplitude on the face: 1/e^2 intensity radius ``WAIST_MM`` about ``BEAM_XY_MM``, flat phase."""
+def _incident(x_mm, y_mm, oversampling=(1, 1)):
+    """Return the incident Jones field on a mesh, normalized on the specified region's centre samples."""
 
-    return np.exp(-((x_mm - BEAM_XY_MM[0]) ** 2 + (y_mm - BEAM_XY_MM[1]) ** 2) / WAIST_MM**2)
+    kernel = importlib.import_module("os_optics.results.modulator_field")
+
+    sx, sy = oversampling
+    dx, dy = x_mm - BEAM_XY_MM[0], y_mm - BEAM_XY_MM[1]
+    power = np.sum(np.exp(-2 * (dx / WAIST_MM)**2)) * np.sum(np.exp(-2 * (dy / WAIST_MM)**2))
+    norm = math.sqrt(float(power) * PITCH_MM**2 / (sx * sy))
+
+    # Both builds report 0.19.0. Only the integrating engine specifies an aperture moment tolerance.
+    if not hasattr(kernel, "APERTURE_MOMENT_RTOL"):
+        def point_samples(x, y):
+            r2 = (x - BEAM_XY_MM[0])**2 + (y - BEAM_XY_MM[1])**2
+            return (np.exp(-r2 / WAIST_MM**2) / norm)[..., None] * SOURCE_JONES
+
+        return point_samples
+
+    # For both grids here the least total degree meeting the 1e-10 power criterion is two. At the centre
+    # all odd terms vanish, leaving (0,0), (2,0), (0,2). The Gaussian separates, so integrate each axis
+    # independently. P2's contribution at zero is 5 P2(0) P2(t) = 5 (1 - 3t²) / 4 in the aperture mean.
+    nodes, weights = np.polynomial.legendre.leggauss(10)
+
+    def axis(offset, samples):
+        half = PITCH_MM * math.sqrt(FILL) / (2 * samples)
+        values = np.exp(-((offset[:, None] + half * nodes) / WAIST_MM)**2)
+        return values @ (weights / 2), values @ (weights * 5 * (1 - 3 * nodes**2) / 8)
+
+    def projected(x, y):
+        x0, x2 = axis(x[0] - BEAM_XY_MM[0], sx)
+        y0, y2 = axis(y[:, 0] - BEAM_XY_MM[1], sy)
+        envelope = np.outer(y0, x0) + np.outer(y0, x2) + np.outer(y2, x0)
+        return (envelope / norm)[..., None] * SOURCE_JONES
+
+    return projected
 
 
 # ------------------------------------------------------------------------------------------------ 1. direct vs adapter vs engine
@@ -233,13 +262,11 @@ def test_direct_library_adapter_and_engine_device_plane_fields_agree(tmp_path, l
     assert rows[0] > 0 and columns[0] > 0 and rows[-1] < PIXELS[1] - 1 and columns[-1] < PIXELS[0] - 1  # (a true crop)
     region = np.ix_(rows, columns)
 
-    # The incident field of the engine: the beam sampled at the pixel centres, unit power on the region's pixels.
-    envelope = _gaussian(*np.meshgrid(x_all[columns], y_all[rows]))
-    norm = math.sqrt(float(np.sum(envelope**2)) * PITCH_MM * PITCH_MM)
-    incident = (envelope / norm)[..., None] * SOURCE_JONES
+    beam = _incident(x_all[columns], y_all[rows])
+    incident = beam(*np.meshgrid(x_all[columns], y_all[rows]))
 
     direct = pattern_field(lc_cell, drive16, pattern[region], incident, WAVELENGTH_NM, phase_reference="ORTHOGONAL").field
-    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES, WAVELENGTH_NM)
+    adapter = device_plane_field(model, pattern, beam, WAVELENGTH_NM)
     reflectance = float(model["reflectance"])
     engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
 
@@ -307,11 +334,10 @@ def test_included_reflection_matrix_fields_agree_with_the_engine(tmp_path, drive
     rows, columns = np.asarray(plane["rows"]), np.asarray(plane["columns"])
     region = np.ix_(rows, columns)
     x_all, y_all = pixel_centres_mm(PIXELS, (PITCH_MM, PITCH_MM))
-    envelope = _gaussian(*np.meshgrid(x_all[columns], y_all[rows]))
-    norm = math.sqrt(float(np.sum(envelope**2)) * PITCH_MM * PITCH_MM)
-    incident = (envelope / norm)[..., None] * SOURCE_JONES
+    beam = _incident(x_all[columns], y_all[rows])
+    incident = beam(*np.meshgrid(x_all[columns], y_all[rows]))
 
-    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES, WAVELENGTH_NM)
+    adapter = device_plane_field(model, pattern, beam, WAVELENGTH_NM)
     assert adapter.matrix is not None
     reflectance = float(model["reflectance"])
     engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
@@ -335,18 +361,16 @@ FRINGING_UM = 1.5
 
 
 def _sample_region(plane: dict, oversampling: tuple[int, int]):
-    """The engine region's sample indices (``[sample row][sample column]`` of the whole device) and its incident field
-    at the samples: the beam sampled at the sample centres, unit power on the region (each sample ``pitch / s`` of the
-    pitch cell per axis), times the source's Jones vector."""
+    """Indices and incident field on the engine's region, the beam callable and the full sample axes."""
 
     sx, sy = oversampling
     rows, columns = np.asarray(plane["rows"]), np.asarray(plane["columns"])
     sample_rows = (rows[:, None] * sy + np.arange(sy)[None, :]).ravel()
     sample_columns = (columns[:, None] * sx + np.arange(sx)[None, :]).ravel()
     x_all, y_all = sample_centres_mm(PIXELS, (PITCH_MM, PITCH_MM), FILL, oversampling)
-    envelope = _gaussian(*np.meshgrid(x_all[sample_columns], y_all[sample_rows]))
-    norm = math.sqrt(float(np.sum(envelope**2)) * (PITCH_MM / sx) * (PITCH_MM / sy))
-    return np.ix_(sample_rows, sample_columns), (envelope / norm)[..., None] * SOURCE_JONES, norm, (x_all, y_all)
+    x, y = x_all[sample_columns], y_all[sample_rows]
+    beam = _incident(x, y, oversampling)
+    return np.ix_(sample_rows, sample_columns), beam(*np.meshgrid(x, y)), beam, (x_all, y_all)
 
 
 @engine_subpixel
@@ -364,7 +388,7 @@ def test_subpixel_field_device_plane_agrees_with_the_engine(tmp_path, lc_cell, d
     results = _run(tmp_path, model, pattern, subpixel=samples)
     doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
     plane = doc["arrays"]["device_plane"]
-    region, incident, norm, (x_all, y_all) = _sample_region(plane, OVERSAMPLING)
+    region, incident, beam, (x_all, y_all) = _sample_region(plane, OVERSAMPLING)
     stated = doc["arrays"]["summary"]["subpixel_field"]
     assert stated["form"] == "AA" and stated["oversampling"] == list(OVERSAMPLING) and stated["sha256"] == samples.sha256
     assert stated["pixel_mean_rms_difference"] > 1e-3  # the transition moved the pixels' mean a-a elements
@@ -377,8 +401,7 @@ def test_subpixel_field_device_plane_agrees_with_the_engine(tmp_path, lc_cell, d
     evidence("a-a elements applied vs the file's (absolute)", applied, 2e-9)
     assert applied <= 2e-9
 
-    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
-                                 WAVELENGTH_NM, subpixel=samples)
+    adapter = device_plane_field(model, pattern, beam, WAVELENGTH_NM, subpixel=samples)
     direct = subpixel_field(lc_cell, drive16, pattern, WAVELENGTH_NM, pitch_mm=(PITCH_MM, PITCH_MM), fill_factor=FILL,
                             oversampling=OVERSAMPLING, fringing_um=FRINGING_UM)
     reflectance = float(model["reflectance"])
@@ -449,9 +472,8 @@ def test_a_whole_matrix_subpixel_field_agrees_with_the_engine(tmp_path, drive16,
     doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
     plane = doc["arrays"]["device_plane"]
     assert doc["arrays"]["summary"]["subpixel_field"]["form"] == "MATRIX"
-    region, _, norm, _ = _sample_region(plane, OVERSAMPLING)
-    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
-                                 WAVELENGTH_NM, subpixel=samples)
+    region, _, beam, _ = _sample_region(plane, OVERSAMPLING)
+    adapter = device_plane_field(model, pattern, beam, WAVELENGTH_NM, subpixel=samples)
     reflectance = float(model["reflectance"])
     engine = np.stack([_complex(plane["field_x"])[0], _complex(plane["field_y"])[0]], axis=-1) * math.sqrt(reflectance)
     scale = float(np.max(np.abs(adapter.field[region])))
@@ -490,14 +512,13 @@ def test_a_solved_subpixel_field_agrees_with_the_engine(tmp_path, lc_cell, drive
     results = _run(tmp_path, model, pattern, subpixel=samples)
     doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
     plane = doc["arrays"]["device_plane"]
-    region, incident, norm, _ = _sample_region(plane, OVERSAMPLING)
+    region, incident, beam, _ = _sample_region(plane, OVERSAMPLING)
     stated = doc["arrays"]["summary"]["subpixel_field"]
     assert stated["form"] == "AA" and stated["sha256"] == samples.sha256
     applied = float(np.max(np.abs(_complex(plane["subpixel_aa"]) - samples.values[region])))
     evidence("solved transition: a-a elements applied vs the file's (absolute)", applied, 2e-9)
     assert applied <= 2e-9
-    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
-                                 WAVELENGTH_NM, subpixel=samples)
+    adapter = device_plane_field(model, pattern, beam, WAVELENGTH_NM, subpixel=samples)
     direct = subpixel_field(lc_cell, drive16, pattern, WAVELENGTH_NM, oversampling=OVERSAMPLING, fringing_um=0.0,
                             director_2d=options, **grid)
     reflectance = float(model["reflectance"])
@@ -538,7 +559,7 @@ def test_a_solved_x_y_subpixel_field_agrees_with_the_engine(tmp_path, lc_cell, d
     doc = _analyse(results, {"output": {"kind": "DEVICE_PLANE"}})
     plane = doc["arrays"]["device_plane"]
     assert doc["arrays"]["summary"]["subpixel_field"]["form"] == "MATRIX"
-    region, incident, norm, _ = _sample_region(plane, OVERSAMPLING)
+    region, incident, beam, _ = _sample_region(plane, OVERSAMPLING)
     applied = max(float(np.max(np.abs(_complex(plane[name]) - samples.values[region][..., i, j])))
                   for name, (i, j) in (("subpixel_aa", (0, 0)), ("subpixel_ab", (0, 1)), ("subpixel_ba", (1, 0)),
                                        ("subpixel_bb", (1, 1))))
@@ -546,8 +567,7 @@ def test_a_solved_x_y_subpixel_field_agrees_with_the_engine(tmp_path, lc_cell, d
     assert applied <= 2e-9
     coupled = float(np.max(np.abs(samples.values[..., 0, 1])))
     assert coupled > 1e-3  # the twist turns light into the other axis
-    adapter = device_plane_field(model, pattern, lambda x, y: (_gaussian(x, y) / norm)[..., None] * SOURCE_JONES,
-                                 WAVELENGTH_NM, subpixel=samples)
+    adapter = device_plane_field(model, pattern, beam, WAVELENGTH_NM, subpixel=samples)
     direct = subpixel_field(lc_cell, drive16, pattern, WAVELENGTH_NM, oversampling=OVERSAMPLING, fringing_um=0.0,
                             director_3d=options, **grid)
     reflectance = float(model["reflectance"])
