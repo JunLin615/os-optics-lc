@@ -406,6 +406,35 @@ def test_subframes_constant_drive_and_period_guard():
 
 
 @engine
+def test_engine_focal_plane_keeps_flickering_piston_power():
+    """A phase piston changes the coherent field but leaves the entire irradiance map unchanged (#83)."""
+    from os_optics._vendor.shared_contracts.design_catalog.modulator import ModulatorModelV1
+    from os_optics.results.modulator_field import IncidentBeam, modulator_field
+    from os_optics_lc.engine import iter_subframe_phase_responses, to_frame_mean_phase_response, to_modulator_model
+
+    cell = ecb()
+    drive = WaveformDrive.pwm(3, 1 / 480, 3.0)
+    model = to_modulator_model(cell, DriveMap.linear(3, 0.0, 3.0), [WAVELENGTH], pixel_count=(1, 1),
+                               pitch_mm=(0.008, 0.008), fill_factor=1.0, n_z=16)
+    beam = IncidentBeam(position_mm=(0, 0), direction=(0, 0, -1), radius_mm=(1.0, 1.0),
+                        axis_x=(1, 0, 0), wavelength_nm=WAVELENGTH, jones=(1, 0), power_w=0.001)
+    request = {"output": {"kind": "FOURIER_LENS", "focal_length_mm": 10, "half_extent_mm": 0.5, "samples": 3}}
+
+    def irradiance(response, level):
+        device = ModulatorModelV1.model_validate(dict(model, phase_responses=[response]))
+        result = modulator_field(device, level, "LEVELS", [beam], request)
+        return result.arrays["relative_irradiance_per_mm2"]
+
+    # The zero-drive level is static. The middle level switches at 50% duty.
+    mean = to_frame_mean_phase_response(cell, drive, WAVELENGTH, n_z=16)
+    reference = irradiance(mean, 0)
+    assert 0 < irradiance(mean, 1)[1, 1] < 0.99 * reference[1, 1]
+    averaged = sum(frame.weight * irradiance(frame.response, 1)
+                   for frame in iter_subframe_phase_responses(cell, drive, WAVELENGTH, n_z=16))
+    np.testing.assert_allclose(averaged, reference, rtol=1e-9, atol=0)
+
+
+@engine
 def test_subframe_uses_an_ordinary_engine_table():
     from os_optics_lc.engine import iter_subframe_phase_responses
 
