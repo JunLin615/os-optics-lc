@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Pixel-scale liquid-crystal physics for patterns and the engine's sub-pixel field: the 2D director of a row of pixels and
+the 3D director of a doubly periodic tile (lateral elasticity, the inter-pixel fringing field and twist), step
+cross-talk and pattern and tile efficiency against a target, beside the local 1D answer. Also calibration from
+measured level curves with the uncertainty carried to the tables, multilayer mirrors below the liquid crystal, temporal
+drive and phase flicker, weighted sub-frame tables, and a cell specification search with fabrication tolerance. Every
+new model is opt-in: without the new arguments, results, tables and payloads are those of 0.3.0 except for the fixes
+and changes listed below and the version recorded in a table's `source`.
+
+Calls that change from 0.3.0: a Berreman `fit_stroke` takes each stroke on the branch of the table (#66), so fits behind
+a strong absorber give other numbers; the Berreman phase continuation can now follow coupled tables (#36, #91).
 
 ### Added
 
@@ -346,15 +357,11 @@
   documentation, source, issues and changelog, as os-optics-kit does), so the wheel's metadata carries `Project-URL`
   entries and the next release's PyPI page links the repository, its issues and this changelog.
 
-### Changed
-
 - **CI states the sub-pixel comparison figures (#60).** The sub-pixel equivalence tests record the figures they assert
   (the engine's `DEVICE_PLANE` field against the adapter's and the library's, the applied elements against the file's,
   the reflected power), and with `OS_OPTICS_LC_EVIDENCE=<file>` the session writes them with their bounds and the
   installed engine's version and Engine build ID as a Markdown table (`tests/conftest.py`). Each entry of CI's `engine`
   job appends that table to its step summary, and fails when the tests passed without recording it.
-
-### Changed
 
 - **Overshoot causes in an axis plane (#57).** A `to_phase_response` refusal at oblique incidence in a plane that holds
   a cell axis (the incidence azimuth at `alignment_azimuth_deg` or 90 deg from it, either way round) no longer names
