@@ -32,6 +32,25 @@ EPSILON_0 = 8.8541878128e-12
 CellMode = Literal["ECB", "VA"]
 
 
+def _checked_level(level: int, count: int) -> int:
+    try:
+        index = int(level)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"invalid level {level!r}") from exc
+    if index != level or not 0 <= index < count:
+        raise ValueError(f"level {level!r} is not one of 0 .. {count - 1}")
+    return index
+
+
+def _table_levels(levels: Sequence[int] | np.ndarray | None, count: int) -> np.ndarray:
+    if levels is None:
+        return np.arange(count)
+    values = np.asarray(levels, dtype=object)
+    if not values.size:
+        raise ValueError("levels is not empty")
+    return np.unique(np.array([_checked_level(g, count) for g in values.flat], dtype=np.int64))
+
+
 def _finite(name: str, value: float) -> float:
     value = float(value)
     if not math.isfinite(value):

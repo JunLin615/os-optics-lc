@@ -73,7 +73,7 @@ from typing import Literal, Sequence
 import numpy as np
 from scipy.linalg import get_lapack_funcs, lu_factor, lu_solve
 
-from .cell import Cell, DriveMap, _one_warning_per_call
+from .cell import Cell, DriveMap, _one_warning_per_call, _table_levels
 from .director import DEFAULT_N_Z, DEFAULT_TOL, DirectorProfile, _Energy, _residual, solve_director
 from .optics import Incident, Method, reflect
 
@@ -835,12 +835,7 @@ def temporal_table(
 
     _check_tols(step_tol, periodic_tol)
     incident = _default_incident(cell, incident)
-    if levels is None:
-        level_array = np.arange(drive.levels)
-    else:
-        level_array = np.unique(np.asarray(levels, dtype=np.int64))
-        if level_array.size == 0:
-            raise ValueError("levels is not empty")
+    level_array = _table_levels(levels, drive.levels)
     waveforms = [drive.waveform(int(g)) for g in level_array]
     static = lookup_table(cell, drive.rms_drive(), wavelength_nm, levels=level_array, incident=incident, method=method,
                           n_z=n_z, tol=tol)
