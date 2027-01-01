@@ -59,7 +59,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.special import erf
 
-from .cell import Cell, DriveMap
+from .cell import Cell, DriveMap, _checked_level
 from .device import lookup_table
 from .director import solve_director
 from .director2d import EDGE_PAD_GAPS, Director2D, RowDirector, RowResponse, row_response, solve_director_row
@@ -382,8 +382,8 @@ def step_crosstalk(
     options = _grid(director_2d)
     gap = _gap(options, float(pitch_um), fill_factor)
     out = []
-    for pair in level_pairs:
-        lo, hi = (int(g) for g in pair)
+    pairs = [(_checked_level(lo, drive.levels), _checked_level(hi, drive.levels)) for lo, hi in level_pairs]
+    for lo, hi in pairs:
         result = voltage_step_crosstalk(cell, drive.voltage(lo), drive.voltage(hi), wavelength_nm, pitch_um=pitch_um,
                                         electrode_gap_um=gap, director_2d=options, run_pixels=run_pixels,
                                         lone_pixel=lone_pixel, method=method)

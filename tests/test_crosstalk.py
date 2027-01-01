@@ -274,9 +274,15 @@ def test_a_binary_target_picks_its_levels_and_names_its_orders(drive):
     assert plain.efficiency(1) == pytest.approx(result.efficiency(1), abs=1e-12)
 
 
+@pytest.mark.parametrize("pair", [(0, 1.75), (-0.1, 2)])
+def test_step_rejects_fractional_drive_levels(drive, pair):
+    with pytest.raises(ValueError, match="level"):
+        step_crosstalk(_va(), drive, WAVELENGTH, [pair], pitch_um=8.0, director_2d=_grid(8))
+
+
 def test_step_crosstalk_reads_levels_and_the_gap_from_the_fill_factor(drive):
     cell = _va()
-    (result,) = step_crosstalk(cell, drive, WAVELENGTH, [(5, 26)], pitch_um=3.74, fill_factor=0.9,
+    (result,) = step_crosstalk(cell, drive, WAVELENGTH, [(5.0, 26)], pitch_um=3.74, fill_factor=0.9,
                                director_2d=_grid(8), lone_pixel=False)
     assert (result.from_level, result.to_level) == (5, 26)
     assert result.from_v == pytest.approx(drive.voltage(5)) and result.to_v == pytest.approx(drive.voltage(26))

@@ -335,10 +335,19 @@ def test_a_temporal_table_warns_of_a_declared_mirror_once_per_call_at_the_caller
         assert [w.filename for w in caught] == [__file__]
 
 
+@pytest.mark.parametrize("bad", [1.75, -0.1, np.nextafter(2.0, 0.0)])
+def test_tables_reject_fractional_drive_levels(bad):
+    drive = WaveformDrive.bit_planes(3, 1 / 2000, 4.0, repeats=4)
+    with pytest.raises(ValueError, match="level"):
+        lookup_table(va(), drive.rms_drive(), WAVELENGTH, levels=[0, bad], n_z=16)
+    with pytest.raises(ValueError, match="level"):
+        temporal_table(va(), drive, WAVELENGTH, levels=np.array([0, bad]), n_z=16)
+
+
 def test_temporal_table_shares_the_quasi_static_branch():
     cell = va()
     drive = WaveformDrive.bit_planes(3, 1 / 2000, 4.0, repeats=4)
-    table = temporal_table(cell, drive, WAVELENGTH, levels=[0, 3, 7])
+    table = temporal_table(cell, drive, WAVELENGTH, levels=[7.0, 0, 3, 3.0])
     static = lookup_table(cell, drive.rms_drive(), WAVELENGTH, levels=[0, 3, 7])
     np.testing.assert_array_equal(table.levels, [0, 3, 7])
     np.testing.assert_allclose(table.quasi_static.phase_rad, static.phase_rad, rtol=0, atol=0)

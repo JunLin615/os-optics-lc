@@ -20,7 +20,7 @@ from typing import Literal, Sequence
 
 import numpy as np
 
-from .cell import Cell, DriveMap, _one_warning_per_call
+from .cell import Cell, DriveMap, _one_warning_per_call, _table_levels
 from .director import DEFAULT_N_Z, DEFAULT_TOL, DirectorProfile, solve_director
 from .optics import Incident, Method, _decoupled, _reflect
 
@@ -741,14 +741,7 @@ def lookup_table(
 def _lookup_table(cell: Cell, drive: DriveMap, wavelength_nm: float, *, levels, incident, method, n_z, tol):
     """:func:`lookup_table`, its :class:`_Branch` and its rows as :class:`_Point` (on the table's branch)."""
 
-    if levels is None:
-        level_array = np.arange(drive.levels)
-    else:
-        level_array = np.unique(np.asarray(levels, dtype=np.int64))
-        if level_array.size == 0:
-            raise ValueError("levels is not empty")
-    for level in (level_array[0], level_array[-1]):
-        drive.voltage(int(level))
+    level_array = _table_levels(levels, drive.levels)
     if incident is None:
         a = math.radians(cell.alignment_azimuth_deg)
         incident = Incident((math.cos(a), math.sin(a)))
